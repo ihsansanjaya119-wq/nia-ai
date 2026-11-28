@@ -1,0 +1,1 @@
+{"description":"Nia AI — Asisten Toko Kue (demo Tech League GDGoC IPB, Software Development)","engines":{"node":">=18"},"main":"server.js","name":"nia-ai","scripts":{"start":"node server.js"},"version":"1.0.0"}
