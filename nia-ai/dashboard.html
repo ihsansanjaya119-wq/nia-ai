@@ -1,0 +1,259 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Dashboard Pemilik — Nia AI</title>
+<style>
+:root {
+  --cream: #FCF8F1; --cream2: #F6ECDD; --sage: #EDF1E8;
+  --brown: #4B3B32; --brown-soft: #8A7364;
+  --caramel: #C98A5E; --caramel-dark: #A96F47; --white: #ffffff;
+  --green: #5E8C61; --green-dark: #476B4A; --line: #EAD9C2;
+  --red: #C0392B; --red-soft: #FDF0EE;
+  --shadow: 0 6px 24px rgba(75,59,50,.08);
+}
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: 'Poppins', system-ui, sans-serif; background: var(--cream); color: var(--brown); line-height: 1.6; }
+.wrap { max-width: 960px; margin: 0 auto; padding: 0 20px; }
+header { background: var(--cream2); border-bottom: 1px solid var(--line); padding: 20px 0; }
+header h1 { font-family: 'Playfair Display', serif; font-size: 28px; }
+header p { color: var(--brown-soft); font-size: 14px; }
+.badge { display: inline-block; margin-top: 8px; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: var(--sage); color: var(--green-dark); border: 1px solid var(--green); }
+.badge.gemini { background: #E8F0FE; color: #1A56DB; border-color: #1A56DB; }
+main { padding: 24px 0 64px; }
+section { margin-bottom: 32px; }
+h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12px; }
+.stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.stat { background: var(--white); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: var(--shadow); }
+.stat b { display: block; font-size: 26px; color: var(--caramel-dark); }
+.stat span { font-size: 13px; color: var(--brown-soft); }
+.card { background: var(--white); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin-bottom: 12px; box-shadow: var(--shadow); }
+.order-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.order-head b { font-size: 16px; }
+.status { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
+.status.diterima { background: var(--sage); color: var(--green-dark); }
+.status.perlu-persetujuan { background: #FDF3E3; color: #9A6A1A; }
+.status.ditolak { background: var(--red-soft); color: var(--red); }
+.order-items { color: var(--brown-soft); font-size: 14px; margin: 6px 0; }
+.order-total { font-weight: 700; }
+.agent-msg { font-size: 14px; background: var(--cream2); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+.order-actions { display: flex; gap: 8px; margin-top: 10px; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 600; text-decoration: none; }
+.btn-green { background: var(--green); color: #fff; }
+.btn-green:hover { background: var(--green-dark); }
+.btn-outline { background: transparent; color: var(--brown); border: 2px solid var(--brown); }
+.btn-red { background: var(--red); color: #fff; }
+.btn-caramel { background: var(--caramel); color: #fff; }
+.empty { color: var(--brown-soft); font-size: 14px; }
+.stock-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+.stock-card { background: var(--white); border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: var(--shadow); }
+.stock-card.low { border-color: var(--red); background: var(--red-soft); }
+.stock-card b { display: block; font-size: 15px; }
+.stock-card .n { font-size: 24px; font-weight: 700; color: var(--caramel-dark); }
+.stock-card.low .n { color: var(--red); }
+.stock-card span { font-size: 13px; color: var(--brown-soft); }
+.suggest { background: var(--sage); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+.suggest ul { margin-left: 20px; }
+.suggest li { margin-bottom: 6px; }
+.chat-box { background: var(--white); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: var(--shadow); }
+.chat-log { max-height: 280px; overflow-y: auto; margin-bottom: 12px; }
+.chat-msg { margin-bottom: 10px; font-size: 15px; }
+.chat-msg b { color: var(--caramel-dark); }
+.chat-row { display: flex; gap: 8px; }
+.chat-row input { flex: 1; min-height: 48px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 999px; font-family: inherit; font-size: 16px; background: var(--cream); color: var(--brown); }
+.chat-row input:focus { outline: 2px solid var(--caramel); border-color: var(--caramel); }
+.toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.note { font-size: 13px; color: var(--brown-soft); margin-top: 8px; }
+@media (max-width: 640px) {
+  .stats { grid-template-columns: repeat(2, 1fr); }
+  .stock-grid { grid-template-columns: repeat(2, 1fr); }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>Dashboard Pemilik — Nia AI</h1>
+    <p>Kedai Kue Nia · Sukadana, Lampung Timur</p>
+    <span class="badge" id="modeBadge">Memuat…</span>
+  </div>
+</header>
+<main class="wrap">
+
+  <section>
+    <div class="stats">
+      <div class="stat"><b id="statOrders">–</b><span>Total Pesanan</span></div>
+      <div class="stat"><b id="statPending">–</b><span>Menunggu Persetujuan</span></div>
+      <div class="stat"><b id="statLow">–</b><span>Stok Menipis</span></div>
+      <div class="stat"><b id="statIncome">–</b><span>Pendapatan (diterima)</span></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>Pesanan Terbaru</h2>
+    <div id="ordersList"><p class="empty">Memuat pesanan…</p></div>
+  </section>
+
+  <section>
+    <h2>Stok Kue</h2>
+    <div class="stock-grid" id="stockGrid"><p class="empty">Memuat stok…</p></div>
+  </section>
+
+  <section>
+    <h2>Saran Agen</h2>
+    <div class="suggest"><ul id="suggestList"><li>Memuat saran…</li></ul></div>
+  </section>
+
+  <section>
+    <h2>Tanya Agen</h2>
+    <div class="chat-box">
+      <div class="chat-log" id="chatLog">
+        <p class="chat-msg"><b>Nia AI:</b> Halo! Tanya saya soal harga, stok, cara pesan, atau pembayaran.</p>
+      </div>
+      <div class="chat-row">
+        <input id="chatInput" type="text" placeholder="Contoh: berapa harga klepon?" autocomplete="off">
+        <button class="btn btn-caramel" id="chatSend" type="button">Kirim</button>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="toolbar">
+      <button class="btn btn-outline" id="refreshBtn" type="button">Muat Ulang Data</button>
+      <button class="btn btn-red" id="resetBtn" type="button">Reset Demo</button>
+    </div>
+    <p class="note">Reset Demo: stok kembali 20 box per kue dan semua pesanan dihapus. Tombol Setujui/Tolak hanya muncul untuk pesanan yang berstatus "Perlu persetujuan".</p>
+    <p class="note"><a href="/">← Kembali ke toko</a></p>
+  </section>
+
+</main>
+<script>
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  function fmt(n) { return 'Rp' + Number(n).toLocaleString('id-ID'); }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function statusLabel(s) {
+    return s === 'diterima' ? 'Diterima' : s === 'perlu-persetujuan' ? 'Perlu persetujuan' : 'Ditolak';
+  }
+
+  function loadStatus() {
+    return fetch('/api/status').then(function (r) { return r.json(); }).then(function (d) {
+      $('modeBadge').textContent = d.ai === 'gemini'
+        ? 'Mode: Gemini AI'
+        : 'Mode: Simulasi (tanpa API key)';
+      $('modeBadge').classList.toggle('gemini', d.ai === 'gemini');
+      $('statOrders').textContent = d.jumlahOrder;
+      $('statPending').textContent = d.menungguPersetujuan;
+      $('statLow').textContent = d.stokMenipis;
+      $('statIncome').textContent = fmt(d.pendapatan || 0);
+    });
+  }
+
+  function loadOrders() {
+    return fetch('/api/orders').then(function (r) { return r.json(); }).then(function (d) {
+      var list = $('ordersList');
+      if (!d.orders.length) {
+        list.innerHTML = '<p class="empty">Belum ada pesanan. Pesan lewat toko, lalu pesanan muncul di sini.</p>';
+        return;
+      }
+      var html = '';
+      d.orders.forEach(function (o) {
+        var items = o.items.map(function (it) { return it.qty + ' × ' + esc(it.name); }).join(', ');
+        var when = new Date(o.createdAt).toLocaleString('id-ID');
+        html += '<div class="card">'
+          + '<div class="order-head"><b>' + esc(o.nama) + '</b>'
+          + '<span class="status ' + o.status + '">' + statusLabel(o.status) + '</span></div>'
+          + '<p class="order-items">' + items + ' · ' + esc(o.method === 'dana' ? 'Transfer DANA' : 'QRIS')
+          + (o.catatan ? ' · Catatan: ' + esc(o.catatan) : '') + ' · ' + when + '</p>'
+          + '<p class="order-total">Total: ' + fmt(o.total) + '</p>'
+          + (o.agentMessage ? '<p class="agent-msg">🤖 ' + esc(o.agentMessage) + '</p>' : '')
+          + (o.status === 'perlu-persetujuan'
+            ? '<div class="order-actions">'
+            + '<button class="btn btn-green" type="button" data-approve="true" data-id="' + o.id + '">Setujui</button>'
+            + '<button class="btn btn-red" type="button" data-approve="false" data-id="' + o.id + '">Tolak</button>'
+            + '</div>' : '')
+          + '</div>';
+      });
+      list.innerHTML = html;
+    });
+  }
+
+  function loadStock() {
+    return fetch('/api/stock').then(function (r) { return r.json(); }).then(function (d) {
+      var html = '';
+      d.stock.forEach(function (it) {
+        var low = it.stock <= 5;
+        html += '<div class="stock-card' + (low ? ' low' : '') + '"><b>' + esc(it.name) + '</b>'
+          + '<span class="n">' + it.stock + '</span> <span>box (' + esc(it.isi) + ')</span>'
+          + (low ? '<br><span>⚠ Stok menipis</span>' : '') + '</div>';
+      });
+      $('stockGrid').innerHTML = html;
+    });
+  }
+
+  function loadSuggestions() {
+    return fetch('/api/suggestions').then(function (r) { return r.json(); }).then(function (d) {
+      var html = '';
+      d.suggestions.forEach(function (s) { html += '<li>' + esc(s) + '</li>'; });
+      if (d.catatan) html += '<li><i>' + esc(d.catatan) + '</i></li>';
+      $('suggestList').innerHTML = html;
+    });
+  }
+
+  function refreshAll() {
+    loadStatus();
+    loadOrders();
+    loadStock();
+    loadSuggestions();
+  }
+
+  $('ordersList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-approve]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-id');
+    var approve = btn.getAttribute('data-approve') === 'true';
+    btn.disabled = true;
+    fetch('/api/approve/' + encodeURIComponent(id), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ approve: approve })
+    }).then(function (r) { return r.json(); }).then(function () { refreshAll(); });
+  });
+
+  function sendChat() {
+    var input = $('chatInput');
+    var msg = input.value.trim();
+    if (!msg) return;
+    $('chatLog').innerHTML += '<p class="chat-msg"><b>Kamu:</b> ' + esc(msg) + '</p>';
+    input.value = '';
+    fetch('/api/agent/chat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message: msg })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      $('chatLog').innerHTML += '<p class="chat-msg"><b>Nia AI:</b> ' + esc(d.reply || 'Maaf, saya tidak bisa menjawab sekarang.') + '</p>';
+      $('chatLog').scrollTop = $('chatLog').scrollHeight;
+    });
+    $('chatLog').scrollTop = $('chatLog').scrollHeight;
+  }
+  $('chatSend').addEventListener('click', sendChat);
+  $('chatInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') sendChat(); });
+
+  $('refreshBtn').addEventListener('click', refreshAll);
+  $('resetBtn').addEventListener('click', function () {
+    if (!window.confirm('Reset demo? Stok kembali 20 box per kue dan semua pesanan dihapus.')) return;
+    fetch('/api/reset', { method: 'POST' }).then(function () { refreshAll(); });
+  });
+
+  refreshAll();
+  setInterval(refreshAll, 15000);
+})();
+</script>
+</body>
+</html>

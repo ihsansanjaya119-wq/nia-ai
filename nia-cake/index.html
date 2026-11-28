@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Kedai Kue Nia — Jajanan Tradisional Fresh di Sukadana</title>
+<meta name="description" content="Kedai Kue Nia di Jl. Sersan Abdullah, Sukadana, Lampung Timur. Risol, klepon, dadar gulung dan jajanan tradisional lain, dibuat fresh setiap hari. Harga mulai Rp4.000.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<header>
+  <div class="wrap nav">
+    <a class="logo" href="#top">Kedai Kue <span>Nia</span></a>
+    <!-- tombol menu HP: pakai checkbox jadi tetap jalan walau JavaScript mati -->
+    <input type="checkbox" id="navCheck" class="nav-check" aria-hidden="true">
+    <label for="navCheck" class="nav-toggle" aria-label="Buka menu">
+      <svg class="icon-open" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      <svg class="icon-close" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>
+    </label>
+    <div class="nav-actions">
+      <button class="icon-btn" id="searchToggle" type="button" aria-label="Cari kue">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      </button>
+      <button class="icon-btn" id="cartToggle" type="button" aria-label="Lihat keranjang">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.6 12.5a1.5 1.5 0 0 0 1.5 1.2h8.9a1.5 1.5 0 0 0 1.5-1.2L21.5 7H6"/></svg>
+        <span class="cart-count" id="cartCount" hidden>0</span>
+      </button>
+    </div>
+    <nav>
+      <ul class="nav-links" id="navLinks">
+        <li><a href="#top">Home</a></li>
+        <li><a href="#tentang">Tentang Kami</a></li>
+        <li><a href="#menu">Menu</a></li>
+        <li><a href="#kontak">Kontak</a></li>
+      </ul>
+    </nav>
+    <a class="btn btn-caramel nav-cta" href="#menu">Pesan Sekarang</a>
+  </div>
+  <div class="search-bar" id="searchBar">
+    <div class="wrap">
+      <input type="search" id="searchInput" placeholder="Cari kue… contoh: klepon, risol" aria-label="Cari kue">
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <div class="hero">
+    <img src="images/klepon.jpg" alt="Klepon hijau bertabur kelapa parut, jajanan tradisional Kedai Kue Nia">
+    <div class="wrap hero-text">
+      <h1>Jajanan Tradisional Fresh, Dibuat Setiap Hari</h1>
+      <p>Dari klepon sampai dadar gulung — dibuat rumahan, manisnya pas, harga mulai Rp4.000.</p>
+      <div class="hero-btns">
+        <a class="btn btn-caramel" href="#menu">Lihat Menu</a>
+        <a class="btn btn-outline" href="#pesan">Pesan Cepat</a>
+      </div>
+    </div>
+  </div>
+
+  <div class="stats">
+    <div class="wrap">
+      <div><b>20+</b><span>Jenis Kue</span></div>
+      <div><b>300+</b><span>Pelanggan Puas</span></div>
+      <div><b>4.8 ★</b><span>Rating Pelanggan</span></div>
+    </div>
+  </div>
+
+  <section id="menu">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Menu Jajanan Tradisional</h2>
+        <p>Tekan <b>+ Keranjang</b> untuk mengumpulkan pesanan, atau <b>Pesan</b> untuk pesan langsung satu kue via WhatsApp.</p>
+      </div>
+      <p class="no-result" id="noResult" hidden>Tidak ada kue yang cocok dengan pencarianmu. Coba kata lain.</p>
+      <div class="menu-grid" id="menuGrid">
+        <article class="card" data-name="risol sayur">
+          <img src="images/risol.jpg" alt="Risol Sayur isi 4">
+          <div class="card-body">
+            <h3>Risol Sayur</h3>
+            <p class="isi">Isi 4 · renyah di luar, sayur di dalam</p>
+            <div class="card-foot"><span class="price">Rp5.000</span></div>
+            <div class="card-actions">
+              <button class="btn btn-add" type="button" data-add="risol">+ Keranjang</button>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Risol%20Sayur%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+            </div>
+          </div>
+        </article>
+        <article class="card" data-name="onde-onde wijen onde onde">
+          <img src="images/onde-onde.jpg" alt="Onde-onde Wijen isi 5">
+          <div class="card-body">
+            <h3>Onde-onde Wijen</h3>
+            <p class="isi">Isi 5 · wijen gurih, kacang hijau manis</p>
+            <div class="card-foot"><span class="price">Rp10.000</span></div>
+            <div class="card-actions">
+              <button class="btn btn-add" type="button" data-add="onde">+ Keranjang</button>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Onde-onde%20Wijen%20%28isi%205%29%20-%20Rp10.000.">Pesan</a>
+            </div>
+          </div>
+        </article>
+        <article class="card" data-name="nona manis">
+          <img src="images/nona-manis.jpg" alt="Nona Manis isi 4">
+          <div class="card-body">
+            <h3>Nona Manis</h3>
+            <p class="isi">Isi 4 · pandan lembut, santan gurih</p>
+            <div class="card-foot"><span class="price">Rp5.000</span></div>
+            <div class="card-actions">
+              <button class="btn btn-add" type="button" data-add="nona">+ Keranjang</button>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Nona%20Manis%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+            </div>
+          </div>
+        </article>
+        <article class="card" data-name="klepon">
+          <img src="images/klepon.jpg" alt="Klepon isi 4">
+          <div class="card-body">
+            <h3>Klepon</h3>
+            <p class="isi">Isi 4 · gula merah lumer, kelapa parut</p>
+            <div class="card-foot"><span class="price">Rp5.000</span></div>
+            <div class="card-actions">
+              <button class="btn btn-add" type="button" data-add="klepon">+ Keranjang</button>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Klepon%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+            </div>
+          </div>
+        </article>
+        <article class="card" data-name="kue lapis lapis">
+          <img src="images/kue-lapis.jpg" alt="Kue Lapis isi 4">
+          <div class="card-body">
+            <h3>Kue Lapis</h3>
+            <p class="isi">Isi 4 · lapis warna-warni, kenyal legit</p>
+            <div class="card-foot"><span class="price">Rp4.000</span></div>
+            <div class="card-actions">
+              <button class="btn btn-add" type="button" data-add="lapis">+ Keranjang</button>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Kue%20Lapis%20%28isi%204%29%20-%20Rp4.000.">Pesan</a>
+            </div>
+          </div>
+        </article>
+        <article class="card" data-name="dadar gulung">
+          <img src="images/dadar-gulung.jpg" alt="Dadar Gulung isi 4">
+          <div class="card-body">
+            <h3>Dadar Gulung</h3>
+            <p class="isi">Isi 4 · pandan harum, unti kelapa manis</p>
+            <div class="card-foot"><span class="price">Rp5.000</span></div>
+            <div class="card-actions">
+              <button class="btn btn-add" type="button" data-add="dadar">+ Keranjang</button>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Dadar%20Gulung%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+            </div>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <section id="tentang" class="about">
+    <div class="wrap about-grid">
+      <img src="images/dapur.jpg" alt="Dapur Kedai Kue Nia tempat kue dibuat setiap hari">
+      <div>
+        <h2>Dibuat Rumahan, Seperti di Dapur Sendiri</h2>
+        <p>Kedai Kue Nia membuat jajanan tradisional dari dapur rumahan di Sukadana. Adonan diuleni setiap pagi, kue digoreng dan dikukus di hari yang sama — tidak ada stok kemarin.</p>
+        <ul>
+          <li>Bahan segar dari pasar setiap pagi</li>
+          <li>Tanpa pengawet, manisnya pas</li>
+          <li>Bisa pesan untuk acara dan hajatan</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <section id="pesan">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Pesan Cepat</h2>
+        <p>Cuma mau pesan satu jenis kue? Isi form ini — langsung terkirim ke WhatsApp kami. Kalau mau pesan banyak jenis sekaligus, pakai keranjang di atas.</p>
+      </div>
+      <form class="order-box" id="orderForm">
+        <div class="field">
+          <label for="fNama">Nama kamu</label>
+          <input id="fNama" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
+          <span class="field-error-msg">Isi dulu nama kamu</span>
+        </div>
+        <div class="field">
+          <label for="fKue">Pilih kue</label>
+          <select id="fKue">
+            <option value="Risol Sayur (isi 4) - Rp5.000">Risol Sayur (isi 4) — Rp5.000</option>
+            <option value="Onde-onde Wijen (isi 5) - Rp10.000">Onde-onde Wijen (isi 5) — Rp10.000</option>
+            <option value="Nona Manis (isi 4) - Rp5.000">Nona Manis (isi 4) — Rp5.000</option>
+            <option value="Klepon (isi 4) - Rp5.000">Klepon (isi 4) — Rp5.000</option>
+            <option value="Kue Lapis (isi 4) - Rp4.000">Kue Lapis (isi 4) — Rp4.000</option>
+            <option value="Dadar Gulung (isi 4) - Rp5.000">Dadar Gulung (isi 4) — Rp5.000</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="fJumlah">Jumlah (box)</label>
+          <input id="fJumlah" type="number" min="1" max="100" value="1">
+        </div>
+        <div class="field">
+          <label for="fCatatan">Catatan (boleh kosong)</label>
+          <input id="fCatatan" type="text" placeholder="Contoh: antar jam 10 pagi">
+        </div>
+        <a id="orderWaBtn" class="btn btn-green btn-block" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20Pelanggan.%20Saya%20mau%20pesan%3A%20Risol%20Sayur%20(isi%204)%20-%20Rp5.000%20x1.">Kirim Pesanan via WhatsApp</a>
+        <p class="order-note">Atau chat langsung: 0857-5898-1324</p>
+      </form>
+    </div>
+  </section>
+
+  <section id="kontak" class="contact">
+    <div class="wrap">
+      <h2>Kontak &amp; Lokasi</h2>
+      <p>Kedai Kue Nia — Sukadana, Lampung Timur.</p>
+      <div class="contact-grid">
+        <div class="contact-item">
+          <h3>Alamat</h3>
+          <p>Jl. Sersan Abdullah, Sukadana, Lampung Timur</p>
+          <a class="btn btn-outline" href="https://www.openstreetmap.org/search?query=Jl.%20Sersan%20Abdullah%20Sukadana%20Lampung%20Timur" target="_blank" rel="noopener">Petunjuk Arah</a>
+        </div>
+        <div class="contact-item">
+          <h3>WhatsApp &amp; Instagram</h3>
+          <p>WA: 0857-5898-1324<br>IG: @nia_cake.sukadana</p>
+          <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!" target="_blank" rel="noopener">Chat WhatsApp</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <p>&copy; <span id="year">2026</span> Kedai Kue Nia · Jajanan tradisional fresh dari Sukadana, Lampung Timur</p>
+</footer>
+
+<div class="sticky-order">
+  <button class="btn btn-green btn-block" id="stickyCartBtn" type="button">Lihat Keranjang (<span id="stickyCount">0</span>)</button>
+</div>
+
+<!-- keranjang belanja -->
+<div class="overlay" id="cartOverlay" hidden></div>
+<aside class="drawer" id="cartDrawer" aria-label="Keranjang belanja">
+  <div class="drawer-head">
+    <h2>Keranjang Belanja</h2>
+    <button class="icon-btn" id="cartClose" type="button" aria-label="Tutup keranjang">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>
+    </button>
+  </div>
+  <div id="cartView">
+    <p class="cart-empty" id="cartEmpty">Keranjangmu masih kosong.<br>Tekan <b>+ Keranjang</b> di menu untuk menambahkan kue.</p>
+    <div class="cart-items" id="cartItems"></div>
+    <div class="drawer-foot" id="cartFooter" hidden>
+      <div class="field">
+        <label for="cartNama">Nama kamu</label>
+        <input id="cartNama" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
+        <span class="field-error-msg">Isi dulu nama kamu</span>
+      </div>
+      <div class="field">
+        <label for="cartNotes">Catatan (boleh kosong)</label>
+        <input id="cartNotes" type="text" placeholder="Contoh: antar jam 10 pagi">
+      </div>
+      <div class="cart-total"><span>Total</span><b id="cartTotal">Rp0</b></div>
+      <button class="btn btn-green btn-block" id="checkoutBtn" type="button">Lanjut ke Pembayaran</button>
+      <button class="btn btn-outline btn-block" id="clearCartBtn" type="button">Kosongkan Keranjang</button>
+    </div>
+  </div>
+
+  <div id="payView" hidden>
+    <div class="pay-body">
+      <button class="link-back" id="backToCartBtn" type="button">← Kembali ke Keranjang</button>
+      <h3>Pembayaran</h3>
+      <p class="pay-summary"><span id="payCount">0 item</span> · Total <b id="payTotal">Rp0</b></p>
+      <p class="pay-label">Pilih cara bayar:</p>
+      <div class="method-row">
+        <button class="method-btn selected" type="button" data-method="qris">QRIS</button>
+        <button class="method-btn" type="button" data-method="dana">Transfer DANA</button>
+      </div>
+      <div id="payQris" class="pay-panel">
+        <img src="images/qris.jpg" class="qris-img" alt="Kode QRIS Toko Ihsan — scan untuk bayar">
+        <p>Scan kode di atas dengan aplikasi apa pun yang mendukung QRIS.</p>
+      </div>
+      <div id="payDana" class="pay-panel" hidden>
+        <p>Transfer ke nomor DANA berikut:</p>
+        <p class="dana-number" id="danaNumber"></p>
+        <p class="dana-empty" id="danaEmpty">Nomor DANA belum diisi.<br>Kirim nomor DANA ke pemilik toko untuk dipasang di sini.</p>
+        <button class="btn btn-outline btn-block" id="copyDanaBtn" type="button" hidden>Salin Nomor DANA</button>
+      </div>
+      <button class="btn btn-green btn-block" id="paidBtn" type="button">Saya Sudah Transfer</button>
+      <p class="pay-note">Bayar sesuai total di atas, lalu tekan tombol ini.</p>
+    </div>
+  </div>
+
+  <div id="proofView" hidden>
+    <div class="pay-body">
+      <button class="link-back" id="backToPayBtn" type="button">← Kembali</button>
+      <h3>Kirim Bukti Transfer</h3>
+      <ol class="proof-steps">
+        <li>Screenshot bukti transfer kamu.</li>
+        <li>Tekan tombol di bawah untuk membuka WhatsApp.</li>
+        <li>Lampirkan screenshot bukti transfer di chat WhatsApp itu.</li>
+      </ol>
+      <a class="btn btn-green btn-block" id="proofBtn" href="https://wa.me/6285758981324">Kirim Bukti via WhatsApp</a>
+      <p class="pay-note">Pesanan + cara bayar sudah tertulis otomatis di pesan WhatsApp, tinggal lampirkan screenshot buktinya.</p>
+    </div>
+  </div>
+</aside>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script src="js/script.js"></script>
+</body>
+</html>
