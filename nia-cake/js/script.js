@@ -5,6 +5,10 @@
 (function () {
   'use strict';
 
+  /* tandai bahwa JavaScript jalan — CSS hanya menyembunyikan elemen
+     .reveal kalau kelas ini ada (kalau JS mati, semua tetap terlihat) */
+  document.documentElement.classList.add('js');
+
   var WA_NUMBER = '6285758981324';
 
   /* ---- data menu: id -> nama, isi, harga (rupiah) ---- */
@@ -205,6 +209,8 @@
     }).join('<span class="track-arrow">→</span>');
     stepsEl.hidden = false;
   }
+  /* Pesanan yang sedang dilacak (untuk tombol "Beli Lagi"). */
+  var trackedOrder = null;
   function trackOrder(code) {
     var msg = $('trackMsg'), result = $('trackResult');
     msg.hidden = true; result.hidden = true;
@@ -241,10 +247,16 @@
           form.hidden = true;
           done.hidden = !(o.status === 'diterima' && o.reviewed);
         }
+        trackedOrder = o;
+        $('reorderBtn').hidden = false;
+        $('reorderMsg').hidden = true;
         result.hidden = false;
         return o;
       })
       .catch(function (e) {
+        trackedOrder = null;
+        $('reorderBtn').hidden = true;
+        $('reorderMsg').hidden = true;
         if (e && e.message === 'not-found') {
           msg.textContent = 'Kode tidak ditemukan, periksa lagi.';
         } else {
@@ -264,6 +276,35 @@
     }
     trackOrder(code);
   });
+  /* "Beli Lagi": isi pesanan yang dilacak dimasukkan ke keranjang dengan
+     HARGA SAAT INI (priceOf sudah termasuk harga server + promo) dan
+     dibatasi stok saat ini. Item yang tidak dikenal atau stoknya 0
+     dilewati dan disebutkan di pesan — bukan diam-diam hilang. */
+  function reorderFromTracked() {
+    if (!trackedOrder || !Array.isArray(trackedOrder.items)) return;
+    var added = [], skipped = [];
+    trackedOrder.items.forEach(function (it) {
+      var m = MENU[it.id];
+      if (!m) { skipped.push(it.name || it.id); return; }
+      var s = stockOf(it.id);
+      if (s != null && s <= 0) { skipped.push(m.name + ' (stok habis)'); return; }
+      var qty = Math.min(Math.max(1, Math.floor(Number(it.qty)) || 1), s == null ? 99 : s);
+      cart[it.id] = Math.min(99, (cart[it.id] || 0) + qty);
+      added.push(m.name + ' ×' + qty);
+    });
+    save(); renderCart();
+    var msg = $('reorderMsg');
+    if (skipped.length) {
+      msg.textContent = 'Tidak bisa dibeli lagi: ' + skipped.join(', ') + '.';
+      msg.hidden = false;
+    } else {
+      msg.hidden = true;
+    }
+    if (!added.length) { toast('Tidak ada yang bisa dibeli lagi'); return; }
+    toast('Ditambahkan ke keranjang: ' + added.join(', '));
+    openDrawer();
+  }
+  $('reorderBtn').addEventListener('click', reorderFromTracked);
   if (lastOrderId) {
     $('trackInput').value = lastOrderId;
     renderOrderCode();
@@ -275,6 +316,83 @@
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2000);
   }
+
+  /* ---- notifikasi "baru saja dipesan" (bukti sosial) ----
+     Dari pesanan ASLI via GET /api/orders (nama depan + zona antar +
+     nama kue). Tanpa server / tanpa pesanan: tidak ada toast sama sekali
+     — tidak ada pesanan karangan. Muncul 6 detik, hilang, jeda ~25 detik
+     ke pesanan berikutnya; tiap pesanan tampil maks 1x per halaman. */
+  var orderToastQueue = [];
+  var orderToastTimers = [];
+  var orderToastStopped = false;
+  function orderToastText(o) {
+    var nama = String(o.nama || o.senderName || 'Pelanggan').trim().split(/\s+/)[0] || 'Pelanggan';
+    var items = o.items || [];
+    if (!items.length) return null;
+    var first = items[0];
+    var cake = first.name || (first.id && MENU[first.id] ? MENU[first.id].name : null);
+    if (!cake) return null;
+    // Zona hanya untuk pesanan antar; pesanan ambil sendiri (zoneName
+    // "Ambil Sendiri") tidak pakai embel-embel "dari ...".
+    var zone = '';
+    if (o.delivery && o.delivery.method === 'antar' && o.delivery.zoneName) {
+      var z = String(o.delivery.zoneName).trim();
+      if (z && z !== 'Ambil Sendiri') zone = z;
+    }
+    return zone
+      ? nama + ' dari ' + zone + ' baru saja memesan ' + cake
+      : nama + ' baru saja memesan ' + cake;
+  }
+  function fetchOrderToasts() {
+    if (typeof fetch !== 'function') return Promise.resolve([]);
+    return fetch('/api/orders')
+      .then(function (r) { if (!r.ok) throw new Error('order-' + r.status); return r.json(); })
+      .then(function (d) {
+        var list = (d && d.orders) || (Array.isArray(d) ? d : []);
+        var texts = list
+          .filter(function (o) { return o && o.status !== 'ditolak'; })
+          .sort(function (a, b) { return new Date(b.createdAt || 0) - new Date(a.createdAt || 0); })
+          .slice(0, 5)
+          .map(orderToastText)
+          .filter(function (t) { return !!t; });
+        orderToastQueue = texts;
+        if (texts.length) scheduleOrderToast(3000);
+        return texts;
+      })
+      .catch(function () { orderToastQueue = []; return []; });
+  }
+  function scheduleOrderToast(delayMs) {
+    if (orderToastStopped) return;
+    var t = setTimeout(showNextOrderToast, delayMs);
+    orderToastTimers.push(t);
+  }
+  function showNextOrderToast() {
+    if (orderToastStopped) return;
+    if (!orderToastQueue.length) return;
+    var text = orderToastQueue.shift();
+    if (!text) { scheduleOrderToast(25000); return; }
+    var el = $('orderToast');
+    if (!el) return;
+    $('orderToastText').textContent = text;
+    el.hidden = false;
+    void el.offsetWidth;
+    el.classList.add('show');
+    var hideT = setTimeout(function () {
+      el.classList.remove('show');
+      var h = setTimeout(function () { el.hidden = true; }, 300);
+      orderToastTimers.push(h);
+      scheduleOrderToast(25000);
+    }, 6000);
+    orderToastTimers.push(hideT);
+  }
+  function stopOrderToasts() {
+    orderToastStopped = true;
+    orderToastTimers.forEach(function (t) { clearTimeout(t); });
+    orderToastTimers = [];
+    var el = $('orderToast');
+    if (el) { el.classList.remove('show'); el.hidden = true; }
+  }
+  $('orderToastClose').addEventListener('click', stopOrderToasts);
 
   function renderCart() {
     var n = cartCount(cart);
@@ -311,6 +429,7 @@
       $('cartVoucherDisc').textContent = '−' + fmt(ct.voucherDiscount);
     }
     cartTotalEl.textContent = fmt(ct.total);
+    renderShipProgress();
     renderPay();
     refreshRelated();
   }
@@ -350,33 +469,51 @@
     return Object.keys(MENU).every(function (id) { return (stockMap[id] || 0) <= 0; });
   }
   function applyStock() {
-    // Kartu menu: badge "Habis" + tombol nonaktif untuk stok 0.
+    // Kartu menu: info stok selalu terlihat ("Stok: N box") di samping
+    // harga bila server ada; "Sisa N box" bergaya peringatan saat stok
+    // <= 5; badge "Habis" + tombol nonaktif saat stok 0 (perilaku lama).
+    // Tanpa server: tidak ada info stok, kartu jalan seperti biasa.
     Object.keys(MENU).forEach(function (id) {
       var addBtn = document.querySelector('[data-add="' + id + '"]');
       if (!addBtn) return;
       var card = addBtn.closest('article.card');
       if (!card) return;
-      var out = stockMap && stockMap[id] === 0;
-      var low = stockMap && stockMap[id] > 0 && stockMap[id] <= 5;
+      var s = stockMap ? stockMap[id] : null;
+      var out = s === 0;
+      var low = s != null && s > 0 && s <= 5;
+      // Tombol pesan juga mati saat toko tutup (lihat applyShopClosed).
+      var blocked = !!out || shopClosed;
       card.classList.toggle('sold-out', !!out);
       var badge = card.querySelector('.stock-badge');
-      if (out || low) {
+      if (out) {
         if (!badge) {
           badge = document.createElement('span');
           badge.className = 'stock-badge';
           var h3 = card.querySelector('.card-body h3');
           if (h3 && h3.parentNode) h3.parentNode.insertBefore(badge, h3);
         }
-        badge.textContent = out ? 'Habis' : 'Sisa ' + stockMap[id];
-        badge.classList.toggle('low', !!low && !out);
+        badge.textContent = 'Habis';
       } else if (badge) {
         badge.remove();
       }
-      addBtn.disabled = !!out;
+      var foot = card.querySelector('.card-foot');
+      var info = card.querySelector('.stock-info');
+      if (foot && s != null && !out) {
+        if (!info) {
+          info = document.createElement('span');
+          info.className = 'stock-info';
+          foot.appendChild(info);
+        }
+        info.textContent = low ? 'Sisa ' + s + ' box' : 'Stok: ' + s + ' box';
+        info.classList.toggle('low', !!low);
+      } else if (info) {
+        info.remove();
+      }
+      addBtn.disabled = blocked;
       var orderLink = card.querySelector('.card-actions a.btn-green');
       if (orderLink) {
-        orderLink.classList.toggle('btn-disabled', !!out);
-        if (out) orderLink.setAttribute('aria-disabled', 'true');
+        orderLink.classList.toggle('btn-disabled', blocked);
+        if (blocked) orderLink.setAttribute('aria-disabled', 'true');
         else orderLink.removeAttribute('aria-disabled');
       }
     });
@@ -392,10 +529,32 @@
       if (changed) save();
     }
     // Checkout: semua stok 0 = tombol nonaktif + pemberitahuan.
+    // Toko tutup juga mematikan checkout (lihat applyShopClosed).
     var allOut = allStockOut();
-    $('checkoutBtn').disabled = allOut;
+    $('checkoutBtn').disabled = allOut || shopClosed;
     $('stockOutNotice').hidden = !allOut;
     renderCart();
+  }
+
+  /* ---- harga dari server demo (kalau ada) ----
+     Harga bisa diubah pemilik lewat dashboard — toko memakai harga
+     terbaru dari /api/prices. Tanpa server (situs statis GitHub Pages),
+     fetch gagal dan toko memakai harga hardcoded seperti biasa. */
+  function fetchPrices() {
+    if (typeof fetch !== 'function') return Promise.resolve(null);
+    return fetch('/api/prices')
+      .then(function (r) { if (!r.ok) throw new Error('harga-' + r.status); return r.json(); })
+      .then(function (d) {
+        var map = (d && d.prices) || {};
+        var changed = false;
+        Object.keys(MENU).forEach(function (id) {
+          var p = Math.floor(Number(map[id]));
+          if (Number.isInteger(p) && p > 0 && p !== MENU[id].price) { MENU[id].price = p; changed = true; }
+        });
+        if (changed) applyPromo();
+        return map;
+      })
+      .catch(function () { return null; });
   }
 
   /* ---- promo aktif dari server demo (kalau ada) ----
@@ -459,7 +618,135 @@
         orderLink.href = waLink(msg);
       }
     });
+    renderPromoBanner();
     renderCart();
+  }
+
+  /* ---- spanduk promo aktif di atas menu ----
+     Tanpa server, tidak ada spanduk. Dengan server, spanduk muncul saat
+     ada promo aktif dan kue promonya masih ada stoknya; tombol X menutup
+     spanduk sampai halaman dimuat ulang. */
+  var promoBannerDismissed = false;
+  var promoEndMs = null;
+  var promoCountdownTimer = null;
+  /* Hitung mundur promo: ke waktu berakhir promo (bila data punya
+     endsAt/endAt/expiresAt yang masih di depan), kalau tidak ada ke
+     akhir hari ini (tengah malam WIB). */
+  function endOfTodayWibMs() {
+    var parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date());
+    var y = '', m = '', d = '';
+    parts.forEach(function (p) { if (p.type === 'year') y = p.value; if (p.type === 'month') m = p.value; if (p.type === 'day') d = p.value; });
+    // Tengah malam WIB berikutnya = 17:00 UTC di hari WIB ini.
+    return Date.parse(y + '-' + m + '-' + d + 'T17:00:00.000Z');
+  }
+  function promoEndTimeMs(p) {
+    var raw = p && (p.endsAt || p.endAt || p.expiresAt);
+    var t = null;
+    if (typeof raw === 'number' && raw > 0) t = raw;
+    else if (typeof raw === 'string' && raw) { var parsed = Date.parse(raw); if (!isNaN(parsed)) t = parsed; }
+    if (t != null && t > Date.now()) return t;
+    return endOfTodayWibMs();
+  }
+  function formatCountdown(ms) {
+    if (ms == null || ms <= 0) return '00:00:00';
+    var total = Math.floor(ms / 1000);
+    var days = Math.floor(total / 86400);
+    var h = Math.floor(total % 86400 / 3600);
+    var m = Math.floor(total % 3600 / 60);
+    var s = total % 60;
+    function pad(n) { return (n < 10 ? '0' : '') + n; }
+    var hhmmss = pad(h) + ':' + pad(m) + ':' + pad(s);
+    return days > 0 ? days + ' hari ' + hhmmss : hhmmss;
+  }
+  function updatePromoCountdown() {
+    var cd = $('promoCountdown');
+    if (!cd || cd.hidden || promoEndMs == null) return;
+    var left = promoEndMs - Date.now();
+    if (left <= 0) {
+      stopPromoCountdown();
+      fetchPromos(); // promo mungkin sudah berakhir — cek ulang ke server
+      return;
+    }
+    cd.textContent = 'Berakhir dalam ' + formatCountdown(left);
+  }
+  function startPromoCountdown() {
+    stopPromoCountdown();
+    promoEndMs = promoEndTimeMs(activePromo);
+    var cd = $('promoCountdown');
+    if (!cd) return;
+    cd.hidden = false;
+    updatePromoCountdown();
+    promoCountdownTimer = setInterval(updatePromoCountdown, 1000);
+  }
+  function stopPromoCountdown() {
+    if (promoCountdownTimer) { clearInterval(promoCountdownTimer); promoCountdownTimer = null; }
+    promoEndMs = null;
+    var cd = $('promoCountdown');
+    if (cd) cd.hidden = true;
+  }
+  function renderPromoBanner() {
+    var banner = $('promoBanner');
+    var text = $('promoBannerText');
+    if (!banner || !text) return;
+    var p = activePromo;
+    var pct = p ? Math.floor(Number(p.discountPct)) : 0;
+    var show = false;
+    if (p && pct > 0) {
+      if (p.itemId === 'all') {
+        show = !allStockOut();
+      } else if (MENU[p.itemId]) {
+        show = stockOf(p.itemId) !== 0;
+      }
+    }
+    if (!show || promoBannerDismissed) { banner.hidden = true; stopPromoCountdown(); return; }
+    if (p.itemId === 'all') {
+      text.textContent = 'Promo hari ini: Semua kue diskon ' + pct + '%!';
+    } else {
+      var id = p.itemId;
+      text.innerHTML = 'Promo hari ini: ' + MENU[id].name + ' diskon ' + pct + '%! '
+        + '<s>' + fmt(MENU[id].price) + '</s> ' + fmt(priceOf(id));
+    }
+    banner.hidden = false;
+    startPromoCountdown();
+  }
+
+  /* ---- badge "Terlaris": kue paling laku sepanjang waktu ----
+     Tanpa server, tidak ada badge — toko tetap jalan seperti biasa.
+     Dengan server, badge muncul di kartu kue yang paling laku dan
+     pindah sendiri saat kue lain menyalip (diambil ulang saat halaman
+     dimuat). */
+  var bestSellerId = null;
+  function fetchBestSeller() {
+    if (typeof fetch !== 'function') { bestSellerId = null; return Promise.resolve(null); }
+    return fetch('/api/best-seller')
+      .then(function (r) { if (!r.ok) throw new Error('best-' + r.status); return r.json(); })
+      .then(function (d) {
+        bestSellerId = (d.bestSeller && d.bestSeller.id) || null;
+        applyBestSeller();
+        return bestSellerId;
+      })
+      .catch(function () { bestSellerId = null; applyBestSeller(); return null; });
+  }
+  function applyBestSeller() {
+    Object.keys(MENU).forEach(function (id) {
+      var addBtn = document.querySelector('[data-add="' + id + '"]');
+      if (!addBtn) return;
+      var card = addBtn.closest('article.card');
+      if (!card) return;
+      var show = bestSellerId === id;
+      var badge = card.querySelector('.best-badge');
+      if (show) {
+        if (!badge) {
+          badge = document.createElement('span');
+          badge.className = 'best-badge';
+          var h3 = card.querySelector('.card-body h3');
+          if (h3 && h3.parentNode) h3.parentNode.insertBefore(badge, h3);
+        }
+        badge.textContent = 'Terlaris';
+      } else if (badge) {
+        badge.remove();
+      }
+    });
   }
 
   function escapeHtml(s) {
@@ -546,6 +833,100 @@
     }
     renderPay();
   }
+  /* ---- ambang gratis ongkir dari server (pengaturan toko) ----
+     Tanpa endpoint / tanpa server: pakai Rp50.000. Ini hanya tampilan
+     progress di laci — ongkir di total tetap dihitung server seperti biasa. */
+  var freeShipThreshold = 50000;
+  function fetchShopSettings() {
+    if (typeof fetch !== 'function') { applyShopSettings(null); renderShipProgress(); return Promise.resolve(null); }
+    return fetch('/api/shop-settings')
+      .then(function (r) { if (!r.ok) throw new Error('settings-' + r.status); return r.json(); })
+      .then(function (d) {
+        var t = d && Math.floor(Number(d.freeShippingThreshold));
+        if (Number.isInteger(t) && t > 0) freeShipThreshold = t;
+        applyShopSettings(d);
+        renderShipProgress();
+        return d;
+      })
+      .catch(function () { applyShopSettings(null); renderShipProgress(); return null; });
+  }
+  /* ---- toko buka/tutup dari server (pengaturan toko) ----
+     Tanpa server / fetch gagal / open bukan false: toko dianggap BUKA
+     (jangan kunci toko statis). Dengan server dan open=false: spanduk
+     tutup tampil (teks dari openMessage server) dan semua tombol pesan
+     nonaktif. Status hanya dibaca saat halaman dimuat. */
+  var shopClosed = false;
+  var shopClosedMessage = 'Tutup, buka lagi jam 08:00';
+  function applyShopSettings(d) {
+    shopClosed = !!(d && d.open === false);
+    if (shopClosed) {
+      var m = d && typeof d.openMessage === 'string' ? d.openMessage.trim() : '';
+      shopClosedMessage = m || 'Tutup, buka lagi jam 08:00';
+    }
+    applyShopClosed();
+  }
+  function applyShopClosed() {
+    var banner = $('closedBanner');
+    var text = $('closedBannerText');
+    if (banner) banner.hidden = !shopClosed;
+    if (text && shopClosed) text.textContent = shopClosedMessage;
+    // Pesan Cepat (tautan WA): matikan seperti tautan Pesan di kartu.
+    var waBtn = $('orderWaBtn');
+    if (waBtn) {
+      waBtn.classList.toggle('btn-disabled', shopClosed);
+      if (shopClosed) waBtn.setAttribute('aria-disabled', 'true');
+      else waBtn.removeAttribute('aria-disabled');
+    }
+    // Sinkronkan tombol kartu + checkout (ikut shopClosed di applyStock).
+    applyStock();
+  }
+  /* ---- foto kue pengganti dari server (diunggah pemilik) ----
+     Tanpa server / tanpa mapping / fetch gagal: foto default tetap.
+     Dengan server, foto kartu diganti dengan URL pengganti (sudah
+     termasuk cache-buster ?v=... dari server). Hanya foto kartu menu;
+     foto hero dan tempat lain tidak diubah. */
+  var cakePhotoMap = null;
+  function fetchCakePhotos() {
+    if (typeof fetch !== 'function') { cakePhotoMap = null; applyCakePhotos(); return Promise.resolve(null); }
+    return fetch('/api/cake-photos')
+      .then(function (r) { if (!r.ok) throw new Error('foto-' + r.status); return r.json(); })
+      .then(function (d) {
+        cakePhotoMap = (d && typeof d === 'object') ? d : {};
+        applyCakePhotos();
+        return cakePhotoMap;
+      })
+      .catch(function () { cakePhotoMap = null; applyCakePhotos(); return null; });
+  }
+  function applyCakePhotos() {
+    Object.keys(MENU).forEach(function (id) {
+      var addBtn = document.querySelector('[data-add="' + id + '"]');
+      if (!addBtn) return;
+      var card = addBtn.closest('article.card');
+      if (!card) return;
+      var img = card.querySelector('img');
+      if (!img) return;
+      var url = (cakePhotoMap && typeof cakePhotoMap[id] === 'string' && cakePhotoMap[id])
+        ? cakePhotoMap[id] : MENU[id].img;
+      if (img.getAttribute('src') !== url) img.setAttribute('src', url);
+    });
+  }
+  function renderShipProgress() {
+    var box = $('shipProgress');
+    if (!box) return;
+    if (cartCount(cart) === 0) { box.hidden = true; return; }
+    var subtotal = cartTotals().subtotal;
+    var text = $('shipProgressText'), fill = $('shipProgressFill');
+    if (subtotal >= freeShipThreshold) {
+      text.textContent = 'Selamat! Kamu dapat gratis ongkir';
+      text.classList.add('done');
+      fill.style.width = '100%';
+    } else {
+      text.textContent = 'Tambah ' + fmt(freeShipThreshold - subtotal) + ' lagi untuk gratis ongkir';
+      text.classList.remove('done');
+      fill.style.width = Math.min(100, Math.round(subtotal / freeShipThreshold * 100)) + '%';
+    }
+    box.hidden = false;
+  }
   /* Ulasan pelanggan (maks 3, rating tertinggi lalu terbaru). */
   function fetchReviews() {
     var list = $('reviewList'), summary = $('reviewSummary'), empty = $('reviewEmpty');
@@ -568,10 +949,11 @@
         list.innerHTML = revs.map(function (rv) {
           var stars = '★★★★★'.slice(0, rv.rating) + '☆☆☆☆☆'.slice(0, 5 - rv.rating);
           var when = new Date(rv.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
-          return '<div class="review-card"><span class="review-stars">' + stars + '</span>'
+          return '<div class="review-card reveal"><span class="review-stars">' + stars + '</span>'
             + (rv.comment ? '<p>' + escapeHtml(rv.comment) + '</p>' : '<p><i>Tanpa komentar.</i></p>')
             + '<b>' + escapeHtml(rv.nama) + '</b> <small>· ' + when + '</small></div>';
         }).join('');
+        observeReveals();
         return d;
       })
       .catch(function () { summary.textContent = 'Ulasan hanya tampil saat toko dibuka lewat link demo.'; return null; });
@@ -778,6 +1160,7 @@
   });
 
   function addToCart(id) {
+    if (shopClosed) return;
     if (!MENU[id]) return;
     var s = stockOf(id);
     if (s != null && s <= 0) { toast('Stok ' + MENU[id].name + ' habis'); return; }
@@ -811,6 +1194,32 @@
   /* tombol "+ Keranjang" di tiap kartu */
   document.querySelectorAll('[data-add]').forEach(function (btn) {
     btn.addEventListener('click', function () { addToCart(btn.getAttribute('data-add')); });
+  });
+
+  /* Bagikan kue via WhatsApp: tiap kartu punya tombol "Bagikan" kecil.
+     Di HP pakai share sheet bawaan (navigator.share); kalau tidak ada,
+     buka wa.me dengan teks nama + harga TERBARU + link halaman ini.
+     Link memakai URL halaman saat ini (tanpa query/hash) — tidak ada
+     URL toko yang di-hardcode, karena alamatnya bisa berubah. */
+  function shareUrl() {
+    return window.location.href.split('#')[0].split('?')[0];
+  }
+  function shareText(id) {
+    return 'Coba ' + MENU[id].name + ' (' + MENU[id].isi + ') dari Kedai Kue Nia — '
+      + fmt(priceOf(id)) + ' per box. Pesan di sini: ' + shareUrl();
+  }
+  $('menuGrid').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-share]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-share');
+    if (!MENU[id]) return;
+    var text = shareText(id);
+    if (navigator.share) {
+      navigator.share({ title: 'Kedai Kue Nia', text: text, url: shareUrl() })
+        .catch(function () { /* batal / gagal: diam saja, jangan paksa buka WA */ });
+    } else {
+      window.open(waLink(text), '_blank');
+    }
   });
 
   /* tombol jumlah & hapus di dalam keranjang (event delegation) */
@@ -984,6 +1393,7 @@
      setelah halaman dimuat. Kalau server tidak ada, fetch gagal
      diam-diam dan checkout jalan seperti biasa. */
   $('checkoutBtn').addEventListener('click', function () {
+    if (shopClosed) return;
     if (cartCount(cart) === 0) return;
     if (!requireName($('cartNama'))) return;
     Promise.all([fetchStock(), fetchPromos()]).then(function () {
@@ -1075,11 +1485,7 @@
 
   /* cari kue: ketik, kartu menu langsung tersaring */
   var searchBar = $('searchBar'), searchInput = $('searchInput');
-  $('searchToggle').addEventListener('click', function () {
-    var open = searchBar.classList.toggle('open');
-    if (open) searchInput.focus();
-  });
-  searchInput.addEventListener('input', function () {
+  function filterMenu() {
     var q = searchInput.value.trim().toLowerCase();
     var visible = 0;
     document.querySelectorAll('#menuGrid .card').forEach(function (card) {
@@ -1088,6 +1494,24 @@
       if (hit) visible++;
     });
     $('noResult').hidden = visible !== 0;
+    $('searchClear').hidden = !searchInput.value;
+  }
+  $('searchToggle').addEventListener('click', function () {
+    var open = searchBar.classList.toggle('open');
+    if (open) { searchInput.focus(); filterMenu(); }
+  });
+  searchInput.addEventListener('input', filterMenu);
+  /* tombol X: hapus pencarian, tampilkan semua kue lagi */
+  $('searchClear').addEventListener('click', function () {
+    searchInput.value = '';
+    filterMenu();
+    searchInput.focus();
+  });
+  /* tombol X spanduk promo: tutup sampai halaman dimuat ulang */
+  $('promoBannerClose').addEventListener('click', function () {
+    promoBannerDismissed = true;
+    $('promoBanner').hidden = true;
+    stopPromoCountdown();
   });
 
   /* menu HP (checkbox): begitu tautan ditekan, menunya menutup sendiri */
@@ -1117,6 +1541,9 @@
   /* nama wajib diisi: kosong -> tombol tidak mengirim, bidangnya goyang
      dan merah; mulai mengetik langsung hilang */
   $('orderWaBtn').addEventListener('click', function (e) {
+    // Toko tutup: cegah juga klik programatik dari submit form (yang
+    // menembus pointer-events:none pada tautan yang nonaktif).
+    if (shopClosed) { e.preventDefault(); return; }
     if (!requireName($('fNama'))) e.preventDefault();
   });
   $('fNama').addEventListener('input', function () { clearFlag($('fNama')); });
@@ -1125,6 +1552,43 @@
     updateOrderLink();
     $('orderWaBtn').click();
   });
+
+  /* ---- animasi masuk saat scroll (landing page) ----
+     Elemen .reveal muncul pelan (fade + naik sedikit) saat di-scroll ke
+     area terlihat. Kartu-kartu dalam satu grid muncul berurutan (stagger).
+     Tanpa IntersectionObserver / kalau gerak dikurangi, semua langsung tampil. */
+  var revealObserver = null;
+  function observeReveals() {
+    var els = document.querySelectorAll('.reveal:not(.reveal-observed)');
+    if (!els.length) return;
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      els.forEach(function (el) { el.classList.add('visible', 'reveal-observed'); });
+      return;
+    }
+    if (!('IntersectionObserver' in window)) {
+      els.forEach(function (el) { el.classList.add('visible', 'reveal-observed'); });
+      return;
+    }
+    if (!revealObserver) {
+      revealObserver = new IntersectionObserver(function (entries) {
+        entries.forEach(function (en) {
+          if (en.isIntersecting) {
+            en.target.classList.add('visible');
+            revealObserver.unobserve(en.target);
+          }
+        });
+      }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    }
+    els.forEach(function (el) {
+      var parent = el.parentNode;
+      if (parent && (parent.classList.contains('menu-grid') || parent.classList.contains('review-list'))) {
+        var idx = Array.prototype.indexOf.call(parent.children, el);
+        el.style.transitionDelay = (idx * 70) + 'ms';
+      }
+      el.classList.add('reveal-observed');
+      revealObserver.observe(el);
+    });
+  }
 
   /* tahun footer */
   $('year').textContent = new Date().getFullYear();
@@ -1140,9 +1604,15 @@
   updateOrderLink();
   renderCart();
   fetchStock();
+  fetchPrices();
   fetchPromos();
+  fetchBestSeller();
   fetchZones();
   fetchReviews();
+  fetchShopSettings();
+  fetchCakePhotos();
+  setTimeout(fetchOrderToasts, 4000);
+  observeReveals();
 
   /* diekspos untuk pengetesan */
   window.KueNia = {
@@ -1156,7 +1626,23 @@
     getOrderId: function () { return lastOrderId; }, setOrderId: setOrderId,
     trackOrder: trackOrder, statusLabel: statusLabel,
     getPromo: function () { return activePromo; }, refreshPromos: fetchPromos,
+    refreshPrices: fetchPrices,
     priceOf: priceOf, applyPromo: applyPromo,
+    renderPromoBanner: renderPromoBanner,
+    formatCountdown: formatCountdown, updatePromoCountdown: updatePromoCountdown,
+    getPromoEndMs: function () { return promoEndMs; },
+    refreshOrderToasts: fetchOrderToasts, showNextOrderToast: showNextOrderToast,
+    stopOrderToasts: stopOrderToasts,
+    getOrderToastQueue: function () { return orderToastQueue.slice(); },
+    getFreeShipThreshold: function () { return freeShipThreshold; },
+    refreshShopSettings: fetchShopSettings, renderShipProgress: renderShipProgress,
+    getShopClosed: function () { return shopClosed; },
+    applyShopClosed: applyShopClosed,
+    refreshCakePhotos: fetchCakePhotos, applyCakePhotos: applyCakePhotos,
+    getCakePhotos: function () { return cakePhotoMap; },
+    refreshBestSeller: fetchBestSeller, getBestSeller: function () { return bestSellerId; },
+    reorderFromTracked: reorderFromTracked, getTrackedOrder: function () { return trackedOrder; },
+    shareText: shareText, shareUrl: shareUrl,
     normalizeWa: normalizeWa, validWa: validWa,
     getSender: function () { return ($('paySender').value || '').trim(); },
     getWa: function () { return normalizeWa($('payWa').value || ''); },

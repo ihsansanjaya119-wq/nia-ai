@@ -5,30 +5,30 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Dashboard Pemilik — Nia AI</title>
 <style>
-/* Tema putih bersih premium — admin modern minimal (sidebar + konten). */
+/* Tema krem lembut — palet Kedai Kue Nia (sage muted, tanpa warna vivid). */
 :root {
-  --bg: #F6F7F9;
+  --bg: #FCF8F1;
   --surface: #FFFFFF;
-  --ink: #111827;
-  --ink-2: #374151;
-  --muted: #6B7280;
-  --line: #E5E7EB;
-  --line-soft: #EEF0F3;
-  --accent: #4F46E5;
-  --accent-ink: #4338CA;
-  --accent-soft: #EEF2FF;
-  --green: #16A34A;
-  --green-dark: #15803D;
-  --green-soft: #DCFCE7;
-  --red: #DC2626;
-  --red-soft: #FEF2F2;
-  --amber: #B45309;
-  --amber-soft: #FEF3C7;
-  --blue: #2563EB;
-  --blue-soft: #EFF6FF;
+  --ink: #4B3B32;
+  --ink-2: #6B574C;
+  --muted: #8A7364;
+  --line: #EAD9C2;
+  --line-soft: #F6ECDD;
+  --accent: #5E8C61;
+  --accent-ink: #476B4A;
+  --accent-soft: #EDF1E8;
+  --green: #5E8C61;
+  --green-dark: #476B4A;
+  --green-soft: #EDF1E8;
+  --red: #C0392B;
+  --red-soft: #FDF0EE;
+  --amber: #A98336;
+  --amber-soft: #FAF3E3;
+  --blue: #5E8C61;
+  --blue-soft: #EDF1E8;
   --radius: 16px;
-  --shadow: 0 1px 2px rgba(16, 24, 40, .05), 0 1px 3px rgba(16, 24, 40, .06);
-  --shadow-lg: 0 12px 32px rgba(16, 24, 40, .14);
+  --shadow: 0 1px 2px rgba(75, 59, 50, .05), 0 1px 3px rgba(75, 59, 50, .06);
+  --shadow-lg: 0 12px 32px rgba(75, 59, 50, .14);
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -43,7 +43,7 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neu
 .nav { flex: 1; overflow-y: auto; padding: 8px 12px 16px; }
 .nav-group-title { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--muted); padding: 16px 12px 6px; }
 .nav-item { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 12px; border: none; border-radius: 10px; background: none; cursor: pointer; font-family: inherit; font-size: 14.5px; font-weight: 500; color: var(--ink-2); text-align: left; transition: background .15s ease, color .15s ease; }
-.nav-item:hover { background: #F3F4F6; color: var(--ink); }
+.nav-item:hover { background: #F6ECDD; color: var(--ink); }
 .nav-item.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .nav-item svg { width: 18px; height: 18px; flex: none; }
 .sidebar-foot { border-top: 1px solid var(--line-soft); padding: 14px 20px 18px; }
@@ -70,15 +70,15 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neu
 .rise { animation: riseIn .35s cubic-bezier(.22,.61,.36,1) both; }
 @keyframes riseIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 .stat, .card, .stock-card, .dash-form, .chat-box, .suggest { transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
-.stat:hover, .card:hover, .stock-card:hover, .dash-form:hover, .chat-box:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(16, 24, 40, .10); }
+.stat:hover, .card:hover, .stock-card:hover, .dash-form:hover, .chat-box:hover { transform: translateY(-2px); box-shadow: 0 8px 24px rgba(75, 59, 50, .10); }
 .nav-item { transition: background .15s ease, color .15s ease, transform .15s ease; }
 .nav-item:hover { transform: translateX(2px); }
 .btn { transition: filter .15s ease, transform .15s ease, box-shadow .15s ease; }
 .btn:hover { transform: translateY(-1px); }
 .btn:active { transform: translateY(0); }
-.stock-bar { height: 6px; border-radius: 999px; background: #EEF0F3; overflow: hidden; margin-top: 10px; }
+.stock-bar { height: 6px; border-radius: 999px; background: #F6ECDD; overflow: hidden; margin-top: 10px; }
 .stock-bar-fill { height: 100%; border-radius: inherit; background: var(--accent); transform-origin: left center; animation: barGrow .6s cubic-bezier(.22,.61,.36,1) both; }
-.stock-card.low .stock-bar-fill { background: #D97706; }
+.stock-card.low .stock-bar-fill { background: #B08D3C; }
 .stock-card.out .stock-bar-fill { background: var(--red); }
 @keyframes barGrow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 section { margin-bottom: 28px; }
@@ -87,8 +87,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .page-head h2 { margin-bottom: 0; }
 
 /* ---------- Badge mode AI ---------- */
-.badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #F3F4F6; color: var(--ink-2); border: 1px solid var(--line); }
-.badge.gemini { background: var(--blue-soft); color: var(--blue); border-color: #BFDBFE; }
+.badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #F6ECDD; color: var(--ink-2); border: 1px solid var(--line); }
+.badge.gemini { background: var(--blue-soft); color: var(--blue); border-color: #CFDDCF; }
 
 /* ---------- Statistik ---------- */
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
@@ -105,7 +105,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .status.perlu-persetujuan { background: var(--amber-soft); color: var(--amber); }
 .status.diusulkan { background: var(--amber-soft); color: var(--amber); }
 .status.aktif { background: var(--green-soft); color: var(--green-dark); }
-.status.berhenti { background: #F3F4F6; color: var(--muted); }
+.status.berhenti { background: #F6ECDD; color: var(--muted); }
 .status.ditolak { background: var(--red-soft); color: var(--red); }
 .status.diproses { background: var(--amber-soft); color: var(--amber); }
 .status.packing { background: var(--amber-soft); color: var(--amber); }
@@ -122,7 +122,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .dash-form { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); margin-bottom: 12px; }
 .dash-form .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
 .dash-form label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
-.dash-form input { min-height: 44px; padding: 8px 12px; border: 1.5px solid #D1D5DB; border-radius: 10px; font-family: inherit; font-size: 15px; background: var(--surface); color: var(--ink); }
+.dash-form input { min-height: 44px; padding: 8px 12px; border: 1.5px solid #DCC9B3; border-radius: 10px; font-family: inherit; font-size: 15px; background: var(--surface); color: var(--ink); }
 .dash-form input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
 .order-items { color: var(--muted); font-size: 14px; margin: 6px 0; }
 .order-contact { color: var(--muted); font-size: 14px; margin: 6px 0; }
@@ -136,14 +136,14 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .proof-thumb { width: 96px; height: 128px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; margin-top: 4px; }
 .agent-msg { font-size: 14px; background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
 .order-actions { display: flex; gap: 8px; margin-top: 10px; }
-.review-stars { color: #D97706; letter-spacing: 1px; }
+.review-stars { color: var(--accent); letter-spacing: 1px; }
 
 /* ---------- Tombol ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 600; text-decoration: none; transition: filter .15s ease; }
 .btn:hover { filter: brightness(.96); }
 .btn-green { background: var(--green); color: #fff; }
 .btn-green:hover { background: var(--green-dark); }
-.btn-outline { background: transparent; color: var(--ink); border: 2px solid #D1D5DB; }
+.btn-outline { background: transparent; color: var(--ink); border: 2px solid #DCC9B3; }
 .btn-red { background: var(--red); color: #fff; }
 .btn-caramel { background: var(--accent); color: #fff; }
 .btn-caramel:hover { background: var(--accent-ink); }
@@ -153,17 +153,19 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 /* ---------- Stok ---------- */
 .stock-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .stock-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
-.stock-card.low { border-color: #FCA5A5; background: var(--red-soft); }
-.stock-card.out { border-color: #FCA5A5; background: var(--red-soft); }
+.stock-card.low { border-color: #E3B8A6; background: var(--red-soft); }
+.stock-card.out { border-color: #E3B8A6; background: var(--red-soft); }
 .stock-card .out-label { color: var(--red); font-weight: 700; }
 .stock-actions { margin-top: 10px; }
 .stock-card b { display: block; font-size: 15px; }
 .stock-card .n { font-size: 24px; font-weight: 800; color: var(--ink); }
 .stock-card.low .n { color: var(--red); }
 .stock-card span { font-size: 13px; color: var(--muted); }
+/* Foto kue di kartu stok (foto pengganti dari dashboard, atau foto default toko). */
+.cake-thumb { width: 100%; height: 120px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; margin-bottom: 8px; background: var(--line-soft); }
 
 /* ---------- Saran & chat ---------- */
-.suggest { background: var(--accent-soft); border: 1px solid #E0E7FF; border-radius: var(--radius); padding: 16px; }
+.suggest { background: var(--accent-soft); border: 1px solid #D9E4D9; border-radius: var(--radius); padding: 16px; }
 .suggest ul { margin-left: 20px; }
 .suggest li { margin-bottom: 6px; }
 .chat-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
@@ -171,12 +173,12 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .chat-msg { margin-bottom: 10px; font-size: 15px; }
 .chat-msg b { color: var(--accent-ink); }
 .chat-row { display: flex; gap: 8px; }
-.chat-row input { flex: 1; min-height: 48px; padding: 10px 14px; border: 1.5px solid #D1D5DB; border-radius: 999px; font-family: inherit; font-size: 16px; background: var(--surface); color: var(--ink); }
+.chat-row input { flex: 1; min-height: 48px; padding: 10px 14px; border: 1.5px solid #DCC9B3; border-radius: 999px; font-family: inherit; font-size: 16px; background: var(--surface); color: var(--ink); }
 .chat-row input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
 /* ---------- Badge pesanan baru ---------- */
-.new-order-badge { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 16px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 14px; font-weight: 700; background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(79, 70, 229, .35); }
+.new-order-badge { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 16px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 14px; font-weight: 700; background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(94, 140, 97, .35); }
 .new-order-badge[hidden] { display: none; }
 .note { font-size: 13px; color: var(--muted); margin-top: 8px; }
 
@@ -184,7 +186,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 @media (max-width: 900px) {
   .sidebar { transform: translateX(-105%); transition: transform .3s cubic-bezier(.22,.61,.36,1), box-shadow .3s ease; box-shadow: none; }
   .sidebar.open { transform: none; box-shadow: var(--shadow-lg); }
-  .overlay { display: block; position: fixed; inset: 0; background: rgba(17, 24, 39, .45); z-index: 30; opacity: 0; pointer-events: none; transition: opacity .3s ease; }
+  .overlay { display: block; position: fixed; inset: 0; background: rgba(75, 59, 50, .45); z-index: 30; opacity: 0; pointer-events: none; transition: opacity .3s ease; }
   .overlay.show { opacity: 1; pointer-events: auto; }
   .app { margin-left: 0; }
   .hamburger { display: inline-flex; }
@@ -201,6 +203,25 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-delay: 0ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
   html { scroll-behavior: auto; }
+}
+
+/* ---------- Nota cetak (tombol "Cetak Nota" per pesanan) ---------- */
+/* Wadah nota: tersembunyi di layar, hanya muncul saat print. */
+#notaPrint { display: none; }
+.nota { font-family: Arial, Helvetica, sans-serif; color: #222; font-size: 13px; line-height: 1.45; max-width: 80mm; margin: 0 auto; }
+.nota h3 { text-align: center; font-size: 17px; margin: 0 0 2px; letter-spacing: .02em; }
+.nota .nota-sub { text-align: center; font-size: 12px; margin: 0; }
+.nota hr { border: none; border-top: 1px dashed #888; margin: 8px 0; }
+.nota table { width: 100%; border-collapse: collapse; }
+.nota td { padding: 2px 0; vertical-align: top; }
+.nota td.r { text-align: right; white-space: nowrap; }
+.nota .nota-total td { font-weight: 700; border-top: 1px dashed #888; padding-top: 6px; }
+.nota .nota-foot { text-align: center; font-size: 12px; margin-top: 10px; }
+@media print {
+  @page { margin: 8mm; }
+  body * { visibility: hidden; }
+  #notaPrint, #notaPrint * { visibility: visible; }
+  #notaPrint { display: block; position: absolute; left: 0; top: 0; width: 100%; }
 }
 </style>
 </head>
@@ -304,6 +325,16 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 <section>
     <h2>Stok Kue</h2>
     <div class="stock-grid" id="stockGrid"><p class="empty">Memuat stok…</p></div>
+    <p class="note" id="cakePhotoMsg" hidden></p>
+  </section>
+<section>
+    <h2>Harga Kue</h2>
+    <div class="dash-form">
+      <div class="form-row" id="priceForm"><p class="empty">Memuat harga…</p></div>
+      <div style="margin-top:12px;"><button class="btn btn-caramel" id="priceSaveBtn" type="button">Simpan Harga</button></div>
+      <p class="note" id="priceMsg" hidden></p>
+    </div>
+    <p class="note">Harga di sini yang dipakai toko dan penghitungan total pesanan. Ubah harga lalu tekan Simpan Harga — harga baru langsung tampil di toko. Harga hanya berubah lewat aksi kamu di sini, tidak berubah sendiri.</p>
   </section>
 </div>
 <div class="page" id="page-promo">
@@ -392,6 +423,32 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-pengaturan">
+<section>
+    <h2>Toko</h2>
+    <div class="dash-form">
+      <p><span class="status aktif" id="shopStatusPill">Buka</span> <span id="shopStatusText">Memuat status toko…</span></p>
+      <div class="toolbar" style="margin-top:12px;">
+        <button class="btn btn-red" id="shopToggleBtn" type="button">Tutup Toko</button>
+      </div>
+      <div class="form-row" style="margin-top:12px;">
+        <div><label for="shopThreshold">Ambang gratis ongkir (Rp)</label><input id="shopThreshold" type="number" min="0" step="1000" style="width:140px"></div>
+        <div><label for="shopOpenMsg">Pesan saat toko tutup</label><input id="shopOpenMsg" type="text" style="width:280px" maxlength="200"></div>
+        <button class="btn btn-caramel" id="shopSaveBtn" type="button">Simpan Pengaturan Toko</button>
+      </div>
+      <p class="note" id="shopMsg" hidden></p>
+      <p class="note">Kalau toko ditutup, pelanggan di toko melihat pesan tutup dan tidak bisa memesan. Ambang 0 = ongkir selalu gratis. Perubahan tersimpan di server dan langsung berlaku di toko.</p>
+    </div>
+  </section>
+<section>
+    <h2>Notifikasi Pesanan (HP &amp; Laptop)</h2>
+    <p class="note" id="pushStatus">Memuat status notifikasi…</p>
+    <div class="toolbar">
+      <button class="btn btn-green" id="pushEnableBtn" type="button">Aktifkan Notifikasi Pesanan</button>
+      <button class="btn btn-outline" id="pushTestBtn" type="button">Kirim Notifikasi Tes</button>
+    </div>
+    <p class="note" id="pushMsg" hidden></p>
+    <p class="note">Begitu aktif, tiap ada pesanan baru HP/laptop berbunyi + bergetar walau dashboard tidak dibuka. Batasan jujur: perangkat harus nyala dan ada internet saat notifikasi dikirim; iPhone butuh iOS 16.4+ dan situs ditambahkan ke Home Screen dulu (buka dari ikon Home Screen, bukan tab Safari biasa), lalu izinkan notifikasi di sana; di laptop, notifikasi muncul selama browser (Chrome/Edge) berjalan — boleh diminimalkan, cukup di taskbar. Situs statis (GitHub Pages) tidak bisa push — fitur ini hanya jalan di server ini.</p>
+  </section>
 <section>
     <div class="toolbar">
       <button class="btn btn-outline" id="refreshBtn" type="button">Muat Ulang Data</button>
@@ -491,6 +548,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 
   function loadOrders() {
     return fetch('/api/orders').then(function (r) { return r.json(); }).then(function (d) {
+      lastOrders = d.orders || [];
       // Deteksi pesanan baru sejak halaman dimuat (polling 15 detik):
       // pemuatan pertama hanya mencatat, pesanan yang muncul sesudahnya
       // memunculkan badge + beep.
@@ -548,6 +606,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
               return '<button class="btn btn-small stage-btn' + (o.status === st ? ' selected' : '') + '" type="button" data-stage="' + st + '" data-id="' + o.id + '">' + lbl + '</button>';
             }).join('')
             + '</div>' : '')
+          + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + o.id + '">🖨 Cetak Nota</button></div>'
           + '</div>';
       });
       list.innerHTML = html;
@@ -559,11 +618,26 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           ph += '<div class="card"><div class="order-head"><b>' + esc(o.nama) + '</b>'
             + '<span class="status ' + o.status + '">' + statusLabel(o.status) + '</span></div>'
             + '<p class="order-items">' + pitems + '</p>'
-            + '<p class="order-total">Total: ' + fmt(o.total) + '</p></div>';
+            + '<p class="order-total">Total: ' + fmt(o.total) + '</p>'
+            + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + o.id + '">🖨 Cetak Nota</button></div></div>';
         });
         pv.innerHTML = ph;
       }
     });
+  }
+
+  /* Foto default tiap kue (sama dengan folder images/ toko). Kalau ada
+     foto pengganti dari /api/cake-photos, foto pengganti yang dipakai. */
+  var CAKE_IMG = {
+    risol: '/images/risol.jpg', onde: '/images/onde-onde.jpg', nona: '/images/nona-manis.jpg',
+    klepon: '/images/klepon.jpg', lapis: '/images/kue-lapis.jpg', dadar: '/images/dadar-gulung.jpg'
+  };
+  var cakePhotosCache = {};
+  function loadCakePhotos() {
+    return fetch('/api/cake-photos').then(function (r) { return r.json(); }).then(function (d) {
+      cakePhotosCache = d || {};
+      loadStock();
+    }).catch(function () { /* gagal diam-diam: foto default tetap tampil */ });
   }
 
   function loadStock() {
@@ -573,12 +647,17 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         var low = it.stock <= 5;
         var out = it.stock === 0;
         var pct = Math.min(Math.round(it.stock / 20 * 100), 100);
-        html += '<div class="stock-card' + (low ? ' low' : '') + (out ? ' out' : '') + '"><b>' + esc(it.name) + '</b>'
+        var photo = cakePhotosCache[it.id] || CAKE_IMG[it.id] || '';
+        html += '<div class="stock-card' + (low ? ' low' : '') + (out ? ' out' : '') + '">'
+          + '<img class="cake-thumb" src="' + esc(photo) + '" alt="Foto ' + esc(it.name) + '">'
+          + '<b>' + esc(it.name) + '</b>'
           + '<span class="n">' + it.stock + '</span> <span>box (' + esc(it.isi) + ')</span>'
           + '<div class="stock-bar"><div class="stock-bar-fill" style="width:' + pct + '%"></div></div>'
           + (out ? '<br><span class="out-label">Habis</span>'
             : (low ? '<br><span>⚠ Stok menipis</span>' : ''))
-          + '<div class="stock-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + it.id + '">+10</button></div></div>';
+          + '<div class="stock-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + it.id + '">+10</button> '
+          + '<button class="btn btn-outline btn-small" type="button" data-cake-photo-btn="' + it.id + '">Ganti Foto</button>'
+          + '<input type="file" accept="image/*" hidden data-cake-photo-input="' + it.id + '"></div></div>';
       });
       $('stockGrid').innerHTML = html;
     });
@@ -652,6 +731,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   // dengan halaman (klik/ketik) — sebelum itu AudioContext diblokir
   // browser, tapi badge tetap tampil.
   var seenOrderIds = null; // null = pemuatan pertama
+  var lastOrders = []; // pesanan terakhir dari /api/orders — dipakai Cetak Nota
   var newOrderCount = 0;
   var audioCtx = null;
   function beep() {
@@ -815,12 +895,262 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     });
   }
 
+  /* ---- Harga kue (diubah pemilik, dipakai toko + total pesanan) ----
+     Input hanya diisi ulang dari server kalau tidak sedang diketik
+     pemilik — refresh 15 detik tidak boleh menghapus ketikan. */
+  var pricesCache = null;
+  function loadPrices() {
+    return fetch('/api/prices').then(function (r) { return r.json(); }).then(function (d) {
+      pricesCache = d;
+      var form = $('priceForm');
+      (d.items || []).forEach(function (it) {
+        var wrap = $('price-wrap-' + it.id);
+        if (!wrap) {
+          wrap = document.createElement('div');
+          wrap.id = 'price-wrap-' + it.id;
+          var label = document.createElement('label');
+          label.setAttribute('for', 'price-' + it.id);
+          label.textContent = it.name + ' (' + it.isi + ')';
+          var input = document.createElement('input');
+          input.id = 'price-' + it.id;
+          input.type = 'number';
+          input.min = '1';
+          input.step = '100';
+          input.style.width = '110px';
+          input.addEventListener('input', function () { input.dataset.dirty = '1'; });
+          wrap.appendChild(label);
+          wrap.appendChild(input);
+          form.appendChild(wrap);
+        }
+        var inputEl = $('price-' + it.id);
+        if (document.activeElement !== inputEl && !inputEl.dataset.dirty) {
+          inputEl.value = it.price;
+        }
+      });
+      var loading = form.querySelector('.empty');
+      if (loading) loading.remove();
+    }).catch(function () { /* gagal diam-diam: harga tetap seperti sebelumnya */ });
+  }
+  $('priceSaveBtn').addEventListener('click', function () {
+    var msg = $('priceMsg');
+    msg.hidden = true;
+    var prices = {};
+    var bad = null;
+    (pricesCache && pricesCache.items || []).forEach(function (it) {
+      var v = Math.floor(Number($('price-' + it.id).value));
+      if (!Number.isInteger(v) || v <= 0) bad = it.name;
+      else prices[it.id] = v;
+    });
+    if (bad) {
+      msg.textContent = 'Harga ' + bad + ' harus angka lebih dari 0.';
+      msg.hidden = false;
+      return;
+    }
+    fetch('/api/prices', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ prices: prices })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        if (res.status === 200) {
+          (pricesCache.items || []).forEach(function (it) {
+            var el = $('price-' + it.id);
+            if (el) delete el.dataset.dirty;
+          });
+          msg.textContent = 'Harga tersimpan. Harga baru langsung tampil di toko.';
+          msg.hidden = false;
+          refreshAll();
+        } else {
+          msg.textContent = (res.d && res.d.error) || 'Harga gagal disimpan.';
+          msg.hidden = false;
+        }
+      });
+  });
+
+  /* ---- Pengaturan toko (buka/tutup + ambang gratis ongkir + pesan tutup) ----
+     Input hanya diisi ulang dari server kalau tidak sedang diketik
+     pemilik — refresh 15 detik tidak boleh menghapus ketikan (pola yang
+     sama dengan Harga Kue). Saklar menyimpan langsung saat diklik. */
+  var shopSettingsCache = null;
+  function loadShopSettings() {
+    return fetch('/api/shop-settings').then(function (r) { return r.json(); }).then(function (d) {
+      shopSettingsCache = d;
+      var pill = $('shopStatusPill');
+      pill.textContent = d.open ? 'Buka' : 'Tutup';
+      pill.className = 'status ' + (d.open ? 'aktif' : 'ditolak');
+      $('shopStatusText').textContent = d.open
+        ? 'Toko sedang BUKA — pelanggan bisa memesan.'
+        : 'Toko sedang TUTUP — pelanggan melihat: "' + d.openMessage + '"';
+      var toggle = $('shopToggleBtn');
+      toggle.textContent = d.open ? 'Tutup Toko' : 'Buka Toko';
+      toggle.className = 'btn ' + (d.open ? 'btn-red' : 'btn-green');
+      var th = $('shopThreshold');
+      if (document.activeElement !== th && !th.dataset.dirty) th.value = d.freeShippingThreshold;
+      var om = $('shopOpenMsg');
+      if (document.activeElement !== om && !om.dataset.dirty) om.value = d.openMessage || '';
+    }).catch(function () { /* gagal diam-diam: pengaturan tetap seperti sebelumnya */ });
+  }
+  $('shopThreshold').addEventListener('input', function () { $('shopThreshold').dataset.dirty = '1'; });
+  $('shopOpenMsg').addEventListener('input', function () { $('shopOpenMsg').dataset.dirty = '1'; });
+  $('shopToggleBtn').addEventListener('click', function () {
+    if (!shopSettingsCache) return;
+    var msg = $('shopMsg');
+    msg.hidden = true;
+    fetch('/api/shop-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ open: !shopSettingsCache.open })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        if (res.status === 200) {
+          msg.textContent = res.d.open ? 'Toko sudah DIBUKA — pelanggan bisa memesan lagi.' : 'Toko sudah DITUTUP — pelanggan melihat pesan tutup.';
+          msg.hidden = false;
+          refreshAll();
+        } else {
+          msg.textContent = (res.d && res.d.error) || 'Status toko gagal diubah.';
+          msg.hidden = false;
+        }
+      });
+  });
+  $('shopSaveBtn').addEventListener('click', function () {
+    var msg = $('shopMsg');
+    msg.hidden = true;
+    var th = Math.floor(Number($('shopThreshold').value));
+    var om = ($('shopOpenMsg').value || '').trim();
+    if (!Number.isInteger(th) || th < 0 || th > 10000000) {
+      msg.textContent = 'Ambang gratis ongkir harus angka 0–10.000.000.';
+      msg.hidden = false;
+      return;
+    }
+    if (!om) {
+      msg.textContent = 'Pesan tutup tidak boleh kosong.';
+      msg.hidden = false;
+      return;
+    }
+    fetch('/api/shop-settings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ freeShippingThreshold: th, openMessage: om })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        if (res.status === 200) {
+          delete $('shopThreshold').dataset.dirty;
+          delete $('shopOpenMsg').dataset.dirty;
+          msg.textContent = 'Pengaturan toko tersimpan. Ambang gratis ongkir: ' + fmt(th) + '.';
+          msg.hidden = false;
+          refreshAll();
+        } else {
+          msg.textContent = (res.d && res.d.error) || 'Pengaturan toko gagal disimpan.';
+          msg.hidden = false;
+        }
+      });
+  });
+
+  /* ---- Ganti foto kue (dari kartu Stok) ----
+     Foto diperkecil dulu lewat canvas (maks 1280px, JPEG 0.82) — pola
+     yang sama dengan foto bukti transfer di toko: createImageBitmap
+     (supaya orientasi foto HP tidak miring) -> Image -> FileReader. */
+  function cakeDrawToDataUrl(source, sw, sh) {
+    var maxSide = 1280;
+    var scale = Math.min(1, maxSide / Math.max(sw, sh));
+    var cw = Math.max(1, Math.round(sw * scale));
+    var ch = Math.max(1, Math.round(sh * scale));
+    var canvas = document.createElement('canvas');
+    canvas.width = cw; canvas.height = ch;
+    canvas.getContext('2d').drawImage(source, 0, 0, cw, ch);
+    return canvas.toDataURL('image/jpeg', 0.82);
+  }
+  function uploadCakePhoto(id, file, cakeName) {
+    var msg = $('cakePhotoMsg');
+    msg.hidden = false;
+    if (!file.type || file.type.indexOf('image/') !== 0) {
+      msg.textContent = 'Pilih file gambar (JPG/PNG/WebP).';
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      msg.textContent = 'Foto terlalu besar (maks 12 MB).';
+      return;
+    }
+    msg.textContent = 'Mengunggah foto ' + cakeName + '…';
+    function send(dataUrl) {
+      fetch('/api/cake-photo/' + encodeURIComponent(id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ photo: dataUrl })
+      }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+        .then(function (res) {
+          if (res.status === 200 && res.d && res.d.url) {
+            cakePhotosCache[id] = res.d.url;
+            msg.textContent = 'Foto ' + cakeName + ' berhasil diganti.';
+            loadStock();
+          } else {
+            msg.textContent = (res.d && res.d.error) || 'Foto gagal diunggah.';
+          }
+        }).catch(function () { msg.textContent = 'Foto gagal diunggah (server tidak tersedia).'; });
+    }
+    function fail() { msg.textContent = 'Foto tidak bisa dibaca — coba pilih foto lain yang tersimpan di HP'; }
+    function readWithFileReader() {
+      var reader = new FileReader();
+      reader.onload = function () { send(String(reader.result || '')); };
+      reader.onerror = fail;
+      try { reader.readAsDataURL(file); } catch (e) { fail(); }
+    }
+    function readWithImage() {
+      var url;
+      try { url = URL.createObjectURL(file); } catch (e) { readWithFileReader(); return; }
+      var img = new Image();
+      img.onload = function () {
+        try { URL.revokeObjectURL(url); } catch (e) {}
+        try { send(cakeDrawToDataUrl(img, img.naturalWidth || img.width, img.naturalHeight || img.height)); }
+        catch (e) { readWithFileReader(); }
+      };
+      img.onerror = function () {
+        try { URL.revokeObjectURL(url); } catch (e) {}
+        readWithFileReader();
+      };
+      img.src = url;
+    }
+    if (window.createImageBitmap) {
+      var bmpPromise = null;
+      try { bmpPromise = window.createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { bmpPromise = null; }
+      if (bmpPromise && bmpPromise.then) {
+        bmpPromise.then(function (bmp) {
+          try {
+            send(cakeDrawToDataUrl(bmp, bmp.width, bmp.height));
+            if (bmp.close) bmp.close();
+          } catch (e) { readWithImage(); }
+        }, function () { readWithImage(); });
+        return;
+      }
+    }
+    readWithImage();
+  }
+  $('stockGrid').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-cake-photo-btn]');
+    if (!btn) return;
+    var input = document.querySelector('[data-cake-photo-input="' + btn.getAttribute('data-cake-photo-btn') + '"]');
+    if (input) input.click();
+  });
+  $('stockGrid').addEventListener('change', function (e) {
+    var input = e.target.closest('[data-cake-photo-input]');
+    if (!input) return;
+    var id = input.getAttribute('data-cake-photo-input');
+    var file = input.files && input.files[0];
+    var card = input.closest('.stock-card');
+    var cakeName = card ? (card.querySelector('b') || {}).textContent || 'kue' : 'kue';
+    input.value = '';
+    if (!file) return;
+    uploadCakePhoto(id, file, cakeName);
+  });
+
   function refreshAll() {
     loadStatus();
     loadReport();
     loadOrders();
     loadPromos();
     loadStock();
+    loadPrices();
+    loadPushStatus();
     loadSuggestions();
     loadAlerts();
     loadVouchers();
@@ -828,6 +1158,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     loadInactive();
     loadReviewsDash();
     loadZones();
+    loadShopSettings();
+    loadCakePhotos();
   }
 
   // Restok +10 dari bagian "Perlu Restok" (delegasi: kartu dirender ulang tiap refresh).
@@ -963,6 +1295,65 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     }).then(function (r) { return r.json(); }).then(function () { refreshAll(); });
   });
 
+  /* ---------- Cetak Nota pesanan ---------- */
+  // Nota dibangun dari data pesanan yang sudah dimuat (lastOrders) — semua
+  // harga memakai harga saat pesanan dibuat (bukan harga terbaru).
+  // DP = 50% dari total, sisa dibayar di hari H. Label "(dibayar)" hanya
+  // muncul bila ada foto bukti transfer (o.proofUrl) — pesanan yang belum
+  // ada buktinya hanya tertulis "DP 50%".
+  function notaHtml(o) {
+    var dp = Math.round(o.total / 2);
+    var sisa = o.total - dp;
+    var when = new Date(o.createdAt).toLocaleString('id-ID');
+    var rows = '';
+    (o.items || []).forEach(function (it) {
+      var harga = (it.priceBefore && it.priceBefore !== it.price)
+        ? '<s>' + fmt(it.priceBefore) + '</s> ' + fmt(it.price)
+        : fmt(it.price);
+      rows += '<tr><td>' + esc(it.name) + ' × ' + it.qty + '<br><small>' + harga + ' / box</small></td>'
+        + '<td class="r">' + fmt(it.subtotal) + '</td></tr>';
+    });
+    var h = '<div class="nota">'
+      + '<h3>Kedai Kue Nia</h3>'
+      + '<p class="nota-sub">Jl. Sersan Abdullah, Sukadana, Lampung Timur<br>WA: 0857-5898-1324</p>'
+      + '<hr>'
+      + '<table>'
+      + '<tr><td>Kode</td><td class="r">' + esc(o.id) + '</td></tr>'
+      + '<tr><td>Tanggal</td><td class="r">' + esc(when) + '</td></tr>'
+      + '<tr><td>Pelanggan</td><td class="r">' + esc(o.nama) + '</td></tr>'
+      + (o.waNumber ? '<tr><td>WA Pelanggan</td><td class="r">' + esc(o.waNumber) + '</td></tr>' : '')
+      + '<tr><td>Untuk</td><td class="r">' + esc(o.fulfilLabel || (o.fulfil === 'tomorrow' ? 'Besok' : 'Hari ini')) + '</td></tr>'
+      + '<tr><td>Status</td><td class="r">' + esc(statusLabel(o.status)) + '</td></tr>'
+      + '</table><hr><table>' + rows + '</table><hr><table>'
+      + '<tr><td>Subtotal</td><td class="r">' + fmt(o.subtotal) + '</td></tr>'
+      + (o.voucher ? '<tr><td>Diskon voucher ' + esc(o.voucher.code) + ' (' + o.voucher.discountPct + '%)</td><td class="r">-' + fmt(o.voucher.discountAmount || 0) + '</td></tr>' : '')
+      + ((o.delivery && o.delivery.fee) ? '<tr><td>Ongkir (' + esc(o.delivery.zoneName) + ')</td><td class="r">' + fmt(o.delivery.fee) + '</td></tr>' : '')
+      + '<tr class="nota-total"><td>Total</td><td class="r">' + fmt(o.total) + '</td></tr>'
+      + '<tr><td>DP 50%' + (o.proofUrl ? ' (dibayar)' : '') + '</td><td class="r">' + fmt(dp) + '</td></tr>'
+      + '<tr class="nota-total"><td>Sisa (hari H)</td><td class="r">' + fmt(sisa) + '</td></tr>'
+      + '</table><hr>'
+      + '<p class="nota-foot">Terima kasih sudah order di Kedai Kue Nia!<br>Simpan nota ini sebagai bukti pesanan.</p>'
+      + '</div>';
+    return h;
+  }
+  function printNota(id) {
+    var o = null;
+    lastOrders.forEach(function (x) { if (x.id === id) o = x; });
+    if (!o) return;
+    $('notaPrint').innerHTML = notaHtml(o);
+    window.print();
+  }
+  $('ordersList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-print-nota]');
+    if (!btn) return;
+    printNota(btn.getAttribute('data-print-nota'));
+  });
+  $('ordersPreview').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-print-nota]');
+    if (!btn) return;
+    printNota(btn.getAttribute('data-print-nota'));
+  });
+
   function sendChat() {
     var input = $('chatInput');
     var msg = input.value.trim();
@@ -1009,6 +1400,90 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     fetch('/api/reset', { method: 'POST' }).then(function () { refreshAll(); });
   });
 
+  /* ---- Notifikasi pesanan (Web Push) ----
+     Langganan terikat origin (domain) — di server ini (FadeHost) tetap,
+     di situs statis (GitHub Pages) tidak bisa jalan. Semua kegagalan
+     ditampilkan jujur di pushMsg, tidak pernah crash. */
+  function pushSupported() {
+    return ('Notification' in window) && ('serviceWorker' in navigator) && ('PushManager' in window);
+  }
+  function urlBase64ToUint8Array(base64String) {
+    var padding = '='.repeat((4 - base64String.length % 4) % 4);
+    var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    var rawData = window.atob(base64);
+    var outputArray = new Uint8Array(rawData.length);
+    for (var i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
+    return outputArray;
+  }
+  function loadPushStatus() {
+    return fetch('/api/push/status').then(function (r) { return r.json(); }).then(function (d) {
+      var n = d.subscriptions || 0;
+      $('pushStatus').textContent = n > 0
+        ? 'Aktif — ' + n + ' perangkat terdaftar.' + (d.lastSentAt ? ' Terakhir terkirim: ' + new Date(d.lastSentAt).toLocaleString('id-ID') + '.' : '')
+        : 'Belum ada perangkat terdaftar. Tekan "Aktifkan Notifikasi Pesanan" di perangkat ini untuk mendaftar.';
+    }).catch(function () {
+      $('pushStatus').textContent = 'Status notifikasi tidak bisa dimuat (server tidak tersedia — di situs statis GitHub Pages, push tidak bisa jalan).';
+    });
+  }
+  $('pushEnableBtn').addEventListener('click', function () {
+    var msg = $('pushMsg');
+    msg.hidden = true;
+    if (!pushSupported()) {
+      msg.textContent = 'Browser/perangkat ini tidak mendukung Web Push. Di iPhone, tambahkan situs ke Home Screen dulu (iOS 16.4+) lalu buka dari ikon Home Screen.';
+      msg.hidden = false;
+      return;
+    }
+    msg.textContent = 'Meminta izin notifikasi…';
+    msg.hidden = false;
+    Notification.requestPermission().then(function (perm) {
+      if (perm !== 'granted') {
+        msg.textContent = 'Izin notifikasi tidak diberikan. Aktifkan lewat pengaturan browser/HP lalu coba lagi.';
+        return;
+      }
+      return navigator.serviceWorker.register('/sw.js').then(function (reg) {
+        return fetch('/api/push/public-key').then(function (r) { return r.json(); }).then(function (d) {
+          return reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(d.publicKey)
+          });
+        });
+      }).then(function (sub) {
+        return fetch('/api/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sub.toJSON())
+        });
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (d.ok) {
+          msg.textContent = 'Notifikasi aktif di perangkat ini. Pesanan baru nanti berbunyi + bergetar di sini.';
+          loadPushStatus();
+        } else {
+          msg.textContent = (d.error) || 'Gagal mengaktifkan notifikasi.';
+        }
+      });
+    }).catch(function (e) {
+      msg.textContent = 'Gagal mengaktifkan notifikasi (' + (e && e.message ? e.message : 'error') + '). Coba lagi, atau periksa apakah situs ini dibuka lewat server (bukan file statis).';
+    });
+  });
+  $('pushTestBtn').addEventListener('click', function () {
+    var msg = $('pushMsg');
+    msg.hidden = true;
+    fetch('/api/push/test', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
+      if ((d.total || 0) === 0) {
+        msg.textContent = 'Belum ada perangkat terdaftar — tekan "Aktifkan Notifikasi Pesanan" dulu.';
+      } else if (d.sent > 0) {
+        msg.textContent = 'Notifikasi tes terkirim ke ' + d.sent + ' perangkat. Cek HP/laptop kamu.';
+      } else {
+        msg.textContent = 'Notifikasi tes gagal terkirim (' + (d.failed || 0) + ' gagal). Periksa koneksi lalu coba lagi.';
+      }
+      msg.hidden = false;
+      loadPushStatus();
+    }).catch(function () {
+      msg.textContent = 'Tidak bisa mengirim notifikasi tes (server tidak tersedia).';
+      msg.hidden = false;
+    });
+  });
+
   /* Navigasi sidebar (SPA): satu halaman aktif, judul ikut berubah. */
   var pageTitles = {
     'dashboard': 'Dashboard', 'pesanan': 'Pesanan', 'laporan': 'Laporan Hari Ini',
@@ -1048,5 +1523,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   setInterval(refreshAll, 15000);
 })();
 </script>
+<!-- Wadah nota cetak: diisi saat tombol "Cetak Nota" diklik, hanya tampil saat print. -->
+<div id="notaPrint" aria-hidden="true"></div>
 </body>
 </html>

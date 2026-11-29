@@ -72,18 +72,38 @@ header { position: sticky; top: 0; z-index: 50; background: rgba(252,248,241,.97
 .search-bar input { width: 100%; min-height: 50px; padding: 12px 16px; border: 1.5px solid var(--line);
   border-radius: 999px; font-family: inherit; font-size: 16px; background: var(--white); color: var(--brown); }
 .search-bar input:focus { outline: 2px solid var(--caramel); border-color: var(--caramel); }
+.search-bar .wrap { position: relative; }
+.search-bar input { padding-right: 48px; }
+.search-clear { position: absolute; right: 32px; top: 50%; transform: translateY(-50%); width: 30px; height: 30px; border: 0; border-radius: 50%; background: var(--cream2); color: var(--brown); font-size: 20px; line-height: 1; cursor: pointer; display: flex; align-items: center; justify-content: center; }
+.search-clear[hidden] { display: none; }
+input[type="search"]::-webkit-search-cancel-button { display: none; }
 
-/* hero */
+/* hero — gaya landing page cafe: foto besar, tipografi besar, teks masuk
+   pelan saat halaman dimuat (fade + naik sedikit, berurutan) */
 .hero { position: relative; }
-.hero img { width: 100%; height: 420px; object-fit: cover; }
+.hero img { width: 100%; height: clamp(480px, 74vh, 640px); object-fit: cover; }
 .hero::after { content: ""; position: absolute; inset: 0;
-  background: linear-gradient(to top, rgba(75,59,50,.72), rgba(75,59,50,.10) 60%); }
-.hero-text { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; color: #fff; padding-bottom: 36px; }
-.hero-text h1 { font-family: 'Playfair Display', serif; font-size: 40px; line-height: 1.15; max-width: 560px; }
-.hero-text p { margin: 12px 0 22px; font-size: 17px; max-width: 520px; opacity: .95; }
+  background: linear-gradient(to top, rgba(75,59,50,.78), rgba(75,59,50,.18) 55%, rgba(75,59,50,.05)); }
+.hero-text { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; color: #fff; padding-bottom: 44px; }
+.hero-text > * { animation: heroIn .7s cubic-bezier(.22,.61,.36,1) both; }
+.hero-text > *:nth-child(1) { animation-delay: .05s; }
+.hero-text > *:nth-child(2) { animation-delay: .15s; }
+.hero-text > *:nth-child(3) { animation-delay: .25s; }
+@keyframes heroIn { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
+.hero-text h1 { font-family: 'Playfair Display', serif; font-size: clamp(38px, 7vw, 64px); line-height: 1.08; max-width: 640px; }
+.hero-text h1 em { font-style: normal; color: #F3D9B8; }
+.hero-text p { margin: 14px 0 24px; font-size: 18px; max-width: 540px; opacity: .95; }
 .hero-btns { display: flex; gap: 12px; flex-wrap: wrap; }
 .hero .btn-outline { color: #fff; border-color: #fff; }
 .hero .btn-outline:hover { background: #fff; color: var(--brown); }
+
+/* animasi masuk saat scroll: elemen .reveal baru terlihat saat di-scroll
+   ke area terlihat (diatur JavaScript lewat IntersectionObserver).
+   Sembunyi awal HANYA aktif kalau JavaScript jalan (html.js) — kalau
+   JavaScript mati, semua tetap terlihat seperti biasa. */
+.js .reveal { opacity: 0; transform: translateY(20px);
+  transition: opacity .6s ease, transform .6s cubic-bezier(.22,.61,.36,1); will-change: opacity, transform; }
+.js .reveal.visible { opacity: 1; transform: none; }
 
 /* statistik: satu keluarga krem dengan halaman — bukan lagi papan cokelat gelap
    di tengah halaman, supaya alirannya nyatu dari hero ke menu */
@@ -100,9 +120,12 @@ section { padding: 64px 0; }
 
 /* menu */
 .menu-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
-.card { background: var(--white); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column; }
+.card { background: var(--white); border: 1px solid var(--line); border-radius: 18px; overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column;
+  transition: transform .25s ease, box-shadow .25s ease; }
+.card:hover { transform: translateY(-6px); box-shadow: 0 14px 32px rgba(75,59,50,.14); }
 .card.hide { display: none; }
-.card img { width: 100%; height: 200px; object-fit: cover; }
+.card img { width: 100%; height: 200px; object-fit: cover; transition: transform .4s ease; }
+.card:hover img { transform: scale(1.04); }
 .card-body { padding: 18px 18px 20px; display: flex; flex-direction: column; flex: 1; }
 .card-body h3 { font-size: 19px; }
 .card-body .isi { color: var(--brown-soft); font-size: 14px; margin: 2px 0 10px; }
@@ -115,9 +138,19 @@ section { padding: 64px 0; }
 .btn-add:disabled { opacity: .45; cursor: not-allowed; }
 .btn:disabled { opacity: .5; cursor: not-allowed; }
 .card-actions a.btn-disabled { opacity: .45; pointer-events: none; }
+/* tombol Bagikan di kartu kue: kecil, tidak menyaingi + Keranjang / Pesan */
+.card-actions .btn-share { flex: 0 0 auto; min-height: 46px; padding: 10px 12px;
+  background: transparent; color: var(--brown-soft); border: 1.5px solid var(--line);
+  font-size: 13px; font-weight: 600; }
+.card-actions .btn-share:hover { color: var(--brown); border-color: var(--caramel); }
+.card-actions .btn-share svg { flex-shrink: 0; }
 /* badge "Habis" di kartu kue yang stoknya 0 (dari server demo) */
 .stock-badge { display: inline-block; padding: 2px 10px; border-radius: 999px;
   background: var(--red-soft); color: var(--red); font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+/* info sisa stok di samping harga (dari server demo): selalu terlihat
+   bila server ada; "Sisa N box" bergaya peringatan saat stok 1-5 */
+.stock-info { font-size: 13px; font-weight: 600; color: var(--brown-soft); }
+.stock-info.low { background: #FDF3E3; color: #9A6A1A; padding: 2px 8px; border-radius: 999px; }
 .card.sold-out img { opacity: .55; }
 /* pemberitahuan di drawer saat semua stok habis */
 .stock-out-notice { background: var(--red-soft); color: var(--red); border: 1px solid #F0C6C0;
@@ -174,7 +207,7 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
 .overlay { position: fixed; inset: 0; background: rgba(75,59,50,.45); z-index: 70; }
 .drawer { position: fixed; top: 0; right: 0; bottom: 0; z-index: 80; width: min(400px, 94vw);
   background: var(--cream); box-shadow: -8px 0 32px rgba(75,59,50,.20); display: flex; flex-direction: column;
-  transform: translateX(102%); transition: transform .25s ease; }
+  transform: translateX(102%); transition: transform .3s cubic-bezier(.22,.61,.36,1); }
 .drawer.open { transform: translateX(0); }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--line); }
 .drawer-head h2 { font-family: 'Playfair Display', serif; font-size: 22px; }
@@ -255,6 +288,28 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
   background: var(--sage); color: var(--green-dark); font-size: 12px; font-weight: 700;
   margin-bottom: 6px; margin-right: 6px; }
 .price-old { color: var(--brown-soft); font-size: 14px; font-weight: 500; }
+/* spanduk promo aktif di atas menu (dari server demo) */
+.promo-banner { background: var(--sage); border-bottom: 1px solid var(--line); }
+.promo-banner[hidden] { display: none; }
+.promo-banner-inner { display: flex; align-items: center; gap: 12px; padding-top: 12px; padding-bottom: 12px; }
+.promo-banner-text { flex: 1; margin: 0; font-size: 15px; font-weight: 600; color: var(--green-dark); }
+.promo-banner-text s { color: var(--brown-soft); font-weight: 500; }
+.promo-banner-close { flex: 0 0 auto; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: var(--brown-soft); font-size: 20px; line-height: 1; cursor: pointer; }
+.promo-banner-close:hover { background: var(--cream2); }
+/* spanduk toko tutup (dari pengaturan toko di dashboard) */
+.closed-banner { background: var(--red-soft); border-bottom: 1px solid #E3B8A6; }
+.closed-banner[hidden] { display: none; }
+.closed-banner-inner { display: flex; align-items: center; gap: 12px; padding-top: 12px; padding-bottom: 12px; }
+.closed-banner-text { flex: 1; margin: 0; font-size: 15px; font-weight: 600; color: var(--red); }
+/* tautan pesan yang nonaktif (toko tutup / stok habis): tidak bisa diklik */
+a.btn-disabled { opacity: .45; pointer-events: none; }
+/* badge "Terlaris" di kartu kue paling laku (dari server demo) */
+.best-badge { display: inline-block; padding: 2px 10px; border-radius: 999px;
+  background: var(--caramel-dark); color: #fff; font-size: 12px; font-weight: 700;
+  margin-bottom: 6px; margin-right: 6px; }
+/* tombol "Beli Lagi" di hasil lacak pesanan */
+#reorderBtn { margin-top: 14px; }
+#reorderBtn[hidden] { display: none; }
 /* lacak pesanan: hasil + kode pesanan di tampilan bukti */
 .track-msg { color: var(--red); font-size: 14px; font-weight: 600; margin-top: 12px; text-align: center; }
 .track-msg[hidden] { display: none; }
@@ -287,7 +342,7 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
   .about-grid { grid-template-columns: 1fr; gap: 24px; }
 }
 @media (max-width: 640px) {
-  .hero img { height: 340px; }
+  .hero img { height: 440px; }
   .hero-text h1 { font-size: 30px; }
   .hero-text p { font-size: 15px; }
   .menu-grid { grid-template-columns: 1fr; }
@@ -307,8 +362,6 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
 
 /* ---- 7 fitur baru: pengingat stok, pre-order, voucher, ulasan,
    sering dibeli bersama, ongkir (gaya toko yang sama) ---- */
-/* badge "Sisa N" di kartu kue yang stoknya menipis (1-5 box) */
-.stock-badge.low { background: #FDF3E3; color: #9A6A1A; }
 /* rincian total di langkah bayar: subtotal - voucher + ongkir */
 .pay-breakdown { background: var(--white); border: 1px solid var(--line); border-radius: 12px;
   padding: 12px 14px; margin-bottom: 16px; }
@@ -346,7 +399,8 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
 /* kata pelanggan */
 .review-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
 .review-card { background: var(--white); border: 1px solid var(--line); border-radius: 16px;
-  padding: 18px; box-shadow: var(--shadow); }
+  padding: 18px; box-shadow: var(--shadow); transition: transform .25s ease, box-shadow .25s ease; }
+.review-card:hover { transform: translateY(-4px); box-shadow: 0 12px 28px rgba(75,59,50,.13); }
 .review-stars { color: var(--caramel-dark); font-size: 18px; letter-spacing: 2px; }
 .review-card p { font-size: 14px; color: var(--brown-soft); margin: 6px 0; }
 .review-card b { font-size: 14px; }
@@ -371,4 +425,64 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
 .review-done[hidden] { display: none; }
 @media (max-width: 640px) {
   .review-list { grid-template-columns: 1fr; }
+}
+
+/* ---- animasi landing page: jangkar tidak ketutup header + gerak dikurangi ---- */
+/* supaya judul section tidak ketutup header lengket saat loncat dari menu */
+section[id] { scroll-margin-top: 76px; }
+
+/* kalau browser/perangkat meminta gerak dikurangi: semua animasi mati,
+   semua elemen langsung tampil penuh (tidak ada yang tersembunyi) */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  .hero-text > * { animation: none; }
+  .js .reveal { opacity: 1; transform: none; transition: none; will-change: auto; }
+  .card, .review-card { transition: none; }
+  .card:hover, .review-card:hover { transform: none; }
+  .card:hover img { transform: none; }
+  .drawer { transition: none; }
+  .btn, .icon-btn, .qty button { transition: none; }
+}
+
+/* ---- 4 fitur baru: hitung mundur promo, tombol WA mengambang,
+   notifikasi "baru saja dipesan", progress gratis ongkir ---- */
+/* hitung mundur di spanduk promo: pil kecil di samping teks promo */
+.promo-countdown { flex: 0 0 auto; font-size: 13px; font-weight: 700; color: var(--green-dark);
+  background: rgba(255,255,255,.65); padding: 3px 10px; border-radius: 999px; white-space: nowrap;
+  font-variant-numeric: tabular-nums; }
+.promo-countdown[hidden] { display: none; }
+/* tombol WhatsApp mengambang: bulat hijau sage, pojok kanan bawah,
+   di atas bar keranjang HP (84px) supaya tidak bentrok */
+.wa-float { position: fixed; right: 20px; bottom: 20px; z-index: 65; width: 56px; height: 56px;
+  border-radius: 50%; background: var(--green); color: #fff; display: flex; align-items: center;
+  justify-content: center; box-shadow: 0 6px 20px rgba(71,107,74,.45); text-decoration: none; }
+.wa-float:hover { background: var(--green-dark); }
+.wa-float:active { transform: scale(.94); }
+/* notifikasi "baru saja dipesan": kartu kecil pojok kiri bawah,
+   di atas bar keranjang HP supaya tidak ketutup */
+.order-toast { position: fixed; left: 16px; bottom: 16px; z-index: 65;
+  max-width: min(320px, calc(100vw - 32px)); display: flex; gap: 10px; align-items: flex-start;
+  background: var(--white); color: var(--brown); border: 1px solid var(--line); border-radius: 14px;
+  padding: 12px 12px 12px 16px; font-size: 14px; font-weight: 500; box-shadow: var(--shadow);
+  transform: translateY(12px); opacity: 0; transition: opacity .25s ease, transform .25s ease;
+  pointer-events: none; }
+.order-toast.show { transform: none; opacity: 1; pointer-events: auto; }
+.order-toast[hidden] { display: none; }
+.order-toast-close { flex: 0 0 auto; width: 26px; height: 26px; border: 0; border-radius: 50%;
+  background: transparent; color: var(--brown-soft); font-size: 18px; line-height: 1; cursor: pointer; }
+.order-toast-close:hover { background: var(--cream2); }
+/* progress gratis ongkir di laci keranjang: bar sage */
+.ship-progress { margin-bottom: 4px; }
+.ship-progress[hidden] { display: none; }
+.ship-progress-text { font-size: 13px; font-weight: 600; color: var(--brown); margin-bottom: 6px; }
+.ship-progress-text.done { color: var(--green-dark); }
+.ship-progress-bar { height: 8px; border-radius: 999px; background: var(--cream2); overflow: hidden; }
+.ship-progress-bar span { display: block; height: 100%; width: 0; border-radius: 999px;
+  background: var(--green); transition: width .3s ease; }
+@media (max-width: 640px) {
+  .wa-float { bottom: 84px; right: 16px; }
+  .order-toast { bottom: 84px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wa-float, .order-toast, .ship-progress-bar span { transition: none; }
 }

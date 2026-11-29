@@ -43,6 +43,7 @@
   <div class="search-bar" id="searchBar">
     <div class="wrap">
       <input type="search" id="searchInput" placeholder="Cari kue… contoh: klepon, risol" aria-label="Cari kue">
+      <button class="search-clear" id="searchClear" type="button" aria-label="Hapus pencarian" hidden>×</button>
     </div>
   </div>
 </header>
@@ -51,7 +52,7 @@
   <div class="hero">
     <img src="images/klepon.jpg" alt="Klepon hijau bertabur kelapa parut, jajanan tradisional Kedai Kue Nia">
     <div class="wrap hero-text">
-      <h1>Jajanan Tradisional Fresh, Dibuat Setiap Hari</h1>
+      <h1>Jajanan Tradisional <em>Fresh</em>, Dibuat Setiap Hari</h1>
       <p>Dari klepon sampai dadar gulung — dibuat rumahan, manisnya pas, harga mulai Rp4.000.</p>
       <div class="hero-btns">
         <a class="btn btn-caramel" href="#menu">Lihat Menu</a>
@@ -60,7 +61,7 @@
     </div>
   </div>
 
-  <div class="stats">
+  <div class="stats reveal">
     <div class="wrap">
       <div><b>20+</b><span>Jenis Kue</span></div>
       <div><b>300+</b><span>Pelanggan Puas</span></div>
@@ -68,15 +69,28 @@
     </div>
   </div>
 
+  <div class="promo-banner" id="promoBanner" hidden>
+    <div class="wrap promo-banner-inner">
+      <p class="promo-banner-text" id="promoBannerText"></p>
+      <span class="promo-countdown" id="promoCountdown" hidden></span>
+      <button class="promo-banner-close" id="promoBannerClose" type="button" aria-label="Tutup promo">×</button>
+    </div>
+  </div>
+
+  <div class="closed-banner" id="closedBanner" hidden>
+    <div class="wrap closed-banner-inner">
+      <p class="closed-banner-text" id="closedBannerText"></p>
+    </div>
+  </div>
+
   <section id="menu">
     <div class="wrap">
-      <div class="sec-head">
+      <div class="sec-head reveal">
         <h2>Menu Jajanan Tradisional</h2>
-        <p>Tekan <b>+ Keranjang</b> untuk mengumpulkan pesanan, atau <b>Pesan</b> untuk pesan langsung satu kue via WhatsApp.</p>
       </div>
       <p class="no-result" id="noResult" hidden>Tidak ada kue yang cocok dengan pencarianmu. Coba kata lain.</p>
       <div class="menu-grid" id="menuGrid">
-        <article class="card" data-name="risol sayur">
+        <article class="card reveal" data-name="risol sayur">
           <img src="images/risol.jpg" alt="Risol Sayur isi 4">
           <div class="card-body">
             <h3>Risol Sayur</h3>
@@ -85,10 +99,11 @@
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="risol">+ Keranjang</button>
               <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Risol%20Sayur%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+              <button class="btn btn-share" type="button" data-share="risol" aria-label="Bagikan Risol Sayur"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
             </div>
           </div>
         </article>
-        <article class="card" data-name="onde-onde wijen onde onde">
+        <article class="card reveal" data-name="onde-onde wijen onde onde">
           <img src="images/onde-onde.jpg" alt="Onde-onde Wijen isi 5">
           <div class="card-body">
             <h3>Onde-onde Wijen</h3>
@@ -97,10 +112,11 @@
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="onde">+ Keranjang</button>
               <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Onde-onde%20Wijen%20%28isi%205%29%20-%20Rp10.000.">Pesan</a>
+              <button class="btn btn-share" type="button" data-share="onde" aria-label="Bagikan Onde-onde Wijen"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
             </div>
           </div>
         </article>
-        <article class="card" data-name="nona manis">
+        <article class="card reveal" data-name="nona manis">
           <img src="images/nona-manis.jpg" alt="Nona Manis isi 4">
           <div class="card-body">
             <h3>Nona Manis</h3>
@@ -109,10 +125,11 @@
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="nona">+ Keranjang</button>
               <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Nona%20Manis%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+              <button class="btn btn-share" type="button" data-share="nona" aria-label="Bagikan Nona Manis"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
             </div>
           </div>
         </article>
-        <article class="card" data-name="klepon">
+        <article class="card reveal" data-name="klepon">
           <img src="images/klepon.jpg" alt="Klepon isi 4">
           <div class="card-body">
             <h3>Klepon</h3>
@@ -121,10 +138,11 @@
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="klepon">+ Keranjang</button>
               <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Klepon%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+              <button class="btn btn-share" type="button" data-share="klepon" aria-label="Bagikan Klepon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
             </div>
           </div>
         </article>
-        <article class="card" data-name="kue lapis lapis">
+        <article class="card reveal" data-name="kue lapis lapis">
           <img src="images/kue-lapis.jpg" alt="Kue Lapis isi 4">
           <div class="card-body">
             <h3>Kue Lapis</h3>
@@ -133,10 +151,11 @@
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="lapis">+ Keranjang</button>
               <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Kue%20Lapis%20%28isi%204%29%20-%20Rp4.000.">Pesan</a>
+              <button class="btn btn-share" type="button" data-share="lapis" aria-label="Bagikan Kue Lapis"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
             </div>
           </div>
         </article>
-        <article class="card" data-name="dadar gulung">
+        <article class="card reveal" data-name="dadar gulung">
           <img src="images/dadar-gulung.jpg" alt="Dadar Gulung isi 4">
           <div class="card-body">
             <h3>Dadar Gulung</h3>
@@ -145,6 +164,7 @@
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="dadar">+ Keranjang</button>
               <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Dadar%20Gulung%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+              <button class="btn btn-share" type="button" data-share="dadar" aria-label="Bagikan Dadar Gulung"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
             </div>
           </div>
         </article>
@@ -154,7 +174,7 @@
 
   <section id="ulasan">
     <div class="wrap">
-      <div class="sec-head">
+      <div class="sec-head reveal">
         <h2>Kata Pelanggan</h2>
         <p id="reviewSummary">Memuat ulasan…</p>
       </div>
@@ -164,7 +184,7 @@
   </section>
 
   <section id="tentang" class="about">
-    <div class="wrap about-grid">
+    <div class="wrap about-grid reveal">
       <img src="images/dapur.jpg" alt="Dapur Kedai Kue Nia tempat kue dibuat setiap hari">
       <div>
         <h2>Dibuat Rumahan, Seperti di Dapur Sendiri</h2>
@@ -180,11 +200,11 @@
 
   <section id="pesan">
     <div class="wrap">
-      <div class="sec-head">
+      <div class="sec-head reveal">
         <h2>Pesan Cepat</h2>
         <p>Cuma mau pesan satu jenis kue? Isi form ini — langsung terkirim ke WhatsApp kami. Kalau mau pesan banyak jenis sekaligus, pakai keranjang di atas.</p>
       </div>
-      <form class="order-box" id="orderForm">
+      <form class="order-box reveal" id="orderForm">
         <div class="field">
           <label for="fNama">Nama kamu</label>
           <input id="fNama" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
@@ -217,11 +237,11 @@
 
   <section id="lacak">
     <div class="wrap">
-      <div class="sec-head">
+      <div class="sec-head reveal">
         <h2>Lacak Pesanan</h2>
         <p>Sudah pesan? Masukkan kode pesananmu untuk melihat statusnya.</p>
       </div>
-      <form class="order-box" id="trackForm">
+      <form class="order-box reveal" id="trackForm">
         <div class="field">
           <label for="trackInput">Kode pesanan</label>
           <input id="trackInput" type="text" placeholder="Contoh: NIA-XXXX-123" autocomplete="off">
@@ -234,6 +254,8 @@
           <p class="track-total" id="trackTotal"></p>
           <p class="track-time" id="trackTime"></p>
           <div class="track-steps" id="trackSteps" hidden></div>
+          <button class="btn btn-caramel btn-block" id="reorderBtn" type="button" hidden>Beli Lagi</button>
+          <p class="track-msg" id="reorderMsg" hidden></p>
           <div class="review-form" id="reviewForm" hidden>
             <p class="review-form-title">Beri ulasan untuk pesanan ini</p>
             <div class="stars" id="reviewStars">
@@ -257,7 +279,7 @@
     <div class="wrap">
       <h2>Kontak &amp; Lokasi</h2>
       <p>Kedai Kue Nia — Sukadana, Lampung Timur.</p>
-      <div class="contact-grid">
+      <div class="contact-grid reveal">
         <div class="contact-item">
           <h3>Alamat</h3>
           <p>Jl. Sersan Abdullah, Sukadana, Lampung Timur</p>
@@ -316,6 +338,10 @@
       </div>
       <div class="dsec">
         <p class="dsec-title">Rincian</p>
+        <div class="ship-progress" id="shipProgress" hidden>
+          <p class="ship-progress-text" id="shipProgressText"></p>
+          <div class="ship-progress-bar"><span id="shipProgressFill"></span></div>
+        </div>
         <div class="cart-breakdown" id="cartBreakdown">
           <div class="break-row"><span>Subtotal</span><b id="cartSubtotal">Rp0</b></div>
           <div class="break-row" id="cartVoucherRow" hidden><span>Diskon voucher <span id="cartVoucherRowCode"></span></span><b id="cartVoucherDisc">−Rp0</b></div>
@@ -447,6 +473,17 @@
     </div>
   </div>
 </aside>
+
+<!-- tombol WhatsApp mengambang: tautan asli, selalu terlihat -->
+<a class="wa-float" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia%2C%20saya%20mau%20tanya-tanya%20dulu." target="_blank" rel="noopener" aria-label="Chat WhatsApp Kedai Kue Nia">
+  <svg width="28" height="28" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2 22l5.25-1.38a9.9 9.9 0 0 0 4.79 1.22c5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2zm0 18.03a8.1 8.1 0 0 1-4.13-1.13l-.3-.18-3.12.82.83-3.04-.2-.31a8.08 8.08 0 0 1-1.24-4.28c0-4.47 3.64-8.11 8.12-8.11 4.47 0 8.11 3.64 8.11 8.11 0 4.48-3.64 8.12-8.07 8.12zm4.45-6.07c-.24-.12-1.44-.71-1.66-.79-.22-.08-.39-.12-.55.12-.16.25-.63.79-.77.95-.14.16-.29.18-.53.06-.25-.12-1.03-.38-1.96-1.21-.72-.65-1.21-1.44-1.36-1.68-.14-.25-.01-.38.11-.5.11-.11.24-.29.37-.43.12-.14.16-.25.24-.41.08-.17.04-.31-.02-.43-.06-.12-.55-1.32-.75-1.81-.2-.48-.4-.41-.55-.42h-.47c-.16 0-.43.06-.65.31-.22.24-.86.84-.86 2.05 0 1.2.88 2.37 1 2.53.12.17 1.72 2.63 4.18 3.69.58.25 1.04.4 1.39.52.59.19 1.12.16 1.54.1.47-.07 1.44-.59 1.64-1.16.2-.57.2-1.05.14-1.16-.06-.1-.22-.16-.46-.28z"/></svg>
+</a>
+
+<!-- notifikasi "baru saja dipesan": diisi JavaScript dari pesanan asli -->
+<div class="order-toast" id="orderToast" role="status" hidden>
+  <span id="orderToastText"></span>
+  <button class="order-toast-close" id="orderToastClose" type="button" aria-label="Tutup notifikasi">×</button>
+</div>
 
 <div class="toast" id="toast" role="status"></div>
 

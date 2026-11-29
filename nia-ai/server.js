@@ -8,6 +8,7 @@
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 
 const ROOT = __dirname;
 const SHOP_DIR = path.resolve(ROOT, '..', 'nia-cake');
@@ -47,6 +48,17 @@ const VOUCHERS_FILE = path.join(DATA_DIR, 'vouchers.json');
 const REVIEWS_FILE = path.join(DATA_DIR, 'reviews.json');
 const ZONES_FILE = path.join(DATA_DIR, 'zones.json');
 const PROOFS_DIR = path.join(DATA_DIR, 'proofs');
+const PRICES_FILE = path.join(DATA_DIR, 'prices.json');
+const VAPID_FILE = path.join(DATA_DIR, 'vapid.json');
+const SUBS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
+const PUSH_STATE_FILE = path.join(DATA_DIR, 'push-state.json');
+/* Pengaturan toko (buka/tutup + ambang gratis ongkir + pesan tutup). */
+const SETTINGS_FILE = path.join(DATA_DIR, 'shop-settings.json');
+const DEFAULT_OPEN_MESSAGE = 'Tutup, buka lagi jam 08:00';
+const SEED_SETTINGS = { open: true, freeShippingThreshold: 50000, openMessage: DEFAULT_OPEN_MESSAGE };
+/* Foto kue pengganti (diunggah pemilik dari dashboard). */
+const CAKE_PHOTOS_DIR = path.join(DATA_DIR, 'cake-photos');
+const MAX_CAKE_PHOTO_BYTES = 12 * 1024 * 1024; // 12 MB (ukuran file foto asli)
 
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const WA_NUMBER = '6285758981324';
@@ -65,6 +77,74 @@ const MENU = {
   dadar:  { name: 'Dadar Gulung',    isi: 'isi 4', price: 5000,  img: 'images/dadar-gulung.jpg' }
 };
 const SEED_STOCK = { risol: 20, onde: 20, nona: 20, klepon: 20, lapis: 20, dadar: 20 };
+/* Harga awal toko (dipakai kalau prices.json belum ada). Harga yang
+   berlaku disimpan di data/prices.json dan hanya berubah lewat aksi
+   pemilik di dashboard (POST /api/prices). */
+const SEED_PRICES = { risol: 5000, onde: 10000, nona: 5000, klepon: 5000, lapis: 4000, dadar: 5000 };
+function loadPrices() {
+  const p = loadJson(PRICES_FILE, SEED_PRICES);
+  const out = {};
+  Object.keys(SEED_PRICES).forEach(function (id) {
+    out[id] = Number.isInteger(p[id]) && p[id] > 0 ? p[id] : SEED_PRICES[id];
+  });
+  return out;
+}
+function savePrices(prices) { saveJson(PRICES_FILE, prices); }
+/* Harga yang dipakai server untuk menghitung total: dari prices.json
+   (diubah pemilik lewat dashboard), BUKAN harga hardcoded MENU. */
+function priceOf(id) {
+  const p = loadPrices();
+  return p[id] || MENU[id].price;
+}
+
+/* ---- Pengaturan toko (data/shop-settings.json) ----
+   open: toko buka (true) atau tutup (false).
+   freeShippingThreshold: subtotal minimum (Rp) untuk gratis ongkir;
+   0 = ongkir selalu gratis. openMessage: pesan yang dilihat pelanggan
+   saat toko tutup. Nilai yang rusak/aneh dikembalikan ke seed. */
+function loadSettings() {
+  const s = loadJson(SETTINGS_FILE, SEED_SETTINGS);
+  return {
+    open: s.open !== false,
+    freeShippingThreshold: Number.isInteger(s.freeShippingThreshold) &&
+      s.freeShippingThreshold >= 0 && s.freeShippingThreshold <= 10000000
+      ? s.freeShippingThreshold : SEED_SETTINGS.freeShippingThreshold,
+    openMessage: typeof s.openMessage === 'string' && s.openMessage.trim()
+      ? s.openMessage.trim().slice(0, 200) : DEFAULT_OPEN_MESSAGE
+  };
+}
+function saveSettings(settings) { saveJson(SETTINGS_FILE, settings); }
+
+/* ---- Foto kue pengganti (data/cake-photos/<id>.jpg) ----
+   Foto default toko (folder images/) tetap dipakai kalau belum ada
+   foto pengganti. /api/reset TIDAK menghapus folder ini. */
+function cakePhotoPath(id) { return path.join(CAKE_PHOTOS_DIR, id + '.jpg'); }
+function cakePhotoUrl(id) {
+  try {
+    const st = fs.statSync(cakePhotoPath(id));
+    return '/cake-photos/' + id + '.jpg?v=' + Math.floor(st.mtimeMs / 1000);
+  } catch (e) { return null; }
+}
+function cakePhotoMap() {
+  const out = {};
+  Object.keys(MENU).forEach(function (id) {
+    const u = cakePhotoUrl(id);
+    if (u) out[id] = u;
+  });
+  return out;
+}
+/* Validasi foto kue (data URL JPEG — dashboard selalu mengirim JPEG
+   hasil downscale canvas, sama seperti foto bukti transfer). */
+function parseCakePhoto(dataUrl) {
+  if (typeof dataUrl !== 'string') return { error: 'Foto kue tidak valid.' };
+  const m = /^data:image\/(jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!m) return { error: 'Foto kue harus JPG.' };
+  let buf;
+  try { buf = Buffer.from(m[2], 'base64'); } catch (e) { return { error: 'Foto kue tidak valid.' }; }
+  if (!buf.length) return { error: 'Foto kue tidak valid.' };
+  if (buf.length > MAX_CAKE_PHOTO_BYTES) return { error: 'Foto kue terlalu besar (maks 12 MB).' };
+  return { buf: buf };
+}
 
 function fmt(n) { return 'Rp' + Number(n).toLocaleString('id-ID'); }
 function aiMode() { return process.env.GEMINI_API_KEY ? 'gemini' : 'simulasi'; }
@@ -108,7 +188,7 @@ function loadStock() {
 }
 function stockItems(stock) {
   return Object.keys(MENU).map(function (id) {
-    return { id: id, name: MENU[id].name, isi: MENU[id].isi, price: MENU[id].price, stock: stock[id] };
+    return { id: id, name: MENU[id].name, isi: MENU[id].isi, price: priceOf(id), stock: stock[id] };
   });
 }
 
@@ -149,9 +229,9 @@ function maybeProposePromo(stock) {
   return promos;
 }
 function promoUnitPrice(id, promo) {
-  if (!promo) return MENU[id].price;
-  if (promo.itemId !== 'all' && promo.itemId !== id) return MENU[id].price;
-  return Math.round(MENU[id].price * (1 - promo.discountPct / 100));
+  if (!promo) return priceOf(id);
+  if (promo.itemId !== 'all' && promo.itemId !== id) return priceOf(id);
+  return Math.round(priceOf(id) * (1 - promo.discountPct / 100));
 }
 
 /* ---- voucher (data/vouchers.json) ---- */
@@ -238,7 +318,7 @@ function relatedItems(orders, itemId) {
     ids.forEach(function (id) { if (id !== itemId) counts[id] = (counts[id] || 0) + 1; });
   });
   return Object.keys(counts).map(function (id) {
-    return { id: id, name: MENU[id].name, price: MENU[id].price, count: counts[id] };
+    return { id: id, name: MENU[id].name, price: priceOf(id), count: counts[id] };
   }).sort(function (a, b) { return b.count - a.count; });
 }
 function soldTodayByItem(orders) {
@@ -368,7 +448,7 @@ function ruleChatReply(message, stock) {
   const found = Object.keys(MENU).filter(function (id) { return m.indexOf(MENU[id].name.toLowerCase()) !== -1; });
   if (found.length || has('harga', 'berapa', 'menu', 'kue', 'daftar')) {
     const lines = Object.keys(MENU).map(function (id) {
-      return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(MENU[id].price);
+      return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(priceOf(id));
     });
     return 'Menu kami: ' + lines.join(', ') + '.';
   }
@@ -473,12 +553,249 @@ async function checkProofWithGemini(orderId, parsedProof) {
 }
 function shopContext(stock) {
   const menu = Object.keys(MENU).map(function (id) {
-    return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(MENU[id].price) + ', stok ' + stock[id] + ' box';
+    return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(priceOf(id)) + ', stok ' + stock[id] + ' box';
   }).join('; ');
   return 'Toko: Kedai Kue Nia, Sukadana, Lampung Timur. Alamat: ' + ADDRESS +
     '. WhatsApp: ' + WA_DISPLAY + '. Instagram: ' + INSTAGRAM +
     '. Pembayaran: QRIS (TOKO IHSAN) atau transfer DANA ke ' + DANA_NUMBER +
     '. Menu dan stok: ' + menu + '.';
+}
+
+/* ---- Web Push (VAPID, tanpa npm) ----
+   Kunci VAPID P-256 dibuat dengan crypto bawaan Node saat pertama
+   dibutuhkan, disimpan di data/vapid.json (sudah di-.gitignore).
+   Env VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY bisa menimpa (keduanya
+   base64url: public = titik kurva 65 byte, private = skalar 32 byte).
+   Pengiriman memakai JWT ES256 + enkripsi aes128gcm (RFC 8291/8292),
+   semuanya dengan crypto bawaan — server tetap zero-dependency. */
+function b64urlEncode(buf) {
+  return Buffer.from(buf).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+function b64urlDecode(str) {
+  var s = String(str || '').replace(/-/g, '+').replace(/_/g, '/');
+  while (s.length % 4) s += '=';
+  return Buffer.from(s, 'base64');
+}
+
+var vapidCache = null;
+function vapidJwkFromParts(pubBuf, privBuf) {
+  return {
+    kty: 'EC', crv: 'P-256',
+    x: b64urlEncode(pubBuf.slice(1, 33)),
+    y: b64urlEncode(pubBuf.slice(33, 65)),
+    d: b64urlEncode(privBuf)
+  };
+}
+function loadVapidKeys() {
+  if (vapidCache) return vapidCache;
+  // 1) Override lewat env (keduanya harus ada dan valid).
+  var envPub = process.env.VAPID_PUBLIC_KEY;
+  var envPriv = process.env.VAPID_PRIVATE_KEY;
+  if (envPub && envPriv) {
+    try {
+      var pubBuf = b64urlDecode(envPub);
+      var privBuf = b64urlDecode(envPriv);
+      if (pubBuf.length === 65 && pubBuf[0] === 4 && privBuf.length === 32) {
+        vapidCache = { publicKey: pubBuf, privateJwk: vapidJwkFromParts(pubBuf, privBuf) };
+        return vapidCache;
+      }
+    } catch (e) { /* jatuh ke kunci file */ }
+    console.error('VAPID env tidak valid — memakai kunci file.');
+  }
+  // 2) File data/vapid.json.
+  try {
+    if (fs.existsSync(VAPID_FILE)) {
+      var saved = JSON.parse(fs.readFileSync(VAPID_FILE, 'utf8'));
+      var sp = b64urlDecode(saved.publicKey);
+      var sd = b64urlDecode(saved.privateKey);
+      if (sp.length === 65 && sp[0] === 4 && sd.length === 32) {
+        vapidCache = { publicKey: sp, privateJwk: vapidJwkFromParts(sp, sd) };
+        return vapidCache;
+      }
+    }
+  } catch (e) { /* file rusak -> buat baru di bawah */ }
+  // 3) Buat baru dan simpan.
+  var pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
+  var pubJwk = pair.publicKey.export({ format: 'jwk' });
+  var privJwk = pair.privateKey.export({ format: 'jwk' });
+  var pub = Buffer.concat([Buffer.from([4]), b64urlDecode(pubJwk.x), b64urlDecode(pubJwk.y)]);
+  var priv = b64urlDecode(privJwk.d);
+  try {
+    ensureDataDir();
+    fs.writeFileSync(VAPID_FILE, JSON.stringify({ publicKey: b64urlEncode(pub), privateKey: b64urlEncode(priv) }, null, 2));
+  } catch (e) { console.error('Gagal menyimpan kunci VAPID:', e.message); }
+  vapidCache = { publicKey: pub, privateJwk: privJwk };
+  return vapidCache;
+}
+function vapidPublicKeyB64url() {
+  try { return b64urlEncode(loadVapidKeys().publicKey); } catch (e) { return null; }
+}
+
+/* JWT ES256 (RFC 8292): tanda tangan ECDSA harus format mentah R||S
+   (64 byte), BUKAN DER seperti keluaran crypto.sign — jadi konversi
+   DER -> mentah di sini. */
+function derToRawSig(der) {
+  var b = Buffer.from(der);
+  var i = 0;
+  if (b[i++] !== 0x30) throw new Error('der-bukan-sequence');
+  var len = b[i++];
+  if (len & 0x80) { var n = len & 0x7f; len = 0; for (var k = 0; k < n; k++) len = (len << 8) | b[i++]; }
+  function readInt() {
+    if (b[i++] !== 0x02) throw new Error('der-bukan-integer');
+    var l = b[i++];
+    if (l & 0x80) { var nn = l & 0x7f; l = 0; for (var k2 = 0; k2 < nn; k2++) l = (l << 8) | b[i++]; }
+    var v = b.slice(i, i + l); i += l;
+    return v;
+  }
+  function pad32(x) {
+    if (x.length > 32) x = x.slice(x.length - 32);
+    if (x.length === 32) return x;
+    var out = Buffer.alloc(32);
+    x.copy(out, 32 - x.length);
+    return out;
+  }
+  var r = readInt();
+  var s = readInt();
+  return Buffer.concat([pad32(r), pad32(s)]);
+}
+function vapidJwt(audience) {
+  var keys = loadVapidKeys();
+  var header = { typ: 'JWT', alg: 'ES256' };
+  var payload = {
+    aud: audience,
+    exp: Math.floor(Date.now() / 1000) + 12 * 3600,
+    sub: 'https://nia-ai.fadehost.app/'
+  };
+  var h = b64urlEncode(Buffer.from(JSON.stringify(header), 'utf8'));
+  var p = b64urlEncode(Buffer.from(JSON.stringify(payload), 'utf8'));
+  var signingInput = h + '.' + p;
+  var keyObj = crypto.createPrivateKey({ key: keys.privateJwk, format: 'jwk' });
+  var der = crypto.sign('sha256', Buffer.from(signingInput, 'utf8'), keyObj);
+  return signingInput + '.' + b64urlEncode(derToRawSig(der));
+}
+
+/* HKDF manual (RFC 5869) — crypto.hkdfSync hanya bisa Extract+Expand
+   sekaligus, sedangkan Web Push butuh Extract dulu lalu Expand dua kali
+   dengan info berbeda. */
+function hkdfExtract(salt, ikm) {
+  return crypto.createHmac('sha256', salt).update(ikm).digest();
+}
+function hkdfExpand(prk, info, length) {
+  var out = Buffer.alloc(0);
+  var t = Buffer.alloc(0);
+  var counter = 1;
+  while (out.length < length) {
+    var h = crypto.createHmac('sha256', prk);
+    h.update(t);
+    h.update(info);
+    h.update(Buffer.from([counter]));
+    t = h.digest();
+    out = Buffer.concat([out, t]);
+    counter++;
+  }
+  return out.slice(0, length);
+}
+
+/* Enkripsi payload Web Push (aes128gcm, RFC 8291) + kirim ke satu
+   langganan. Mengembalikan { ok: true } atau { ok: false, gone: true }
+   kalau endpoint sudah 410/404 (langganan harus dihapus). */
+async function sendPushTo(sub, payloadObj) {
+  var keys = loadVapidKeys();
+  var endpoint = sub.endpoint;
+  var clientPub = b64urlDecode(sub.keys.p256dh);
+  var auth = b64urlDecode(sub.keys.auth);
+  if (clientPub.length !== 65 || auth.length !== 16) throw new Error('subscription-tidak-valid');
+  var serverECDH = crypto.createECDH('prime256v1');
+  serverECDH.generateKeys();
+  var serverPub = serverECDH.getPublicKey();
+  var sharedSecret = serverECDH.computeSecret(clientPub);
+  var salt = crypto.randomBytes(16);
+  var prk = hkdfExtract(auth, sharedSecret);
+  var keyInfo = Buffer.concat([Buffer.from('WebPush: info', 'utf8'), Buffer.from([0]), clientPub, serverPub]);
+  var nonceInfo = Buffer.concat([Buffer.from('Content-Encoding: nonce', 'utf8'), Buffer.from([0]), clientPub, serverPub]);
+  var cek = hkdfExpand(prk, keyInfo, 16);
+  var nonce = hkdfExpand(prk, nonceInfo, 12);
+  var plaintext = Buffer.from(JSON.stringify(payloadObj), 'utf8');
+  var recordSize = 4096;
+  var padLen = recordSize - 16 - plaintext.length - 1;
+  if (padLen < 0) throw new Error('payload-terlalu-besar');
+  var record = Buffer.concat([plaintext, Buffer.from([2]), Buffer.alloc(padLen)]);
+  var cipher = crypto.createCipheriv('aes-128-gcm', cek, nonce);
+  cipher.setAAD(Buffer.from('Content-Encoding: aes128gcm', 'utf8'));
+  var encrypted = Buffer.concat([cipher.update(record), cipher.final()]);
+  var tag = cipher.getAuthTag();
+  var head = Buffer.alloc(20);
+  salt.copy(head, 0);
+  head.writeUInt32BE(recordSize, 16);
+  var body = Buffer.concat([head, encrypted, tag]);
+  var aud = new URL(endpoint).origin;
+  var jwt = vapidJwt(aud);
+  var ctrl = new AbortController();
+  var timer = setTimeout(function () { ctrl.abort(); }, 10000);
+  try {
+    var res = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'Content-Encoding': 'aes128gcm',
+        'Encryption': 'salt=' + b64urlEncode(salt),
+        'Crypto-Key': 'dh=' + b64urlEncode(serverPub),
+        'Authorization': 'vapid t=' + jwt + ', k=' + b64urlEncode(keys.publicKey),
+        'TTL': '86400',
+        'Urgency': 'high'
+      },
+      body: body,
+      signal: ctrl.signal
+    });
+    if (res.status === 201 || res.status === 200) return { ok: true };
+    if (res.status === 404 || res.status === 410) return { ok: false, gone: true };
+    return { ok: false, gone: false, status: res.status };
+  } finally { clearTimeout(timer); }
+}
+
+/* Langganan push (data/push-subscriptions.json) + status kirim terakhir. */
+function loadSubs() {
+  var s = loadJson(SUBS_FILE, []);
+  return Array.isArray(s) ? s : [];
+}
+function saveSubs(s) { saveJson(SUBS_FILE, s); }
+function loadPushState() {
+  return loadJson(PUSH_STATE_FILE, { lastSentAt: null, lastSentCount: 0, lastError: null });
+}
+function savePushState(st) { saveJson(PUSH_STATE_FILE, st); }
+
+async function sendPushToAll(payloadObj) {
+  var subs = loadSubs();
+  var sent = 0, failed = 0, removed = 0, lastError = null;
+  for (var i = 0; i < subs.length; i++) {
+    try {
+      var r = await sendPushTo(subs[i], payloadObj);
+      if (r.ok) sent++;
+      else if (r.gone) { removed++; subs.splice(i, 1); i--; }
+      else { failed++; lastError = 'push-http-' + (r.status || '?'); }
+    } catch (e) {
+      failed++;
+      lastError = (e && e.message) || 'push-error';
+    }
+  }
+  if (removed) saveSubs(subs);
+  var st = loadPushState();
+  st.lastSentAt = new Date().toISOString();
+  st.lastSentCount = sent;
+  st.lastError = failed ? lastError : null;
+  savePushState(st);
+  return { sent: sent, failed: failed, removed: removed, total: subs.length };
+}
+
+async function sendOrderPush(order) {
+  var payload = {
+    title: 'Pesanan baru! ' + order.id,
+    body: order.nama + ' — ' + itemsSummary(order.items) + ' — Total ' + fmt(order.total) +
+      ' — ' + (order.status === 'perlu-persetujuan' ? 'Perlu persetujuan' : 'Diterima'),
+    url: '/dashboard',
+    tag: order.id
+  };
+  return sendPushToAll(payload);
 }
 
 /* ---- util HTTP ---- */
@@ -528,6 +845,145 @@ async function handleApi(req, res, url) {
       pendapatan: orders.filter(function (o) { return o.status === 'diterima'; })
         .reduce(function (s, o) { return s + o.total; }, 0)
     });
+  }
+
+  /* ---- Harga kue (diubah pemilik lewat dashboard) ---- */
+  if (req.method === 'GET' && pathname === '/api/prices') {
+    var prices = loadPrices();
+    return sendJson(res, 200, {
+      prices: prices,
+      items: Object.keys(MENU).map(function (id) {
+        return { id: id, name: MENU[id].name, isi: MENU[id].isi, price: prices[id] };
+      })
+    });
+  }
+  if (req.method === 'POST' && pathname === '/api/prices') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    var incoming = (body && body.prices) || {};
+    var current = loadPrices();
+    var changed = 0;
+    var errors = [];
+    Object.keys(incoming).forEach(function (id) {
+      if (!MENU[id]) { errors.push(id + ': kue tidak dikenal'); return; }
+      var v = Math.floor(Number(incoming[id]));
+      if (!Number.isInteger(v) || v <= 0 || v > 10000000) { errors.push(MENU[id].name + ': harga harus 1–10.000.000'); return; }
+      if (current[id] !== v) { current[id] = v; changed++; }
+    });
+    if (errors.length) return sendJson(res, 400, { error: errors.join(' ') });
+    if (!changed) return sendJson(res, 200, { ok: true, prices: current, changed: 0 });
+    savePrices(current);
+    return sendJson(res, 200, { ok: true, prices: current, changed: changed });
+  }
+
+  /* ---- Pengaturan toko (buka/tutup + ambang gratis ongkir + pesan tutup) ----
+     GET publik (dibaca toko); POST dari dashboard, sebagian boleh
+     (hanya field yang dikirim yang diubah, sisanya dipertahankan). */
+  if (req.method === 'GET' && pathname === '/api/shop-settings') {
+    return sendJson(res, 200, loadSettings());
+  }
+  if (req.method === 'POST' && pathname === '/api/shop-settings') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    var settings = loadSettings();
+    var settingsErrors = [];
+    if (body.open !== undefined) {
+      if (typeof body.open !== 'boolean') settingsErrors.push('Status buka/tutup harus benar atau salah.');
+      else settings.open = body.open;
+    }
+    if (body.freeShippingThreshold !== undefined) {
+      var th = Math.floor(Number(body.freeShippingThreshold));
+      if (!Number.isInteger(th) || th < 0 || th > 10000000) {
+        settingsErrors.push('Ambang gratis ongkir harus 0–10.000.000.');
+      } else settings.freeShippingThreshold = th;
+    }
+    if (body.openMessage !== undefined) {
+      var om = String(body.openMessage || '').trim();
+      if (!om) settingsErrors.push('Pesan tutup tidak boleh kosong.');
+      else if (om.length > 200) settingsErrors.push('Pesan tutup maksimal 200 karakter.');
+      else settings.openMessage = om;
+    }
+    if (settingsErrors.length) return sendJson(res, 400, { error: settingsErrors.join(' ') });
+    saveSettings(settings);
+    return sendJson(res, 200, settings);
+  }
+
+  /* ---- Foto kue pengganti (diunggah pemilik dari dashboard) ----
+     GET /api/cake-photos: mapping {id: url} untuk kue yang sudah diganti
+     (kosong kalau belum ada). POST /api/cake-photo/:id: JSON {photo:
+     dataUrl JPEG hasil downscale} -> simpan sebagai <id>.jpg (timpa). */
+  if (req.method === 'GET' && pathname === '/api/cake-photos') {
+    return sendJson(res, 200, cakePhotoMap());
+  }
+  if (req.method === 'POST' && pathname.indexOf('/api/cake-photo/') === 0) {
+    const cakeId = decodeURIComponent(pathname.slice('/api/cake-photo/'.length));
+    if (!MENU[cakeId]) return sendJson(res, 400, { error: 'Kue tidak dikenal.' });
+    let cakeBody;
+    try { cakeBody = JSON.parse(await readBody(req, 20 * 1024 * 1024)); } catch (e) {
+      if (e && e.message === 'body-too-large') {
+        return sendJson(res, 400, { error: 'Foto terlalu besar (maks 12 MB).' });
+      }
+      return sendJson(res, 400, { error: 'Isi tidak valid.' });
+    }
+    const parsedPhoto = parseCakePhoto(cakeBody && cakeBody.photo);
+    if (parsedPhoto.error) return sendJson(res, 400, { error: parsedPhoto.error });
+    try {
+      fs.mkdirSync(CAKE_PHOTOS_DIR, { recursive: true });
+      fs.writeFileSync(cakePhotoPath(cakeId), parsedPhoto.buf);
+    } catch (e) { return sendJson(res, 500, { error: 'Gagal menyimpan foto.' }); }
+    return sendJson(res, 200, { ok: true, id: cakeId, url: cakePhotoUrl(cakeId) });
+  }
+
+  /* ---- Web Push: notifikasi pesanan ke HP & laptop ---- */
+  if (req.method === 'GET' && pathname === '/api/push/public-key') {
+    var pub = vapidPublicKeyB64url();
+    if (!pub) return sendJson(res, 500, { error: 'Kunci VAPID tidak tersedia.' });
+    return sendJson(res, 200, { publicKey: pub });
+  }
+  if (req.method === 'GET' && pathname === '/api/push/status') {
+    var pushState = loadPushState();
+    return sendJson(res, 200, {
+      supported: true,
+      subscriptions: loadSubs().length,
+      lastSentAt: pushState.lastSentAt,
+      lastSentCount: pushState.lastSentCount,
+      lastError: pushState.lastError
+    });
+  }
+  if (req.method === 'POST' && pathname === '/api/push/subscribe') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    var endpoint = String((body && body.endpoint) || '').trim();
+    var subKeys = (body && body.keys) || {};
+    var p256dh = String(subKeys.p256dh || '').trim();
+    var authKey = String(subKeys.auth || '').trim();
+    if (endpoint.indexOf('https://') !== 0) return sendJson(res, 400, { error: 'Endpoint push tidak valid.' });
+    if (!p256dh || !authKey) return sendJson(res, 400, { error: 'Kunci langganan tidak lengkap.' });
+    try {
+      if (b64urlDecode(p256dh).length !== 65 || b64urlDecode(authKey).length !== 16) {
+        return sendJson(res, 400, { error: 'Kunci langganan tidak valid.' });
+      }
+    } catch (e) { return sendJson(res, 400, { error: 'Kunci langganan tidak valid.' }); }
+    var subs = loadSubs();
+    var existing = subs.find(function (s) { return s.endpoint === endpoint; });
+    if (existing) {
+      existing.keys = { p256dh: p256dh, auth: authKey };
+      existing.updatedAt = new Date().toISOString();
+    } else {
+      subs.push({ endpoint: endpoint, keys: { p256dh: p256dh, auth: authKey }, createdAt: new Date().toISOString() });
+    }
+    saveSubs(subs);
+    return sendJson(res, 201, { ok: true, subscriptions: subs.length });
+  }
+  if (req.method === 'POST' && pathname === '/api/push/test') {
+    try { await readBody(req); } catch (e) { /* body boleh kosong */ }
+    var testResult = await sendPushToAll({
+      title: 'Tes notifikasi Nia AI',
+      body: 'Notifikasi pesanan aktif di perangkat ini. Pesanan baru nanti muncul di sini.',
+      url: '/dashboard',
+      tag: 'nia-test'
+    });
+    return sendJson(res, 200, testResult);
   }
 
   if (req.method === 'GET' && pathname === '/api/orders') {
@@ -584,6 +1040,25 @@ async function handleApi(req, res, url) {
       incomeMenunggu: incomeMenunggu,
       bestSeller: best ? { id: best, name: MENU[best].name, qty: bestQty } : null,
       stock: stockItems(stock)
+    });
+  }
+
+  /* Kue paling laku SEPANJANG WAKTU (dipakai badge "Terlaris" di toko):
+     jumlah terjual dari semua pesanan kecuali yang ditolak. Belum ada
+     penjualan -> null. Seri -> yang pertama di urutan menu yang menang. */
+  if (req.method === 'GET' && pathname === '/api/best-seller') {
+    const orders = loadOrders();
+    const sold = {};
+    orders.forEach(function (o) {
+      if (o.status === 'ditolak') return;
+      (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
+    });
+    let best = null, bestQty = 0;
+    Object.keys(MENU).forEach(function (id) {
+      if ((sold[id] || 0) > bestQty) { best = id; bestQty = sold[id]; }
+    });
+    return sendJson(res, 200, {
+      bestSeller: best ? { id: best, name: MENU[best].name, qty: bestQty } : null
     });
   }
 
@@ -706,7 +1181,7 @@ async function handleApi(req, res, url) {
       if (!MENU[id] || !Number.isInteger(qty) || qty < 1 || qty > 99) {
         return sendJson(res, 400, { error: 'Item pesanan tidak valid.' });
       }
-      items.push({ id: id, name: MENU[id].name, isi: MENU[id].isi, qty: qty, price: MENU[id].price, subtotal: MENU[id].price * qty });
+      items.push({ id: id, name: MENU[id].name, isi: MENU[id].isi, qty: qty, price: priceOf(id), subtotal: priceOf(id) * qty });
     }
     const method = body.method === 'dana' ? 'dana' : 'qris';
     const catatan = String(body.catatan || '').trim().slice(0, 300);
@@ -735,9 +1210,9 @@ async function handleApi(req, res, url) {
       let anyHit = false;
       items.forEach(function (it) {
         const disc = promoUnitPrice(it.id, activePromo);
-        if (disc !== MENU[it.id].price) {
+        if (disc !== priceOf(it.id)) {
           anyHit = true;
-          it.priceBefore = MENU[it.id].price;
+          it.priceBefore = priceOf(it.id);
           it.price = disc;
           it.subtotal = disc * it.qty;
         }
@@ -822,6 +1297,9 @@ async function handleApi(req, res, url) {
     if (parsedProof && process.env.GEMINI_API_KEY) {
       checkProofWithGemini(order.id, parsedProof).catch(function () { /* fallback sudah di dalam */ });
     }
+    /* Beri tahu pemilik lewat Web Push (fire-and-forget): kegagalan
+       kirim tidak boleh menggagalkan pesanan yang sudah dibuat. */
+    try { sendOrderPush(order).catch(function () {}); } catch (e) {}
     return sendJson(res, 201, { order: order });
   }
 
@@ -1143,6 +1621,7 @@ async function handleApi(req, res, url) {
 
   if (req.method === 'POST' && pathname === '/api/reset') {
     saveJson(STOCK_FILE, Object.assign({}, SEED_STOCK));
+    saveJson(PRICES_FILE, Object.assign({}, SEED_PRICES));
     saveJson(ORDERS_FILE, []);
     saveJson(PROMOS_FILE, []);
     saveJson(VOUCHERS_FILE, []);
@@ -1157,7 +1636,7 @@ async function handleApi(req, res, url) {
         });
       }
     } catch (e) { /* abaikan */ }
-    return sendJson(res, 200, { ok: true, message: 'Demo direset: stok kembali 20 box per kue, pesanan, foto bukti, voucher, ulasan, dan zona antar dihapus.' });
+    return sendJson(res, 200, { ok: true, message: 'Demo direset: stok kembali 20 box per kue, harga kembali ke harga awal, pesanan, foto bukti, voucher, ulasan, dan zona antar dihapus.' });
   }
 
   return sendJson(res, 404, { error: 'API tidak ditemukan.' });
@@ -1200,6 +1679,21 @@ const server = http.createServer(async function (req, res) {
       const ext = path.extname(filePath).toLowerCase();
       res.writeHead(200, { 'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream' });
       return res.end(fs.readFileSync(filePath));
+    }
+
+    // Foto kue pengganti (data/cake-photos/<id>.jpg). Hanya nama kue yang
+    // dikenal + ekstensi .jpg — tidak bisa dipakai untuk keluar dari folder.
+    if (req.method === 'GET' && pathname.indexOf('/cake-photos/') === 0) {
+      const cakeFile = pathname.slice('/cake-photos/'.length);
+      if (!/^(risol|onde|nona|klepon|lapis|dadar)\.jpg$/.test(cakeFile)) {
+        return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
+      }
+      const cakePath = path.join(CAKE_PHOTOS_DIR, cakeFile);
+      if (!fs.existsSync(cakePath) || !fs.statSync(cakePath).isFile()) {
+        return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
+      }
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' });
+      return res.end(fs.readFileSync(cakePath));
     }
 
     if (req.method !== 'GET') {

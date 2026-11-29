@@ -418,6 +418,34 @@ tidak valid tadinya langsung hilang lagi karena `renderPay()` memanggil
 render, jadi tetap terlihat. Aturan `.field-ok-msg` di CSS yang sudah tidak
 terpakai ikut dihapus.
 
+### 19. Notifikasi pesanan ke HP & laptop (Web Push, 2026-11-29)
+Tiap ada pesanan baru, HP/laptop pemilik berbunyi + bergetar walau dashboard
+tidak dibuka. Tanpa aplikasi tambahan dan tanpa npm package: kunci VAPID
+P-256 dibuat server lewat `node:crypto` dan disimpan di `DATA_DIR/vapid.json`
+(bisa di-override env `VAPID_PUBLIC_KEY` / `VAPID_PRIVATE_KEY`); Service
+Worker `nia-cake/sw.js` (file terpisah di root situs, disajikan di `/sw.js`)
+menampilkan notifikasi dan membuka dashboard saat diklik. Endpoint:
+`GET /api/push/public-key`, `POST /api/push/subscribe`, `POST /api/push/test`,
+`GET /api/push/status`; langganan di `DATA_DIR/push-subscriptions.json`.
+Dashboard → Pengaturan: "Aktifkan Notifikasi Pesanan" (minta izin +
+registrasi SW + subscribe) dan "Kirim Notifikasi Tes". Tiap `POST /api/order`
+sukses mengirim push ke semua langganan (fire-and-forget, tidak menghambat
+respons order); endpoint yang balas 410/404 langganannya dihapus. Batasan
+jujur: perangkat harus nyala + online saat notifikasi dikirim; iPhone butuh
+iOS 16.4+ dan situs ditambahkan ke Home Screen dulu; situs statis (GitHub
+Pages) tidak bisa push — fitur ini hanya jalan di server ini. Pengiriman ke
+HP sungguhan hanya bisa dites pemilik lewat tombol Tes setelah deploy.
+
+### 20. Ubah harga kue dari dashboard (2026-11-29)
+Harga disimpan server di `DATA_DIR/prices.json` (seed = harga sekarang:
+risol 5000, onde 10000, nona 5000, klepon 5000, lapis 4000, dadar 5000).
+Dashboard → Stok → "Harga Kue": input per kue + tombol Simpan. Endpoint
+`GET /api/prices` (publik, dibaca toko) dan `POST /api/prices` (validasi
+angka > 0). Toko mengambil harga terbaru saat load dan menimpa harga tampil
++ keranjang/total; kalau fetch gagal (situs statis) harga hardcoded tetap
+dipakai. Server menghitung total order selalu dari `prices.json`, bukan
+harga hardcoded lama. Harga hanya berubah lewat aksi pemilik di dashboard.
+
 ## Batasan yang jujur
 
 - Agen menjawab hanya dari data toko (menu, stok, harga, alamat, WA, DANA).
