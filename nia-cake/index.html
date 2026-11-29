@@ -152,6 +152,17 @@
     </div>
   </section>
 
+  <section id="ulasan">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Kata Pelanggan</h2>
+        <p id="reviewSummary">Memuat ulasan…</p>
+      </div>
+      <div class="review-list" id="reviewList"></div>
+      <p class="order-note" id="reviewEmpty" hidden>Belum ada ulasan — jadilah yang pertama memberi bintang setelah pesan.</p>
+    </div>
+  </section>
+
   <section id="tentang" class="about">
     <div class="wrap about-grid">
       <img src="images/dapur.jpg" alt="Dapur Kedai Kue Nia tempat kue dibuat setiap hari">
@@ -204,6 +215,44 @@
     </div>
   </section>
 
+  <section id="lacak">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Lacak Pesanan</h2>
+        <p>Sudah pesan? Masukkan kode pesananmu untuk melihat statusnya.</p>
+      </div>
+      <form class="order-box" id="trackForm">
+        <div class="field">
+          <label for="trackInput">Kode pesanan</label>
+          <input id="trackInput" type="text" placeholder="Contoh: NIA-XXXX-123" autocomplete="off">
+        </div>
+        <button class="btn btn-caramel btn-block" id="trackBtn" type="submit">Lacak Pesanan</button>
+        <p class="track-msg" id="trackMsg" hidden></p>
+        <div class="track-result" id="trackResult" hidden>
+          <div class="track-head"><b id="trackName"></b><span class="track-pill" id="trackStatus"></span></div>
+          <p class="track-items" id="trackItems"></p>
+          <p class="track-total" id="trackTotal"></p>
+          <p class="track-time" id="trackTime"></p>
+          <div class="track-steps" id="trackSteps" hidden></div>
+          <div class="review-form" id="reviewForm" hidden>
+            <p class="review-form-title">Beri ulasan untuk pesanan ini</p>
+            <div class="stars" id="reviewStars">
+              <button type="button" data-star="1" aria-label="1 bintang">★</button><button type="button" data-star="2" aria-label="2 bintang">★</button><button type="button" data-star="3" aria-label="3 bintang">★</button><button type="button" data-star="4" aria-label="4 bintang">★</button><button type="button" data-star="5" aria-label="5 bintang">★</button>
+            </div>
+            <div class="field">
+              <label for="reviewComment">Komentar (boleh kosong, maks 200 karakter)</label>
+              <input id="reviewComment" type="text" maxlength="200" placeholder="Contoh: Kleponnya enak banget!">
+            </div>
+            <button class="btn btn-caramel btn-block" id="reviewSubmitBtn" type="button">Kirim Ulasan</button>
+            <p class="track-msg" id="reviewMsg" hidden></p>
+          </div>
+          <p class="review-done" id="reviewDone" hidden>Terima kasih, ulasanmu sudah dikirim.</p>
+        </div>
+        <p class="order-note">Kode pesanan muncul setelah kamu menekan "Saya Sudah Transfer" — dan tersimpan di HP ini untuk pesanan terakhir.</p>
+      </form>
+    </div>
+  </section>
+
   <section id="kontak" class="contact">
     <div class="wrap">
       <h2>Kontak &amp; Lokasi</h2>
@@ -243,20 +292,52 @@
   </div>
   <div id="cartView">
     <p class="cart-empty" id="cartEmpty">Keranjangmu masih kosong.<br>Tekan <b>+ Keranjang</b> di menu untuk menambahkan kue.</p>
+    <p class="dsec-title cart-sec-title" id="cartItemsTitle" hidden>Pesanan</p>
     <div class="cart-items" id="cartItems"></div>
+    <div class="related-strip" id="relatedStrip" hidden>
+      <p class="related-title">Sering dibeli bersama</p>
+      <div class="related-items" id="relatedItems"></div>
+    </div>
+    <p class="stock-out-notice" id="stockOutNotice" hidden>Semua stok habis — tunggu restok</p>
     <div class="drawer-foot" id="cartFooter" hidden>
-      <div class="field">
-        <label for="cartNama">Nama kamu</label>
-        <input id="cartNama" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
-        <span class="field-error-msg">Isi dulu nama kamu</span>
+      <div class="dsec">
+        <p class="dsec-title">Kode Voucher</p>
+        <div class="redeem-box" id="cartRedeemBox">
+          <div class="voucher-row" id="cartRedeemRow">
+            <input id="cartVoucherInput" type="text" placeholder="Contoh: HEMAT10" autocomplete="off">
+            <button class="btn btn-caramel" id="cartRedeemBtn" type="button">Redeem</button>
+          </div>
+          <p class="redeem-msg redeem-error" id="cartVoucherError" hidden></p>
+          <div class="redeem-active" id="cartVoucherActive" hidden>
+            <span class="redeem-ok">Voucher <b id="cartVoucherCode"></b> aktif — diskon <b id="cartVoucherPct"></b>%</span>
+            <button class="redeem-cancel" id="cartVoucherCancel" type="button">✕ Batalkan</button>
+          </div>
+        </div>
       </div>
-      <div class="field">
-        <label for="cartNotes">Catatan (boleh kosong)</label>
-        <input id="cartNotes" type="text" placeholder="Contoh: antar jam 10 pagi">
+      <div class="dsec">
+        <p class="dsec-title">Rincian</p>
+        <div class="cart-breakdown" id="cartBreakdown">
+          <div class="break-row"><span>Subtotal</span><b id="cartSubtotal">Rp0</b></div>
+          <div class="break-row" id="cartVoucherRow" hidden><span>Diskon voucher <span id="cartVoucherRowCode"></span></span><b id="cartVoucherDisc">−Rp0</b></div>
+        </div>
       </div>
-      <div class="cart-total"><span>Total</span><b id="cartTotal">Rp0</b></div>
-      <button class="btn btn-green btn-block" id="checkoutBtn" type="button">Lanjut ke Pembayaran</button>
-      <button class="btn btn-outline btn-block" id="clearCartBtn" type="button">Kosongkan Keranjang</button>
+      <div class="dsec">
+        <p class="dsec-title">Nama &amp; Catatan</p>
+        <div class="field">
+          <label for="cartNama">Nama kamu</label>
+          <input id="cartNama" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
+          <span class="field-error-msg">Isi dulu nama kamu</span>
+        </div>
+        <div class="field">
+          <label for="cartNotes">Catatan (boleh kosong)</label>
+          <input id="cartNotes" type="text" placeholder="Contoh: antar jam 10 pagi">
+        </div>
+      </div>
+      <div class="dsec dsec-actions">
+        <div class="cart-total"><span>Total</span><b id="cartTotal">Rp0</b></div>
+        <button class="btn btn-green btn-block" id="checkoutBtn" type="button">Lanjut ke Pembayaran</button>
+        <button class="btn btn-outline btn-block" id="clearCartBtn" type="button">Kosongkan Keranjang</button>
+      </div>
     </div>
   </div>
 
@@ -265,23 +346,85 @@
       <button class="link-back" id="backToCartBtn" type="button">← Kembali ke Keranjang</button>
       <h3>Pembayaran</h3>
       <p class="pay-summary"><span id="payCount">0 item</span> · Total <b id="payTotal">Rp0</b></p>
-      <p class="pay-label">Pilih cara bayar:</p>
-      <div class="method-row">
-        <button class="method-btn selected" type="button" data-method="qris">QRIS</button>
-        <button class="method-btn" type="button" data-method="dana">Transfer DANA</button>
+      <div class="dsec">
+        <p class="dsec-title">Rincian</p>
+        <div class="pay-breakdown" id="payBreakdown">
+          <div class="break-row"><span>Subtotal</span><b id="breakSubtotal">Rp0</b></div>
+          <div class="break-row" id="breakVoucherRow" hidden><span>Diskon voucher <span id="breakVoucherCode"></span></span><b id="breakVoucher">−Rp0</b></div>
+          <div class="break-row" id="breakFeeRow" hidden><span>Ongkir <span id="breakFeeZone"></span></span><b id="breakFee">Rp0</b></div>
+        </div>
       </div>
-      <div id="payQris" class="pay-panel">
-        <img src="images/qris.jpg" class="qris-img" alt="Kode QRIS Toko Ihsan — scan untuk bayar">
-        <p>Scan kode di atas dengan aplikasi apa pun yang mendukung QRIS.</p>
+      <div class="dsec">
+        <p class="dsec-title">Untuk</p>
+        <div class="method-row">
+          <button class="method-btn selected" type="button" data-fulfil="today">Hari ini</button>
+          <button class="method-btn" type="button" data-fulfil="tomorrow" id="fulfilTomorrowBtn">Besok</button>
+        </div>
       </div>
-      <div id="payDana" class="pay-panel" hidden>
-        <p>Transfer ke nomor DANA berikut:</p>
-        <p class="dana-number" id="danaNumber"></p>
-        <p class="dana-empty" id="danaEmpty">Nomor DANA belum diisi.<br>Kirim nomor DANA ke pemilik toko untuk dipasang di sini.</p>
-        <button class="btn btn-outline btn-block" id="copyDanaBtn" type="button" hidden>Salin Nomor DANA</button>
+      <div class="dsec">
+        <p class="dsec-title">Pengiriman</p>
+        <div class="method-row">
+          <button class="method-btn selected" type="button" data-delivery="ambil">Ambil Sendiri (Gratis)</button>
+          <button class="method-btn" type="button" data-delivery="antar" id="deliveryAntarBtn">Diantar</button>
+        </div>
+        <div class="field" id="zoneField" hidden>
+          <label for="zoneSelect">Pilih area antar</label>
+          <select id="zoneSelect"></select>
+          <span class="field-error-msg" id="zoneError">Pilih dulu area antarnya</span>
+        </div>
       </div>
-      <button class="btn btn-green btn-block" id="paidBtn" type="button">Saya Sudah Transfer</button>
-      <p class="pay-note">Bayar sesuai total di atas, lalu tekan tombol ini.</p>
+      <div class="dsec">
+        <p class="dsec-title">Cara Bayar</p>
+        <div class="method-row">
+          <button class="method-btn selected" type="button" data-method="qris">QRIS</button>
+          <button class="method-btn" type="button" data-method="dana">Transfer DANA</button>
+        </div>
+        <div id="payQris" class="pay-panel">
+          <img src="images/qris.jpg" class="qris-img" alt="Kode QRIS Toko Ihsan — scan untuk bayar">
+          <p class="qris-merchant">Kedai Kue Nia</p>
+          <p class="qris-nmid">NMID: ID1025371443462</p>
+          <a class="btn btn-outline btn-block" id="saveQrisBtn" href="images/qris.jpg" download="QRIS-Kedai-Kue-Nia.jpg">Simpan Gambar QRIS</a>
+          <p>Scan kode di atas dengan aplikasi apa pun yang mendukung QRIS.</p>
+        </div>
+        <div id="payDana" class="pay-panel" hidden>
+          <p>Transfer ke nomor DANA berikut:</p>
+          <p class="dana-number" id="danaNumber"></p>
+          <p class="dana-empty" id="danaEmpty">Nomor DANA belum diisi.<br>Kirim nomor DANA ke pemilik toko untuk dipasang di sini.</p>
+          <button class="btn btn-outline btn-block" id="copyDanaBtn" type="button" hidden>Salin Nomor DANA</button>
+        </div>
+      </div>
+      <div class="dsec">
+        <p class="dsec-title">Data Konfirmasi</p>
+        <div class="field">
+          <label for="paySender">Atas Nama Pengirim (Sesuai Akun Bank/E-Wallet)</label>
+          <input id="paySender" type="text" placeholder="Contoh: Budi Santoso" autocomplete="name">
+          <span class="field-error-msg">Isi dulu nama pengirim</span>
+        </div>
+        <div class="field">
+          <label for="payWa">Nomor WhatsApp</label>
+          <input id="payWa" type="tel" placeholder="Contoh: 081234567890" autocomplete="tel" inputmode="tel">
+          <span class="field-error-msg">Nomor WhatsApp tidak valid</span>
+        </div>
+      </div>
+      <div class="dsec">
+        <p class="dsec-title">Bukti Transfer</p>
+        <div class="field" id="proofField">
+          <label for="proofInput">Foto bukti transfer (wajib)</label>
+          <input id="proofInput" type="file" accept="image/*">
+          <span class="field-error-msg">Upload dulu foto bukti transfernya</span>
+        </div>
+        <div class="proof-preview" id="proofPreview" hidden>
+          <img id="proofPreviewImg" alt="Pratinjau foto bukti transfer">
+          <div>
+            <p class="proof-preview-ok">Foto bukti sudah dipilih.</p>
+            <button class="link-back" id="proofChangeBtn" type="button">Ganti foto</button>
+          </div>
+        </div>
+      </div>
+      <div class="dsec dsec-actions">
+        <button class="btn btn-green btn-block" id="paidBtn" type="button">Saya Sudah Transfer</button>
+        <p class="pay-note">Bayar sesuai total di atas, unggah foto buktinya, lalu tekan tombol ini.</p>
+      </div>
     </div>
   </div>
 
@@ -289,10 +432,15 @@
     <div class="pay-body">
       <button class="link-back" id="backToPayBtn" type="button">← Kembali</button>
       <h3>Kirim Bukti Transfer</h3>
+      <p class="order-code" id="orderCodeLine" hidden>Kode pesanan kamu: <b id="orderCodeText"></b><br><span>Simpan kode ini untuk melacak pesananmu di bagian Lacak Pesanan.</span></p>
+      <div class="proof-preview" id="proofPreviewDone" hidden>
+        <img id="proofPreviewDoneImg" alt="Foto bukti transfer yang diunggah">
+        <p class="proof-preview-ok">Foto bukti transfer sudah diunggah.</p>
+      </div>
       <ol class="proof-steps">
-        <li>Screenshot bukti transfer kamu.</li>
+        <li>Foto bukti transfer sudah kamu unggah di atas.</li>
         <li>Tekan tombol di bawah untuk membuka WhatsApp.</li>
-        <li>Lampirkan screenshot bukti transfer di chat WhatsApp itu.</li>
+        <li>Lampirkan foto yang sama di chat WhatsApp itu — tautan WhatsApp tidak bisa melampirkan foto otomatis.</li>
       </ol>
       <a class="btn btn-green btn-block" id="proofBtn" href="https://wa.me/6285758981324">Kirim Bukti via WhatsApp</a>
       <p class="pay-note">Pesanan + cara bayar sudah tertulis otomatis di pesan WhatsApp, tinggal lampirkan screenshot buktinya.</p>

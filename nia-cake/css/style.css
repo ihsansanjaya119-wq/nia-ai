@@ -6,6 +6,7 @@
   --brown: #4B3B32; --brown-soft: #8A7364;
   --caramel: #C98A5E; --caramel-dark: #A96F47; --white: #ffffff;
   --green: #5E8C61; --green-dark: #476B4A; --line: #EAD9C2; --shadow: 0 6px 24px rgba(75,59,50,.08);
+  --red: #C0392B; --red-soft: #FDF0EE;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -111,6 +112,18 @@ section { padding: 64px 0; }
 .card-actions .btn { flex: 1; min-height: 46px; padding: 10px 12px; font-size: 14px; }
 .btn-add { background: var(--cream2); color: var(--brown); border: 1.5px solid var(--caramel); }
 .btn-add:hover { background: var(--caramel); color: #fff; }
+.btn-add:disabled { opacity: .45; cursor: not-allowed; }
+.btn:disabled { opacity: .5; cursor: not-allowed; }
+.card-actions a.btn-disabled { opacity: .45; pointer-events: none; }
+/* badge "Habis" di kartu kue yang stoknya 0 (dari server demo) */
+.stock-badge { display: inline-block; padding: 2px 10px; border-radius: 999px;
+  background: var(--red-soft); color: var(--red); font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+.card.sold-out img { opacity: .55; }
+/* pemberitahuan di drawer saat semua stok habis */
+.stock-out-notice { background: var(--red-soft); color: var(--red); border: 1px solid #F0C6C0;
+  border-radius: 12px; padding: 12px 14px; font-size: 14px; font-weight: 600;
+  text-align: center; margin: 12px 20px 0; }
+.stock-out-notice[hidden] { display: none; }
 .no-result { text-align: center; color: var(--brown-soft); padding: 24px 0; }
 
 /* tentang */
@@ -166,7 +179,7 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--line); }
 .drawer-head h2 { font-family: 'Playfair Display', serif; font-size: 22px; }
 .cart-empty { padding: 32px 20px; text-align: center; color: var(--brown-soft); }
-.cart-items { flex: 1; overflow-y: auto; padding: 12px 20px; }
+.cart-items { flex: none; overflow-y: visible; padding: 8px 20px 12px; }
 .cart-item { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .cart-item img { width: 64px; height: 64px; object-fit: cover; border-radius: 12px; flex-shrink: 0; }
 .cart-item-info { flex: 1; min-width: 0; }
@@ -176,23 +189,39 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
 .qty button { width: 32px; height: 32px; border-radius: 50%; border: 1.5px solid var(--line);
   background: var(--white); font-size: 18px; line-height: 1; cursor: pointer; color: var(--brown); }
 .qty button:active { transform: scale(.92); }
+.qty button:disabled { opacity: .4; cursor: not-allowed; }
 .qty b { min-width: 20px; text-align: center; }
 .cart-item-total { font-weight: 700; font-size: 14px; white-space: nowrap; }
 .cart-remove { border: none; background: none; cursor: pointer; color: var(--brown-soft); font-size: 20px; padding: 4px 8px; }
 .drawer-foot { border-top: 1px solid var(--line); padding: 18px 20px calc(18px + env(safe-area-inset-bottom)); background: var(--white); }
-.drawer-foot .btn { margin-top: 10px; }
-.drawer-foot .btn:first-of-type { margin-top: 0; }
-.cart-total { display: flex; justify-content: space-between; font-size: 18px; margin: 4px 0 14px; }
+.cart-total { display: flex; justify-content: space-between; font-size: 18px; margin: 4px 0 0; }
 
-/* tampilan di dalam laci keranjang: keranjang / bayar / bukti */
-#cartView { display: flex; flex-direction: column; flex: 1; min-height: 0; }
-#payView, #proofView { flex: 1; overflow-y: auto; }
+/* ---- kerapian laci: isi dikelompokkan ke bagian-bagian dengan judul kecil
+   yang seragam (Rincian, Kode Voucher, Pengiriman, dst.) — jarak antar-bagian
+   sama, dipisah garis halus, tidak saling menempel. Jarak antar-isi di dalam
+   satu bagian diatur oleh gap, jadi tidak ada lagi margin yang menumpuk. ---- */
+.dsec { display: flex; flex-direction: column; gap: 12px; margin-top: 16px;
+  padding-top: 16px; border-top: 1px solid var(--line); }
+.dsec:first-child { margin-top: 0; padding-top: 0; border-top: none; }
+.dsec > * { margin-bottom: 0; }
+.dsec-title { font-size: 12px; font-weight: 700; letter-spacing: .07em;
+  text-transform: uppercase; color: var(--brown-soft); }
+.cart-sec-title { padding: 14px 20px 0; }
+
+/* tampilan di dalam laci keranjang: keranjang / bayar / bukti.
+   #cartView adalah SATU area scroll untuk seluruh isi laci (daftar item +
+   footer voucher/rincian/nama/tombol) — footer sendiri bisa lebih tinggi
+   dari layar HP, jadi daftar item TIDAK boleh jadi scroller bersarang;
+   tanpa ini isi laci meluber ke bawah layar tanpa bisa digulir. */
+#cartView { display: flex; flex-direction: column; flex: 1; min-height: 0;
+  overflow-y: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
+#payView, #proofView { flex: 1; min-height: 0; overflow-y: auto;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 #cartView[hidden], #payView[hidden], #proofView[hidden] { display: none; }
 .pay-body { padding: 20px; }
 .pay-body h3 { font-family: 'Playfair Display', serif; font-size: 22px; margin: 12px 0 6px; }
 .pay-summary { color: var(--brown-soft); margin-bottom: 16px; }
 .pay-summary b { color: var(--caramel-dark); font-size: 18px; }
-.pay-label { font-weight: 600; font-size: 14px; margin-bottom: 8px; }
 .method-row { display: flex; gap: 10px; margin-bottom: 16px; }
 .method-btn { flex: 1; min-height: 48px; border-radius: 12px; border: 1.5px solid var(--line);
   background: var(--white); font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer; color: var(--brown); }
@@ -204,11 +233,47 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
   letter-spacing: 1px; margin: 8px 0; }
 .qris-empty, .dana-empty { color: var(--brown-soft); font-size: 14px; }
 .qris-img { width: 100%; max-width: 240px; margin: 0 auto; border-radius: 12px; }
+/* nama merchant + NMID di bawah QRIS (gaya toko, bukan tema gelap referensi) */
+.pay-panel .qris-merchant { font-size: 17px; font-weight: 700; color: var(--brown); margin: 10px 0 2px; }
+.pay-panel .qris-nmid { font-size: 13px; color: var(--brown-soft); margin-bottom: 12px; }
+#saveQrisBtn { margin-bottom: 12px; }
 .pay-note { font-size: 13px; color: var(--brown-soft); text-align: center; margin-top: 12px; }
 .link-back { background: none; border: none; cursor: pointer; font-family: inherit; font-size: 14px;
   color: var(--caramel-dark); font-weight: 600; padding: 4px 0; }
 .proof-steps { margin: 0 0 16px 20px; color: var(--brown-soft); font-size: 15px; }
 .proof-steps li { margin-bottom: 8px; }
+
+/* foto bukti transfer: dipilih di langkah pembayaran, wajib sebelum kirim WA */
+.proof-preview { display: flex; align-items: center; gap: 12px; margin: 0 0 16px; }
+.proof-preview[hidden] { display: none; }
+.proof-preview img { width: 72px; height: 96px; object-fit: cover; border-radius: 10px;
+  border: 1px solid var(--line); flex-shrink: 0; }
+.proof-preview-ok { font-size: 14px; font-weight: 600; color: var(--green-dark); margin-bottom: 2px; }
+
+/* badge promo di kartu kue (dari server demo) */
+.promo-badge { display: inline-block; padding: 2px 10px; border-radius: 999px;
+  background: var(--sage); color: var(--green-dark); font-size: 12px; font-weight: 700;
+  margin-bottom: 6px; margin-right: 6px; }
+.price-old { color: var(--brown-soft); font-size: 14px; font-weight: 500; }
+/* lacak pesanan: hasil + kode pesanan di tampilan bukti */
+.track-msg { color: var(--red); font-size: 14px; font-weight: 600; margin-top: 12px; text-align: center; }
+.track-msg[hidden] { display: none; }
+.track-result { background: var(--cream2); border: 1px solid var(--line); border-radius: 14px;
+  padding: 16px; margin-top: 14px; }
+.track-result[hidden] { display: none; }
+.track-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
+.track-head b { font-size: 16px; }
+.track-pill { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px;
+  background: var(--sage); color: var(--green-dark); }
+.track-pill.perlu-persetujuan { background: #FDF3E3; color: #9A6A1A; }
+.track-pill.ditolak { background: var(--red-soft); color: var(--red); }
+.track-items { color: var(--brown-soft); font-size: 14px; margin: 6px 0; }
+.track-total { font-weight: 700; }
+.track-time { font-size: 13px; color: var(--brown-soft); }
+.order-code { background: var(--sage); border: 1px solid var(--line); border-radius: 12px;
+  padding: 12px 14px; font-size: 15px; margin: 0 0 16px; }
+.order-code[hidden] { display: none; }
+.order-code span { font-size: 13px; color: var(--brown-soft); }
 
 /* notifikasi kecil */
 .toast { position: fixed; left: 50%; bottom: 92px; transform: translate(-50%, 20px); z-index: 90;
@@ -238,4 +303,72 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
   /* menu HP dibuka oleh checkbox — jalan tanpa JavaScript */
   .nav-check:checked ~ nav .nav-links { display: flex; }
   .sticky-order { display: block; }
+}
+
+/* ---- 7 fitur baru: pengingat stok, pre-order, voucher, ulasan,
+   sering dibeli bersama, ongkir (gaya toko yang sama) ---- */
+/* badge "Sisa N" di kartu kue yang stoknya menipis (1-5 box) */
+.stock-badge.low { background: #FDF3E3; color: #9A6A1A; }
+/* rincian total di langkah bayar: subtotal - voucher + ongkir */
+.pay-breakdown { background: var(--white); border: 1px solid var(--line); border-radius: 12px;
+  padding: 12px 14px; margin-bottom: 16px; }
+.break-row { display: flex; justify-content: space-between; font-size: 14px; color: var(--brown-soft); padding: 2px 0; }
+.break-row b { color: var(--brown); }
+.break-row[hidden] { display: none; }
+/* voucher: input + tombol cek sebaris */
+.voucher-row { display: flex; gap: 10px; }
+.voucher-row input { flex: 1; }
+.voucher-row .btn { min-height: 50px; white-space: nowrap; }
+.voucher-row[hidden] { display: none; }
+/* Redeem Voucher: kotak di laci keranjang + status aktif/batal */
+/* kotak voucher di laci: dibuat polos (tanpa papan krem) supaya tidak jadi
+   blok besar yang menumpuk — judul bagian di atasnya sudah cukup */
+.redeem-box { margin-bottom: 0; }
+.redeem-title { font-weight: 700; font-size: 14px; margin-bottom: 8px; }
+.redeem-msg { font-size: 13px; font-weight: 600; margin-top: 6px; }
+.redeem-msg[hidden] { display: none; }
+.redeem-error { color: #C0392B; }
+.redeem-active { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.redeem-active[hidden] { display: none; }
+.redeem-ok { color: var(--green-dark); font-size: 13px; font-weight: 600; }
+.redeem-cancel { background: none; border: none; cursor: pointer; color: #C0392B;
+  font-size: 13px; font-weight: 700; padding: 4px 0; white-space: nowrap; }
+.cart-breakdown { margin-bottom: 8px; }
+.field input.field-error + .field-error-msg { display: block; }
+/* sering dibeli bersama: strip di dalam laci keranjang */
+.related-strip { padding: 12px 20px 0; border-top: 1px solid var(--line); margin-top: 4px; }
+.related-strip[hidden] { display: none; }
+.related-title { font-size: 12px; font-weight: 700; letter-spacing: .07em; text-transform: uppercase; color: var(--brown-soft); margin-bottom: 8px; }
+.related-items { display: flex; flex-direction: column; gap: 8px; }
+.related-chip { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  background: var(--cream2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font-size: 14px; }
+.related-chip .btn { min-height: 38px; padding: 6px 14px; font-size: 13px; }
+/* kata pelanggan */
+.review-list { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.review-card { background: var(--white); border: 1px solid var(--line); border-radius: 16px;
+  padding: 18px; box-shadow: var(--shadow); }
+.review-stars { color: var(--caramel-dark); font-size: 18px; letter-spacing: 2px; }
+.review-card p { font-size: 14px; color: var(--brown-soft); margin: 6px 0; }
+.review-card b { font-size: 14px; }
+.review-card small { font-size: 12px; color: var(--brown-soft); }
+/* indikator langkah pesanan (Fitur 8): Diterima -> Diproses -> Packing -> Siap */
+.track-steps { display: flex; gap: 4px; align-items: center; margin-top: 12px; }
+.track-steps[hidden] { display: none; }
+.track-step { flex: 1; text-align: center; font-size: 11px; font-weight: 600; padding: 6px 2px;
+  border-radius: 8px; background: var(--cream2); color: var(--brown-soft); }
+.track-step.done { background: var(--sage); color: var(--green-dark); }
+.track-step.now { background: var(--caramel); color: #fff; }
+.track-arrow { color: var(--brown-soft); font-size: 12px; flex-shrink: 0; }
+/* form ulasan di hasil lacak pesanan */
+.review-form { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 12px; }
+.review-form[hidden] { display: none; }
+.review-form-title { font-weight: 700; font-size: 14px; margin-bottom: 8px; }
+.stars { display: flex; gap: 4px; margin-bottom: 12px; }
+.stars button { background: none; border: none; cursor: pointer; font-size: 28px; line-height: 1;
+  color: var(--line); padding: 2px 4px; }
+.stars button.on { color: var(--caramel-dark); }
+.review-done { color: var(--green-dark); font-size: 14px; font-weight: 600; margin-top: 12px; }
+.review-done[hidden] { display: none; }
+@media (max-width: 640px) {
+  .review-list { grid-template-columns: 1fr; }
 }

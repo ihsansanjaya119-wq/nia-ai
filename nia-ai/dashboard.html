@@ -23,7 +23,7 @@ header p { color: var(--brown-soft); font-size: 14px; }
 .badge.gemini { background: #E8F0FE; color: #1A56DB; border-color: #1A56DB; }
 main { padding: 24px 0 64px; }
 section { margin-bottom: 32px; }
-h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12px; }
+h2 { font-family: 'Playfair Display', serif; font-size: 22px; padding-bottom: 10px; border-bottom: 1px solid var(--line); margin-bottom: 16px; }
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
 .stat { background: var(--white); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: var(--shadow); }
 .stat b { display: block; font-size: 26px; color: var(--caramel-dark); }
@@ -34,9 +34,36 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
 .status { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; }
 .status.diterima { background: var(--sage); color: var(--green-dark); }
 .status.perlu-persetujuan { background: #FDF3E3; color: #9A6A1A; }
+.status.diusulkan { background: #FDF3E3; color: #9A6A1A; }
+.status.aktif { background: var(--sage); color: var(--green-dark); }
+.status.berhenti { background: var(--cream2); color: var(--brown-soft); }
 .status.ditolak { background: var(--red-soft); color: var(--red); }
+.status.diproses { background: #FDF3E3; color: #9A6A1A; }
+.status.packing { background: #FDF3E3; color: #9A6A1A; }
+.status.siap-diambil { background: var(--sage); color: var(--green-dark); }
+.status.siap-diantar { background: var(--sage); color: var(--green-dark); }
+/* kontrol tahap pesanan (Fitur 8): 5 tombol, tahap aktif ditandai */
+.stage-label { font-size: 12px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--brown-soft); margin: 12px 0 6px; }
+.stage-btns { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 0; }
+.stage-btn { border: 1.5px solid var(--line); background: var(--white); color: var(--brown); }
+.stage-btn.selected { background: var(--caramel); border-color: var(--caramel); color: #fff; }
+.status.besok { background: #FDF3E3; color: #9A6A1A; }
+.status.menipis { background: #FDF3E3; color: #9A6A1A; }
+.dash-form { background: var(--white); border: 1px solid var(--line); border-radius: 14px; padding: 16px; box-shadow: var(--shadow); margin-bottom: 12px; }
+.dash-form .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+.dash-form label { display: block; font-size: 13px; font-weight: 600; color: var(--brown-soft); margin-bottom: 4px; }
+.dash-form input { min-height: 44px; padding: 8px 12px; border: 1.5px solid var(--line); border-radius: 10px; font-family: inherit; font-size: 15px; background: var(--cream); color: var(--brown); }
+.dash-form input:focus { outline: 2px solid var(--caramel); border-color: var(--caramel); }
 .order-items { color: var(--brown-soft); font-size: 14px; margin: 6px 0; }
+.order-contact { color: var(--brown-soft); font-size: 14px; margin: 6px 0; }
+.order-contact a { color: var(--green-dark); font-weight: 600; }
 .order-total { font-weight: 700; }
+.proof-label { font-size: 13px; color: var(--brown-soft); margin-top: 8px; }
+.proof-check { font-size: 13px; font-weight: 600; margin-top: 6px; }
+.proof-check.kemungkinan-bukti { color: var(--green-dark); }
+.proof-check.bukan-bukti { color: var(--red); }
+.proof-check.tidak-dicek { color: var(--brown-soft); }
+.proof-thumb { width: 96px; height: 128px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; margin-top: 4px; }
 .agent-msg { font-size: 14px; background: var(--cream2); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
 .order-actions { display: flex; gap: 8px; margin-top: 10px; }
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 600; text-decoration: none; }
@@ -49,6 +76,10 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
 .stock-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
 .stock-card { background: var(--white); border: 1px solid var(--line); border-radius: 14px; padding: 14px; box-shadow: var(--shadow); }
 .stock-card.low { border-color: var(--red); background: var(--red-soft); }
+.stock-card.out { border-color: var(--red); background: var(--red-soft); }
+.stock-card .out-label { color: var(--red); font-weight: 700; }
+.stock-actions { margin-top: 10px; }
+.btn-small { min-height: 38px; padding: 8px 14px; font-size: 14px; }
 .stock-card b { display: block; font-size: 15px; }
 .stock-card .n { font-size: 24px; font-weight: 700; color: var(--caramel-dark); }
 .stock-card.low .n { color: var(--red); }
@@ -64,6 +95,10 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
 .chat-row input { flex: 1; min-height: 48px; padding: 10px 14px; border: 1.5px solid var(--line); border-radius: 999px; font-family: inherit; font-size: 16px; background: var(--cream); color: var(--brown); }
 .chat-row input:focus { outline: 2px solid var(--caramel); border-color: var(--caramel); }
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+.new-order-badge { display: inline-flex; align-items: center; min-height: 44px; padding: 10px 18px;
+  border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 700;
+  background: var(--caramel); color: #fff; margin-bottom: 12px; box-shadow: 0 4px 14px rgba(201,138,94,.35); }
+.new-order-badge[hidden] { display: none; }
 .note { font-size: 13px; color: var(--brown-soft); margin-top: 8px; }
 @media (max-width: 640px) {
   .stats { grid-template-columns: repeat(2, 1fr); }
@@ -89,22 +124,88 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
       <div class="stat"><b id="statIncome">–</b><span>Pendapatan (diterima)</span></div>
     </div>
   </section>
-
   <section>
     <h2>Pesanan Terbaru</h2>
+    <button class="new-order-badge" id="newOrderBadge" type="button" hidden>Pesanan baru! (<span id="newOrderCount">0</span>) — klik untuk melihat</button>
     <div id="ordersList"><p class="empty">Memuat pesanan…</p></div>
   </section>
-
+  <section>
+    <h2>Perlu Restok</h2>
+    <div id="alertsList"><p class="empty">Memuat…</p></div>
+    <p class="note">Stok ≤ 5 box = "Menipis" (kuning), stok 0 = "Habis" (merah). Tombol +10 di sini sama dengan tombol di kartu Stok.</p>
+  </section>
+  <section>
+    <h2>Laporan Hari Ini</h2>
+    <div class="stats">
+      <div class="stat"><b id="repOrders">–</b><span>Pesanan hari ini</span></div>
+      <div class="stat"><b id="repIncome">–</b><span>Pemasukan (diterima)</span></div>
+      <div class="stat"><b id="repPending">–</b><span>Menunggu (Rp)</span></div>
+      <div class="stat"><b id="repBest">–</b><span>Kue terlaris</span></div>
+    </div>
+    <p class="note" id="repNote">Memuat laporan…</p>
+    <div class="stock-grid" id="repStock" style="margin-top:12px;"></div>
+  </section>
+  <section>
+    <h2>Promo yang Diusulkan</h2>
+    <div id="promoList"><p class="empty">Memuat promo…</p></div>
+    <p class="note">Agen mengusulkan promo saat ada kue dengan stok 10 box atau lebih: diskon 20% untuk kue dengan stok terbanyak. Maksimal satu promo aktif. Harga diskon langsung tampil di toko dan dipakai menghitung total pesanan.</p>
+  </section>
+  <section>
+    <h2>Voucher</h2>
+    <div class="dash-form">
+      <div class="form-row">
+        <div><label for="vCode">Kode voucher</label><input id="vCode" type="text" placeholder="Contoh: HEMAT10" style="width:150px"></div>
+        <div><label for="vPct">Diskon (%)</label><input id="vPct" type="number" min="5" max="50" value="10" style="width:80px"></div>
+        <div><label for="vMax">Maks pemakaian</label><input id="vMax" type="number" min="1" value="10" style="width:90px"></div>
+        <div><label for="vExp">Kedaluwarsa (boleh kosong)</label><input id="vExp" type="date" style="width:160px"></div>
+        <button class="btn btn-caramel" id="vCreateBtn" type="button">Buat Voucher</button>
+      </div>
+      <p class="note" id="vMsg" hidden></p>
+    </div>
+    <div id="voucherList"><p class="empty">Memuat voucher…</p></div>
+    <p class="note">Voucher dipakai pelanggan di langkah pembayaran. Pemakaian berkurang saat pesanan dibuat; kalau pesanan ditolak, pemakaian dikembalikan. Voucher kedaluwarsa atau habis dipakai tidak bisa dipakai lagi.</p>
+  </section>
+  <section>
+    <h2>Pelanggan Setia</h2>
+    <div id="loyalList"><p class="empty">Memuat pelanggan…</p></div>
+    <p class="note">Pelanggan dengan total ≥ 5 box ditandai "Berhak reward" — tombolnya membuat voucher diskon 20% sekali pakai untuk pelanggan itu (kode dibuat otomatis).</p>
+  </section>
+  <section>
+    <h2>Pelanggan Lama — 7+ Hari Tidak Order</h2>
+    <div id="inactiveList"><p class="empty">Memuat…</p></div>
+    <p class="note">Tombol "Kirim Promo" membuka WhatsApp dengan teks promo yang sudah diisi — pemilik mengirimnya manual. Tidak ada pengiriman otomatis.</p>
+  </section>
+  <section>
+    <h2>Ulasan Pelanggan</h2>
+    <div id="reviewListDash"><p class="empty">Memuat ulasan…</p></div>
+    <p class="note">Ulasan masuk dari Lacak Pesanan setelah pesanan diterima (satu ulasan per pesanan). Tombol Sembunyikan menyembunyikan ulasan dari toko.</p>
+  </section>
+  <section>
+    <h2>Zona Antar &amp; Ongkir</h2>
+    <div class="dash-form">
+      <div class="form-row">
+        <div><label for="zName">Nama area</label><input id="zName" type="text" placeholder="Contoh: Sukadana Kota" style="width:200px"></div>
+        <div><label for="zFee">Ongkir (Rp)</label><input id="zFee" type="number" min="0" value="5000" style="width:110px"></div>
+        <button class="btn btn-caramel" id="zCreateBtn" type="button">Tambah Zona</button>
+      </div>
+      <p class="note" id="zMsg" hidden></p>
+    </div>
+    <div id="zoneList"><p class="empty">Memuat zona…</p></div>
+    <p class="note">Isi sendiri nama area + ongkirnya — jangan mengarang tarif. Kalau belum ada zona, pelanggan di toko hanya bisa pilih "Ambil Sendiri (Gratis)".</p>
+  </section>
   <section>
     <h2>Stok Kue</h2>
     <div class="stock-grid" id="stockGrid"><p class="empty">Memuat stok…</p></div>
   </section>
-
   <section>
     <h2>Saran Agen</h2>
     <div class="suggest"><ul id="suggestList"><li>Memuat saran…</li></ul></div>
+    <div class="suggest" style="margin-top:12px;">
+      <b>Saran produksi besok</b>
+      <ul id="productionList"><li>Memuat…</li></ul>
+      <p class="note">Aturan: laku hari ini N box → buat N+2 box besok (maks 30); tidak laku dan stok ≤ 5 box → buat 5 box; tidak laku dan stok aman → tidak usah buat.</p>
+    </div>
   </section>
-
   <section>
     <h2>Tanya Agen</h2>
     <div class="chat-box">
@@ -117,13 +218,15 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
       </div>
     </div>
   </section>
-
   <section>
     <div class="toolbar">
       <button class="btn btn-outline" id="refreshBtn" type="button">Muat Ulang Data</button>
+      <button class="btn btn-green" id="restockAllBtn" type="button">Restok Semua</button>
       <button class="btn btn-red" id="resetBtn" type="button">Reset Demo</button>
     </div>
-    <p class="note">Reset Demo: stok kembali 20 box per kue dan semua pesanan dihapus. Tombol Setujui/Tolak hanya muncul untuk pesanan yang berstatus "Perlu persetujuan".</p>
+    <p class="note">Reset Demo: stok kembali 20 box per kue, semua pesanan, foto bukti, voucher, ulasan, dan zona antar dihapus. Tombol Setujui/Tolak hanya muncul untuk pesanan yang berstatus "Perlu persetujuan". Klik foto bukti untuk melihat ukuran penuh.</p>
+    <p class="note">Restok: tombol +10 di tiap kartu stok menambah 10 box kue itu. Restok Semua mengembalikan semua kue ke 20 box — pelanggan di website langsung bisa pesan lagi.</p>
+    <p class="note">Notifikasi: dashboard memeriksa pesanan baru setiap 15 detik. Kalau ada pesanan baru, muncul badge "Pesanan baru!" dan bunyi beep pendek — beep hanya berbunyi setelah kamu berinteraksi dengan halaman (klik/ketik), karena browser memblokir suara sebelum itu. Klik badge atau tombol Muat Ulang Data untuk menghilangkan badge.</p>
     <p class="note"><a href="/">← Kembali ke toko</a></p>
   </section>
 
@@ -139,7 +242,21 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
     });
   }
   function statusLabel(s) {
-    return s === 'diterima' ? 'Diterima' : s === 'perlu-persetujuan' ? 'Perlu persetujuan' : 'Ditolak';
+    return s === 'diterima' ? 'Diterima' : s === 'perlu-persetujuan' ? 'Perlu persetujuan'
+      : s === 'ditolak' ? 'Ditolak' : s === 'diproses' ? 'Diproses'
+      : s === 'packing' ? 'Packing' : s === 'siap-diambil' ? 'Siap Diambil'
+      : s === 'siap-diantar' ? 'Siap Diantar' : s;
+  }
+  /* Nomor WA ke format wa.me: hanya angka, awalan 0 diganti 62. */
+  function waLinkNumber(n) {
+    var d = String(n || '').replace(/\D/g, '');
+    if (d.indexOf('0') === 0) d = '62' + d.slice(1);
+    return d;
+  }
+  function proofCheckLabel(pc) {
+    if (pc.verdict === 'kemungkinan-bukti') return 'Kemungkinan bukti transfer';
+    if (pc.verdict === 'bukan-bukti') return 'Bukan bukti transfer — periksa manual';
+    return 'Belum dicek' + (pc.note ? ' (' + pc.note + ')' : '');
   }
 
   function loadStatus() {
@@ -157,6 +274,21 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
 
   function loadOrders() {
     return fetch('/api/orders').then(function (r) { return r.json(); }).then(function (d) {
+      // Deteksi pesanan baru sejak halaman dimuat (polling 15 detik):
+      // pemuatan pertama hanya mencatat, pesanan yang muncul sesudahnya
+      // memunculkan badge + beep.
+      var ids = d.orders.map(function (o) { return o.id; });
+      if (seenOrderIds === null) {
+        seenOrderIds = {};
+        ids.forEach(function (id) { seenOrderIds[id] = true; });
+      } else {
+        var fresh = ids.filter(function (id) { return !seenOrderIds[id]; });
+        if (fresh.length) {
+          fresh.forEach(function (id) { seenOrderIds[id] = true; });
+          showNewOrderBadge(fresh.length);
+          beep();
+        }
+      }
       var list = $('ordersList');
       if (!d.orders.length) {
         list.innerHTML = '<p class="empty">Belum ada pesanan. Pesan lewat toko, lalu pesanan muncul di sini.</p>';
@@ -171,12 +303,31 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
           + '<span class="status ' + o.status + '">' + statusLabel(o.status) + '</span></div>'
           + '<p class="order-items">' + items + ' · ' + esc(o.method === 'dana' ? 'Transfer DANA' : 'QRIS')
           + (o.catatan ? ' · Catatan: ' + esc(o.catatan) : '') + ' · ' + when + '</p>'
+          + ((o.senderName || o.waNumber)
+            ? '<p class="order-contact">Pengirim: ' + esc(o.senderName || '-')
+            + (o.waNumber ? ' · WA: <a href="https://wa.me/' + esc(waLinkNumber(o.waNumber)) + '" target="_blank" rel="noopener">' + esc(o.waNumber) + '</a>' : '') + '</p>'
+            : '')
+          + (o.fulfil === 'tomorrow' ? '<p class="order-items"><span class="status besok">Pre-order · ' + esc(o.fulfilLabel || 'Besok') + '</span></p>' : '')
+          + (o.voucher ? '<p class="order-items">Voucher ' + esc(o.voucher.code) + ' (' + o.voucher.discountPct + '%): potongan ' + fmt(o.voucher.discountAmount || 0) + '</p>' : '')
+          + (o.delivery && o.delivery.method === 'antar' ? '<p class="order-items">Diantar ke ' + esc(o.delivery.zoneName) + ' (+' + fmt(o.delivery.fee) + ')</p>' : '')
           + '<p class="order-total">Total: ' + fmt(o.total) + '</p>'
+          + (o.proofUrl
+            ? '<p class="proof-label">Bukti transfer (klik foto untuk ukuran penuh):</p>'
+            + '<a href="' + esc(o.proofUrl) + '" target="_blank" rel="noopener"><img class="proof-thumb" src="' + esc(o.proofUrl) + '" alt="Foto bukti transfer"></a>'
+            : '<p class="proof-label">Bukti transfer: belum ada</p>')
+          + (o.proofCheck ? '<p class="proof-check ' + o.proofCheck.verdict + '">Pemeriksaan AI: ' + esc(proofCheckLabel(o.proofCheck)) + '</p>' : '')
           + (o.agentMessage ? '<p class="agent-msg">🤖 ' + esc(o.agentMessage) + '</p>' : '')
           + (o.status === 'perlu-persetujuan'
             ? '<div class="order-actions">'
             + '<button class="btn btn-green" type="button" data-approve="true" data-id="' + o.id + '">Setujui</button>'
             + '<button class="btn btn-red" type="button" data-approve="false" data-id="' + o.id + '">Tolak</button>'
+            + '</div>' : '')
+          + (o.status !== 'perlu-persetujuan' && o.status !== 'ditolak'
+            ? '<p class="stage-label">Tahap pesanan:</p><div class="stage-btns">'
+            + ['diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'].map(function (st) {
+              var lbl = { 'diterima': 'Diterima', 'diproses': 'Diproses', 'packing': 'Packing', 'siap-diambil': 'Siap Diambil', 'siap-diantar': 'Siap Diantar' }[st];
+              return '<button class="btn btn-small stage-btn' + (o.status === st ? ' selected' : '') + '" type="button" data-stage="' + st + '" data-id="' + o.id + '">' + lbl + '</button>';
+            }).join('')
             + '</div>' : '')
           + '</div>';
       });
@@ -189,9 +340,12 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
       var html = '';
       d.stock.forEach(function (it) {
         var low = it.stock <= 5;
-        html += '<div class="stock-card' + (low ? ' low' : '') + '"><b>' + esc(it.name) + '</b>'
+        var out = it.stock === 0;
+        html += '<div class="stock-card' + (low ? ' low' : '') + (out ? ' out' : '') + '"><b>' + esc(it.name) + '</b>'
           + '<span class="n">' + it.stock + '</span> <span>box (' + esc(it.isi) + ')</span>'
-          + (low ? '<br><span>⚠ Stok menipis</span>' : '') + '</div>';
+          + (out ? '<br><span class="out-label">Habis</span>'
+            : (low ? '<br><span>⚠ Stok menipis</span>' : ''))
+          + '<div class="stock-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + it.id + '">+10</button></div></div>';
       });
       $('stockGrid').innerHTML = html;
     });
@@ -203,15 +357,364 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
       d.suggestions.forEach(function (s) { html += '<li>' + esc(s) + '</li>'; });
       if (d.catatan) html += '<li><i>' + esc(d.catatan) + '</i></li>';
       $('suggestList').innerHTML = html;
+      var ph = '';
+      (d.perItem || []).forEach(function (it) {
+        ph += '<li>' + esc(it.name) + ' — laku hari ini ' + it.soldToday + ' box, stok ' + it.stock
+          + ' box, saran buat besok: <b>' + it.suggest + ' box</b></li>';
+      });
+      if (ph) $('productionList').innerHTML = ph;
+    });
+  }
+
+  function loadPromos() {
+    return fetch('/api/promos').then(function (r) { return r.json(); }).then(function (d) {
+      var list = $('promoList');
+      var promos = d.promos || [];
+      if (!promos.length) {
+        list.innerHTML = '<p class="empty">Belum ada usulan promo. Agen mengusulkan promo saat ada kue dengan stok 10 box atau lebih.</p>';
+        return;
+      }
+      var html = '';
+      promos.forEach(function (p) {
+        var label = p.status === 'diusulkan' ? 'Diusulkan' : p.status === 'aktif' ? 'Aktif'
+          : p.status === 'ditolak' ? 'Ditolak' : 'Berhenti';
+        html += '<div class="card">'
+          + '<div class="order-head"><b>Diskon ' + p.discountPct + '% — ' + esc(p.itemName) + '</b>'
+          + '<span class="status ' + p.status + '">' + label + '</span></div>'
+          + '<p class="order-items">' + esc(p.reason) + '</p>'
+          + (p.status === 'diusulkan'
+            ? '<div class="order-actions">'
+            + '<button class="btn btn-green" type="button" data-promo-action="approve" data-id="' + p.id + '">Setujui</button>'
+            + '<button class="btn btn-red" type="button" data-promo-action="reject" data-id="' + p.id + '">Tolak</button>'
+            + '</div>' : '')
+          + (p.status === 'aktif'
+            ? '<div class="order-actions">'
+            + '<button class="btn btn-outline" type="button" data-promo-action="stop" data-id="' + p.id + '">Hentikan</button>'
+            + '</div>' : '')
+          + '</div>';
+      });
+      list.innerHTML = html;
+    });
+  }
+
+  function loadReport() {
+    return fetch('/api/report').then(function (r) { return r.json(); }).then(function (d) {
+      $('repOrders').textContent = d.totalOrders;
+      $('repIncome').textContent = fmt(d.incomeDiterima || 0);
+      $('repPending').textContent = fmt(d.incomeMenunggu || 0);
+      $('repBest').textContent = d.bestSeller ? d.bestSeller.name + ' (' + d.bestSeller.qty + ' box)' : 'Belum ada';
+      $('repNote').textContent = 'Tanggal ' + d.date + ' · Diterima ' + d.diterima + ' · Menunggu ' + d.menunggu + ' · Ditolak ' + d.ditolak + ' pesanan.';
+      var html = '';
+      (d.stock || []).forEach(function (it) {
+        html += '<div class="stock-card"><b>' + esc(it.name) + '</b><span class="n">' + it.stock + '</span> <span>box tersisa</span></div>';
+      });
+      $('repStock').innerHTML = html;
+    });
+  }
+
+  // Notifikasi pesanan baru (badge + beep pendek WebAudio).
+  // Batasan browser: beep hanya berbunyi setelah pemilik berinteraksi
+  // dengan halaman (klik/ketik) — sebelum itu AudioContext diblokir
+  // browser, tapi badge tetap tampil.
+  var seenOrderIds = null; // null = pemuatan pertama
+  var newOrderCount = 0;
+  var audioCtx = null;
+  function beep() {
+    try {
+      if (typeof window.AudioContext === 'undefined' && typeof window.webkitAudioContext === 'undefined') return;
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(function () {});
+      [0, 0.18].forEach(function (delay) {
+        var t = audioCtx.currentTime + delay;
+        var o = audioCtx.createOscillator(), g = audioCtx.createGain();
+        o.type = 'sine'; o.frequency.value = 880;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.2, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+        o.connect(g); g.connect(audioCtx.destination);
+        o.start(t); o.stop(t + 0.16);
+      });
+    } catch (e) { /* audio tidak tersedia — badge tetap tampil */ }
+  }
+  function showNewOrderBadge(n) {
+    newOrderCount += n;
+    $('newOrderCount').textContent = newOrderCount;
+    $('newOrderBadge').hidden = false;
+  }
+  function clearNewOrderBadge() {
+    newOrderCount = 0;
+    $('newOrderBadge').hidden = true;
+  }
+  $('newOrderBadge').addEventListener('click', function () {
+    clearNewOrderBadge();
+    var list = $('ordersList');
+    if (list && list.scrollIntoView) list.scrollIntoView();
+  });
+
+  function loadAlerts() {
+    return fetch('/api/alerts').then(function (r) { return r.json(); }).then(function (d) {
+      var list = $('alertsList');
+      if (!d.alerts.length) {
+        list.innerHTML = '<p class="empty">Semua stok aman (di atas 5 box).</p>';
+        return;
+      }
+      var html = '';
+      d.alerts.forEach(function (a) {
+        html += '<div class="card">'
+          + '<div class="order-head"><b>' + esc(a.name) + '</b>'
+          + '<span class="status ' + a.level + '">' + (a.level === 'habis' ? 'Habis' : 'Menipis') + '</span></div>'
+          + '<p class="order-items">Stok tinggal ' + a.stock + ' box (' + esc(a.isi) + ')</p>'
+          + '<div class="order-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + a.id + '">+10</button></div>'
+          + '</div>';
+      });
+      list.innerHTML = html;
+    });
+  }
+
+  function loadVouchers() {
+    return fetch('/api/vouchers').then(function (r) { return r.json(); }).then(function (d) {
+      var list = $('voucherList');
+      if (!d.vouchers.length) {
+        list.innerHTML = '<p class="empty">Belum ada voucher. Buat dari form di atas.</p>';
+        return;
+      }
+      var html = '';
+      d.vouchers.forEach(function (v) {
+        html += '<div class="card">'
+          + '<div class="order-head"><b>' + esc(v.code) + ' — diskon ' + v.discountPct + '%</b>'
+          + '<span class="status ' + (v.active ? 'aktif' : 'berhenti') + '">' + (v.active ? 'Aktif' : 'Nonaktif') + '</span></div>'
+          + '<p class="order-items">Dipakai ' + v.usedCount + ' dari ' + v.maxUses
+          + (v.expiresAt ? ' · Kedaluwarsa: ' + esc(v.expiresAt) : ' · Tanpa kedaluwarsa') + '</p>'
+          + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-voucher-toggle="' + esc(v.code) + '">'
+          + (v.active ? 'Nonaktifkan' : 'Aktifkan') + '</button></div>'
+          + '</div>';
+      });
+      list.innerHTML = html;
+    });
+  }
+
+  function loadCustomers() {
+    return fetch('/api/customers').then(function (r) { return r.json(); }).then(function (d) {
+      var list = $('loyalList');
+      if (!d.customers.length) {
+        list.innerHTML = '<p class="empty">Belum ada pelanggan tercatat (pesanan dengan nomor WA).</p>';
+        return;
+      }
+      var html = '';
+      d.customers.forEach(function (c) {
+        html += '<div class="card">'
+          + '<div class="order-head"><b>' + esc(c.nama) + '</b>'
+          + (c.eligibleReward ? '<span class="status aktif">Berhak reward</span>' : '') + '</div>'
+          + '<p class="order-items">' + c.totalBox + ' box · ' + fmt(c.totalBelanja) + ' · ' + c.orderCount + ' pesanan'
+          + ' · WA: <a href="https://wa.me/' + esc(waLinkNumber(c.waNumber)) + '" target="_blank" rel="noopener">' + esc(c.waNumber) + '</a></p>'
+          + (c.eligibleReward
+            ? '<div class="order-actions"><button class="btn btn-caramel btn-small" type="button" data-reward="' + esc(c.waNumber) + '">Buat voucher 20% untuk pelanggan ini</button></div>'
+            : '')
+          + '</div>';
+      });
+      list.innerHTML = html;
+    });
+  }
+
+  function loadInactive() {
+    return fetch('/api/customers/inactive?days=7').then(function (r) { return r.json(); }).then(function (d) {
+      var list = $('inactiveList');
+      if (!d.customers.length) {
+        list.innerHTML = '<p class="empty">Tidak ada pelanggan yang 7+ hari tidak order.</p>';
+        return;
+      }
+      var html = '';
+      d.customers.forEach(function (c) {
+        var when = new Date(c.lastOrderAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+        var text = 'Halo ' + c.nama + '! Sudah ' + c.daysSince + ' hari tidak pesan di Kedai Kue Nia — kami kangen! Ada kue fresh hari ini, mau pesan?';
+        html += '<div class="card">'
+          + '<div class="order-head"><b>' + esc(c.nama) + '</b>'
+          + '<span class="status menipis">' + c.daysSince + ' hari tidak order</span></div>'
+          + '<p class="order-items">Terakhir order: ' + when + ' · Total ' + c.totalBox + ' box'
+          + ' · WA: <a href="https://wa.me/' + esc(waLinkNumber(c.waNumber)) + '" target="_blank" rel="noopener">' + esc(c.waNumber) + '</a></p>'
+          + '<div class="order-actions"><a class="btn btn-green btn-small" href="https://wa.me/' + esc(waLinkNumber(c.waNumber)) + '?text=' + encodeURIComponent(text) + '" target="_blank" rel="noopener">Kirim Promo</a></div>'
+          + '</div>';
+      });
+      list.innerHTML = html;
+    });
+  }
+
+  function loadReviewsDash() {
+    return fetch('/api/reviews?all=1').then(function (r) { return r.json(); }).then(function (d) {
+      var list = $('reviewListDash');
+      if (!d.reviews.length) {
+        list.innerHTML = '<p class="empty">Belum ada ulasan.</p>';
+        return;
+      }
+      var html = '';
+      d.reviews.forEach(function (rv) {
+        var stars = '★★★★★'.slice(0, rv.rating) + '☆☆☆☆☆'.slice(0, 5 - rv.rating);
+        var when = new Date(rv.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+        html += '<div class="card">'
+          + '<div class="order-head"><b>' + esc(rv.nama) + ' <span class="review-stars">' + stars + '</span></b>'
+          + '<span class="status ' + (rv.hidden ? 'berhenti' : 'aktif') + '">' + (rv.hidden ? 'Disembunyikan' : 'Tampil') + '</span></div>'
+          + (rv.comment ? '<p class="order-items">' + esc(rv.comment) + '</p>' : '<p class="order-items"><i>Tanpa komentar.</i></p>')
+          + '<p class="order-items">' + when + ' · Pesanan ' + esc(rv.orderId) + '</p>'
+          + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-review-toggle="' + esc(rv.id) + '">'
+          + (rv.hidden ? 'Tampilkan' : 'Sembunyikan') + '</button></div>'
+          + '</div>';
+      });
+      list.innerHTML = html;
+    });
+  }
+
+  function loadZones() {
+    return fetch('/api/zones').then(function (r) { return r.json(); }).then(function (d) {
+      var list = $('zoneList');
+      if (!d.zones.length) {
+        list.innerHTML = '<p class="empty">Belum ada zona antar — pelanggan hanya bisa pilih "Ambil Sendiri (Gratis)".</p>';
+        return;
+      }
+      var html = '';
+      d.zones.forEach(function (z) {
+        html += '<div class="card">'
+          + '<div class="order-head"><b>' + esc(z.name) + '</b><span class="order-total">' + fmt(z.fee) + '</span></div>'
+          + '<div class="order-actions"><button class="btn btn-red btn-small" type="button" data-zone-delete="' + esc(z.id) + '">Hapus</button></div>'
+          + '</div>';
+      });
+      list.innerHTML = html;
     });
   }
 
   function refreshAll() {
     loadStatus();
+    loadReport();
     loadOrders();
+    loadPromos();
     loadStock();
     loadSuggestions();
+    loadAlerts();
+    loadVouchers();
+    loadCustomers();
+    loadInactive();
+    loadReviewsDash();
+    loadZones();
   }
+
+  // Restok +10 dari bagian "Perlu Restok" (delegasi: kartu dirender ulang tiap refresh).
+  $('alertsList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-restock]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-restock');
+    btn.disabled = true;
+    fetch('/api/restock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, qty: 10 })
+    }).then(function () { refreshAll(); });
+  });
+  // Buat voucher baru (kode otomatis jadi huruf besar).
+  $('vCreateBtn').addEventListener('click', function () {
+    var msg = $('vMsg');
+    msg.hidden = true;
+    var code = ($('vCode').value || '').trim().toUpperCase();
+    var pct = Math.floor(Number($('vPct').value));
+    var max = Math.floor(Number($('vMax').value));
+    var exp = ($('vExp').value || '').trim() || null;
+    fetch('/api/vouchers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: code, discountPct: pct, maxUses: max, expiresAt: exp })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        if (res.status === 201) {
+          $('vCode').value = ''; $('vExp').value = '';
+          refreshAll();
+        } else {
+          msg.textContent = (res.d && res.d.error) || 'Voucher gagal dibuat.';
+          msg.hidden = false;
+        }
+      });
+  });
+  // Aktif/nonaktifkan voucher.
+  $('voucherList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-voucher-toggle]');
+    if (!btn) return;
+    btn.disabled = true;
+    fetch('/api/vouchers/' + encodeURIComponent(btn.getAttribute('data-voucher-toggle')) + '/toggle', { method: 'POST' })
+      .then(function () { refreshAll(); });
+  });
+  // Voucher reward 20% sekali pakai untuk pelanggan setia.
+  $('loyalList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-reward]');
+    if (!btn) return;
+    btn.disabled = true;
+    fetch('/api/vouchers/reward', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ waNumber: btn.getAttribute('data-reward') })
+    }).then(function (r) { return r.json(); }).then(function (d) {
+      if (d.voucher) alert('Voucher reward dibuat: ' + d.voucher.code + ' (diskon 20%, sekali pakai).');
+      refreshAll();
+    });
+  });
+  // Sembunyikan/tampilkan ulasan.
+  $('reviewListDash').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-review-toggle]');
+    if (!btn) return;
+    btn.disabled = true;
+    fetch('/api/reviews/' + encodeURIComponent(btn.getAttribute('data-review-toggle')) + '/toggle', { method: 'POST' })
+      .then(function () { refreshAll(); });
+  });
+  // Tambah zona antar (nama area + ongkir diisi pemilik sendiri).
+  $('zCreateBtn').addEventListener('click', function () {
+    var msg = $('zMsg');
+    msg.hidden = true;
+    var name = ($('zName').value || '').trim();
+    var fee = Math.floor(Number($('zFee').value));
+    fetch('/api/zones', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: name, fee: fee })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        if (res.status === 201) {
+          $('zName').value = '';
+          refreshAll();
+        } else {
+          msg.textContent = (res.d && res.d.error) || 'Zona gagal ditambahkan.';
+          msg.hidden = false;
+        }
+      });
+  });
+  // Hapus zona antar.
+  $('zoneList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-zone-delete]');
+    if (!btn) return;
+    btn.disabled = true;
+    fetch('/api/zones/' + encodeURIComponent(btn.getAttribute('data-zone-delete')) + '/delete', { method: 'POST' })
+      .then(function () { refreshAll(); });
+  });
+
+  // Kontrol tahap pesanan (Fitur 8): pemilik bebas menekan tahap mana pun,
+  // tidak dipaksa berurutan; salah tekan diperbaiki dengan menekan tahap yang benar.
+  $('ordersList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-stage]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-id');
+    var status = btn.getAttribute('data-stage');
+    btn.disabled = true;
+    fetch('/api/orders/' + encodeURIComponent(id) + '/status', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ status: status })
+    }).then(function () { refreshAll(); });
+  });
+
+  $('promoList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-promo-action]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-id');
+    var action = btn.getAttribute('data-promo-action');
+    btn.disabled = true;
+    fetch('/api/promos/' + encodeURIComponent(id) + '/' + action, { method: 'POST' })
+      .then(function () { refreshAll(); });
+  });
 
   $('ordersList').addEventListener('click', function (e) {
     var btn = e.target.closest('[data-approve]');
@@ -245,7 +748,28 @@ h2 { font-family: 'Playfair Display', serif; font-size: 22px; margin-bottom: 12p
   $('chatSend').addEventListener('click', sendChat);
   $('chatInput').addEventListener('keydown', function (e) { if (e.key === 'Enter') sendChat(); });
 
-  $('refreshBtn').addEventListener('click', refreshAll);
+  $('refreshBtn').addEventListener('click', function () { clearNewOrderBadge(); refreshAll(); });
+  // Restok +10 per kue (delegasi: kartu stok dirender ulang tiap refresh).
+  $('stockGrid').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-restock]');
+    if (!btn) return;
+    var id = btn.getAttribute('data-restock');
+    btn.disabled = true;
+    fetch('/api/restock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: id, qty: 10 })
+    }).then(function () { refreshAll(); });
+  });
+  // Restok Semua: semua kue kembali ke 20 box, tanpa konfirmasi —
+  // ini hanya menambah stok, tidak menghapus pesanan.
+  $('restockAllBtn').addEventListener('click', function () {
+    fetch('/api/restock', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ all: true })
+    }).then(function () { refreshAll(); });
+  });
   $('resetBtn').addEventListener('click', function () {
     if (!window.confirm('Reset demo? Stok kembali 20 box per kue dan semua pesanan dihapus.')) return;
     fetch('/api/reset', { method: 'POST' }).then(function () { refreshAll(); });
