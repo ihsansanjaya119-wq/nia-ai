@@ -11,14 +11,6 @@ const path = require('path');
 
 const ROOT = __dirname;
 const SHOP_DIR = path.resolve(ROOT, '..', 'nia-cake');
-const DATA_DIR = path.join(ROOT, 'data');
-const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
-const STOCK_FILE = path.join(DATA_DIR, 'stock.json');
-const PROMOS_FILE = path.join(DATA_DIR, 'promos.json');
-const VOUCHERS_FILE = path.join(DATA_DIR, 'vouchers.json');
-const REVIEWS_FILE = path.join(DATA_DIR, 'reviews.json');
-const ZONES_FILE = path.join(DATA_DIR, 'zones.json');
-const PROOFS_DIR = path.join(DATA_DIR, 'proofs');
 const MAX_PROOF_BYTES = 5 * 1024 * 1024; // 5 MB (ukuran file foto asli)
 const MAX_ORDER_BODY = 8 * 1024 * 1024; // 8 MB (foto 5 MB jadi ~6,7 MB base64 + JSON)
 const PROOF_MIME = { jpeg: 'jpg', jpg: 'jpg', png: 'png', webp: 'webp' };
@@ -39,6 +31,22 @@ const PROOF_MIME = { jpeg: 'jpg', jpg: 'jpg', png: 'png', webp: 'webp' };
     });
   } catch (e) { /* .env tidak wajib — abaikan */ }
 })();
+
+/* ---- folder data (bisa dipindah lewat env DATA_DIR) ----
+   FadeHost: filesystem read-only kecuali /data — pasang DATA_DIR=/data
+   di panel supaya pesanan/stok/foto bukti tersimpan permanen.
+   Tanpa DATA_DIR, pakai folder data/ di samping server.js (lokal).
+   Ditaruh SETELAH .env dimuat, supaya DATA_DIR dari .env ikut kebaca. */
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(ROOT, process.env.DATA_DIR)
+  : path.join(ROOT, 'data');
+const ORDERS_FILE = path.join(DATA_DIR, 'orders.json');
+const STOCK_FILE = path.join(DATA_DIR, 'stock.json');
+const PROMOS_FILE = path.join(DATA_DIR, 'promos.json');
+const VOUCHERS_FILE = path.join(DATA_DIR, 'vouchers.json');
+const REVIEWS_FILE = path.join(DATA_DIR, 'reviews.json');
+const ZONES_FILE = path.join(DATA_DIR, 'zones.json');
+const PROOFS_DIR = path.join(DATA_DIR, 'proofs');
 
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const WA_NUMBER = '6285758981324';

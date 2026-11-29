@@ -53,7 +53,7 @@ jadi website di HP. Caranya:
    **Allow access**. Pastikan juga HP dan laptop memakai WiFi yang sama.
 
 Kalau mau link yang bisa dibuka dari mana saja (tidak perlu satu WiFi),
-deploy ke Render di bawah — itu memberi URL publik.
+deploy ke FadeHost di bawah — itu memberi URL publik.
 
 ## Cara pasang kunci Gemini
 
@@ -74,24 +74,39 @@ Kunci yang sama dipakai untuk DUA hal: jawaban chat agen (teks) dan
 **pemeriksaan foto bukti transfer** (vision — lihat "Fitur baru" di bawah).
 Tanpa kunci, keduanya jalan mode Simulasi dan dashboard menuliskannya dengan jujur.
 
-## Cara deploy gratis ke Render
+## Cara deploy ke FadeHost (gratis)
 
-1. Push folder `nia-ai` ini ke repo GitHub (satu repo sendiri, atau sebagai folder di repo yang sudah ada — Render bisa pilih Root Directory `nia-ai`).
-2. Buka https://render.com → **New +** → **Web Service** → hubungkan repo GitHub.
-3. Isi (sesuaikan dengan isi repo yang di-push — repo `nia-ai` berisi folder `nia-ai` + `nia-cake` berdampingan, jadi pakai pasangan ini, jangan dicampur):
-   - **Root Directory:** `nia-ai` (wajib diisi — jangan dikosongkan, karena file server ada di dalam folder `nia-ai`, bukan di root repo)
-   - **Build Command:** *(kosongkan — tidak ada dependensi; file `package.json` sudah disertakan supaya Render mengenali ini proyek Node)*
-   - **Start Command:** `npm start` (menjalankan `node server.js`)
-   - **Environment Variable:** `GEMINI_API_KEY` = kunci Gemini (opsional; tanpa ini demo jalan mode Simulasi).
-4. **Deploy.** URL publik muncul setelah build selesai (mis. `https://nia-ai.onrender.com`).
-5. Buka URL itu, lalu `/dashboard` untuk dashboard pemilik.
+1. Push kode terbaru ke repo GitHub (repo `nia-ai` berisi folder `nia-ai` +
+   `nia-cake` berdampingan di root).
+2. Buka https://fadehost.com/app-hosting/ → **Deploy an app** → hubungkan
+   GitHub → pilih repo `nia-ai`.
+3. Isi pengaturannya:
+   - **Working directory:** `nia-ai` (file server ada di dalam folder
+     `nia-ai`, bukan di root repo — dan folder `nia-cake` harus tetap
+     bersebelahan dengannya, karena server menyajikan toko dari sana)
+   - **Build Command:** *(kosongkan — tidak ada dependensi; file
+     `package.json` sudah disertakan supaya FadeHost mengenali ini proyek
+     Node)*
+   - **Start Command:** `node server.js`
+   - **Region:** Singapore (Asia Pacific)
+   - **Environment Variables:**
+     - `DATA_DIR` = `/data` — **wajib**, supaya pesanan/stok/foto bukti
+       tersimpan permanen. FadeHost memakai filesystem read-only kecuali
+       folder `/data`; tanpa ini data bisa hilang saat deploy/restart.
+     - `GEMINI_API_KEY` = kunci Gemini (opsional; tanpa ini demo jalan
+       mode Simulasi).
+4. **Deploy.** Alamat publik muncul setelah deploy selesai
+   (mis. `https://nia-ai.fadehost.app`).
+5. Buka alamat itu — toko di `/`, dashboard pemilik di `/dashboard`.
 
-**Catatan jujur soal free tier Render:** server "tidur" setelah ~15 menit
-tidak dipakai — buka pertama setelah tidur butuh ~1 menit sampai bangun.
-Data pesanan/stok tersimpan di file server dan **bisa hilang** kalau Render
-me-restart layanannya (disk free tier tidak permanen). Untuk demo lomba dan
-video, ini cukup. **Alternatif tanpa tidur:** Fly.io (free allowance, perlu
-kartu untuk verifikasi akun) — server yang sama, tanpa ubah kode.
+**Catatan jujur soal paket gratis FadeHost:** aplikasi pertama gratis
+selamanya, tanpa kartu, dan aplikasinya **tetap nyala** (tidak ada sleep
+timer). Tapi **alamat gratisnya tidur saat lama tidak dibuka** — kunjungan
+pertama setelah tidur butuh beberapa detik sampai bangun, setelah itu
+normal. Data di `/data` (pesanan, stok, voucher, zona, ulasan, foto bukti)
+**bertahan antar deploy** — tidak ikut terhapus saat kode baru di-push.
+Setiap push ke repo GitHub otomatis men-deploy ulang (rollback ke deploy
+lama bisa dari panel).
 
 ## Alur demo (untuk video)
 
@@ -389,6 +404,19 @@ Header laci tetap di atas; semua isi termasuk tombol bisa dicapai dengan
 satu jari. Tidak ada penguncian scroll body saat laci terbuka, jadi tidak
 ada konflik. Verifikasi scroll sentuhan sungguhan tetap di HP (jsdom tidak
 bisa menguji sentuhan).
+
+### 18. Voucher ganda di langkah bayar dihapus (2026-11-29)
+Bagian "Kode Voucher" (input + tombol Redeem + status "Voucher dipakai")
+di langkah Pembayaran DIHAPUS karena voucher sudah bisa di-redeem di awal,
+di laci keranjang — satu tempat saja supaya tidak membingungkan. Yang tetap
+ada: redeem voucher di laci keranjang (satu-satunya tempat memasukkan kode),
+baris "Diskon voucher (KODE) −RpX" di Rincian langkah bayar (tampilan
+diskon, bukan input), potongan tetap masuk total akhir, pesanan, pesan WA,
+dan dashboard. Perbaikan sampingan yang ketemu saat tes: pesan error kode
+tidak valid tadinya langsung hilang lagi karena `renderPay()` memanggil
+`syncVoucherUI()` yang menyembunyikannya — sekarang pesan dipasang setelah
+render, jadi tetap terlihat. Aturan `.field-ok-msg` di CSS yang sudah tidak
+terpakai ikut dihapus.
 
 ## Batasan yang jujur
 
