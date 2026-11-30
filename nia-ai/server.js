@@ -9,6 +9,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const net = require('net'); /* BH6-A (A-8): parser IP untuk kanonikalisasi IPv6/IPv4. */
 
 const ROOT = __dirname;
 const SHOP_DIR = path.resolve(ROOT, '..', 'nia-cake');
@@ -49,6 +50,15 @@ const REVIEWS_FILE = path.join(DATA_DIR, 'reviews.json');
 const ZONES_FILE = path.join(DATA_DIR, 'zones.json');
 const PROOFS_DIR = path.join(DATA_DIR, 'proofs');
 const PRICES_FILE = path.join(DATA_DIR, 'prices.json');
+/* Hitung Harga (2026-11-30): modal bahan per kue (data/costing.json).
+   Per kue: daftar bahan {name, qty, unit, price, priceQty, refPrice?}
+   + batchBoxes (box per adonan) + otherPerBox (gas/kemasan/listrik per
+   box). refPrice = harga pasar referensi (diisi manual pemilik, HANYA
+   pembanding — perhitungan SELALU memakai harga beli `price`). Tidak
+   ada API harga Google resmi untuk bahan kue; jangan mengarang harga.
+   /api/reset TIDAK menghapus file ini (konfigurasi pemilik, seperti
+   shop-settings dan foto kue). */
+const COSTING_FILE = path.join(DATA_DIR, 'costing.json');
 const VAPID_FILE = path.join(DATA_DIR, 'vapid.json');
 const SUBS_FILE = path.join(DATA_DIR, 'push-subscriptions.json');
 const PUSH_STATE_FILE = path.join(DATA_DIR, 'push-state.json');
@@ -68,12 +78,63 @@ const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts.json');
    expiresAt}. Token dibuat acak 32 byte, berlaku 30 hari. */
 const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
 const SESSION_TTL_MS = 30 * 24 * 3600 * 1000; // 30 hari
+/* R2-31: hitungan lockout login (member + dashboard) — file, bukan
+   memori, supaya lockout selamat dari restart server. */
+const LOGIN_ATTEMPTS_FILE = path.join(DATA_DIR, 'login-attempts.json');
+/* A12 (ronde 4): hitungan cek voucher per IP — DULU di memori (hilang
+   tiap restart; ::1 dan 127.0.0.1 bucket terpisah). Kini di file ini
+   (pola login-attempts.json): dibaca segar tiap cek, selamat dari
+   restart + benar lintas proses. */
+const VOUCHER_CHECK_FILE = path.join(DATA_DIR, 'voucher-check-hits.json');
+/* BH6-A (A-3): hitungan rate limit umum + kegagalan waLast4 kini di
+   FILE (bukan memori) — selamat dari restart/deploy dan benar lintas
+   proses, pola yang sama seperti voucher-check-hits.json /
+   login-attempts.json. */
+const RATE_LIMIT_FILE = path.join(DATA_DIR, 'rate-limit-hits.json');
+const ORDER_LOOKUP_FILE = path.join(DATA_DIR, 'order-lookup-fails.json');
+/* BH6-A (A-3/A-4/A-5): kunci khusus file counter — direktori terpisah
+   dari .order-lock supaya load-modify-save counter tidak antre di
+   belakang lock order (yang bisa ditahan lama oleh handler order) dan
+   sebaliknya. Pemegang kunci ini hanya melakukan baca/tulis JSON
+   sinkron (tanpa await di dalam), jadi penunggu paling lama tertahan
+   hitungan milidetik. */
 const SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'subscriptions.json');
 const REDEMPTIONS_FILE = path.join(DATA_DIR, 'points-redemptions.json');
+/* R2-07: kunci idempotency POST /api/order (data/idempotency.json):
+   {key, orderId, createdAt}. TTL 24 jam, dibersihkan saat load. */
+const IDEMPOTENCY_FILE = path.join(DATA_DIR, 'idempotency.json');
+/* Gelombang 2 (#8/#10): jurnal transaksi atomik (tulis atomik via
+   saveJson) untuk menutup jendela crash antar-file. pending-order:
+   ditulis SEBELUM stok dipotong, berisi order + deducted + stockBefore;
+   reset: ditulis sebelum reset dimulai; redeem: ditulis sebelum
+   redemption dicatat. Boot merekonsiliasi ketiganya (lihat
+   reconcile*Journal di bawah, sebelum server.listen). */
+const PENDING_ORDER_FILE = path.join(DATA_DIR, 'pending-order.json');
+const RESET_JOURNAL_FILE = path.join(DATA_DIR, 'reset-journal.json');
+const REDEEM_JOURNAL_FILE = path.join(DATA_DIR, 'pending-redeem.json');
+const PENDING_REJECT_FILE = path.join(DATA_DIR, 'pending-reject.json');
+const PENDING_BILL_FILE = path.join(DATA_DIR, 'pending-bill.json');
+/* B1 (ronde 5): jurnal penagihan langganan — ditulis SEBELUM stok
+   dipotong di file (pola pending-order / pending-reject). Crash di
+   antara tulis stok dan tulis pesanan meninggalkan jurnal + pesanan
+   belum tercatat; rekonsiliasi boot / awal penagihan
+   (healIncompleteBills) mengembalikan stoknya. Tanpa jurnal, crash
+   itu = stok hilang permanen (terbukti 2/18 ronde snapshot, 1/18 live). */
+/* B4 (ronde 4): jurnal tolak pesanan — ditulis SEBELUM efek samping
+   tolak (kembalikan stok + voucher) dan dihapus sesudahnya. Crash di
+   tengah tolak meninggalkan jurnal + pesanan 'ditolak' dengan
+   rejectApplied=false; rekonsiliasi boot (reconcilePendingRejectJournal)
+   menyelesaikan efek sampingnya. Tanpa jurnal, crash di antara tulis
+   stok dan tulis pesanan = stok hantu (+2 box, oversell). */
+const IDEMPOTENCY_TTL_MS = 24 * 3600 * 1000;
 const VISITS_FILE = path.join(DATA_DIR, 'visits.json');
 const REVIEW_PHOTOS_DIR = path.join(DATA_DIR, 'review-photos');
 /* Jejak agen (fitur lomba 2): log aktivitas agen, data/agent-log.json. */
 const AGENT_LOG_FILE = path.join(DATA_DIR, 'agent-log.json');
+/* Rekap mingguan ke WA (saran 3, 2026-11-30): penanda minggu yang sudah
+   dikirim, data/weekly-summary-sent.json RIWAYAT {weekKey: {sentAt,
+   period}} (R2-39; format lama satu-objek dimigrasi saat dibaca). */
+const WEEKLY_SENT_FILE = path.join(DATA_DIR, 'weekly-summary-sent.json');
 /* Kunci API Gemini yang ditempel lewat dashboard (bukan env).
    Ditulis mode 0600, TIDAK PERNAH dikirim utuh ke browser. */
 const GEMINI_KEY_FILE = path.join(DATA_DIR, 'gemini-key.json');
@@ -89,6 +150,7 @@ const DANA_NUMBER = '085788525365';
 const ADDRESS = 'Jl. Sersan Abdullah, Sukadana, Lampung Timur';
 const WA_DISPLAY = '0857-5898-1324';
 const INSTAGRAM = '@nia_cake.sukadana';
+const MAPS_LINK = 'https://maps.app.goo.gl/DyoCpnJDa67UPD1u6?g_st=ic';
 
 /* ---- SATU sumber kebenaran harga/menu (sama dengan situs toko) ---- */
 const MENU = {
@@ -108,7 +170,9 @@ function loadPrices() {
   const p = loadJson(PRICES_FILE, SEED_PRICES);
   const out = {};
   Object.keys(SEED_PRICES).forEach(function (id) {
-    out[id] = Number.isInteger(p[id]) && p[id] > 0 ? p[id] : SEED_PRICES[id];
+    /* R3-34: batas yang sama seperti POST /api/prices (1–10.000.000) —
+       harga restore di luar itu ternormalisasi ke seed, bukan dipakai. */
+    out[id] = Number.isInteger(p[id]) && p[id] >= 1 && p[id] <= 10000000 ? p[id] : SEED_PRICES[id];
   });
   return out;
 }
@@ -120,6 +184,164 @@ function priceOf(id) {
   return p[id] || MENU[id].price;
 }
 
+/* ---- Hitung Harga: HPP + harga saran per segmen (2026-11-30) ----
+   Rumus (diverifikasi tangan, contoh di bawah):
+   biaya bahan per adonan = Σ (qty / priceQty × price) per bahan
+     — qty = jumlah pakai per adonan dalam `unit`; price = harga beli
+       untuk `priceQty` satuan yang sama. Contoh: terigu 250 g dengan
+       price Rp12.000 per priceQty 1000 g → 250/1000 × 12000 = Rp3.000.
+       Telur 2 butir @ Rp2.000 (priceQty 1) → 2/1 × 2000 = Rp4.000.
+   HPP/box = (biaya bahan per adonan / batchBoxes) + otherPerBox
+     — otherPerBox = biaya lain per box (gas, kemasan, listrik).
+     Setara dengan rumus "(bahan + lain per adonan) / box" bila
+     lain-per-adonan = otherPerBox × batchBoxes.
+   Harga saran = HPP × (1 + margin target segmen), dibulatkan KE ATAS
+   ke kelipatan Rp100 untuk SEMUA HPP (R3-26 — Rp500 membuat remaja
+   vs ibu-ibu identik di HPP Rp2.000); bila hasil bulatnya tetap sama
+   di dua segmen, dipakai harga mentah sebagai saran supaya ketiga
+   segmen berbeda. Harga mentah sebelum pembulatan ikut dikembalikan
+   di field `raw` respons suggest.
+   Margin target: remaja 30%, ibu-ibu 40%, kantor 55% (kantor paling
+   tinggi karena kemasan rapi + antar).
+   Verifikasi tangan: HPP Rp3.000 → remaja 3000×1,30=3900→Rp3.900
+   (untung 30%), ibu-ibu 3000×1,40=4200→Rp4.200 (40%), kantor
+   3000×1,55=4650→Rp4.700 (57%). HPP Rp700 (terigu+telur, batch 10)
+   → remaja 910→Rp1.000, ibu-ibu 980→Rp1.000, kantor 1085→Rp1.100 —
+   remaja & ibu bulatnya sama, jadi dipakai mentah 910/980/1085.
+   "Untung %" = (harga jual − HPP) / HPP × 100% (markup atas modal). */
+const SEGMENT_MARGINS = { remaja: 0.30, ibu: 0.40, kantor: 0.55 };
+const SEGMENT_LABELS = { remaja: 'Remaja', ibu: 'Ibu-ibu', kantor: 'Kantor' };
+const SEGMENT_REASONS = {
+  remaja: 'Harga ramah kantong pelajar — margin 30%.',
+  ibu: 'Worth it buat keluarga — margin 40%.',
+  kantor: 'Kemasan rapi + diantar — margin 55%.'
+};
+/* R3-26: saran dibulatkan ke Rp100 untuk SEMUA HPP (dulu: Rp100
+   hanya bila HPP < Rp2.000, Rp500 di atasnya — remaja & ibu-ibu
+   jatuh ke angka yang sama di HPP Rp2.000). Bila hasil bulatnya
+   tetap sama, dipakai harga mentah (lihat suggestForCake). */
+function roundUp100(n) { return Math.ceil(n / 100) * 100; }
+function seedCosting() {
+  const out = {};
+  Object.keys(MENU).forEach(function (id) {
+    out[id] = { ingredients: [], batchBoxes: 10, otherPerBox: 0 };
+  });
+  return out;
+}
+function normalizeCosting(raw) {
+  const seed = seedCosting();
+  const src = (raw && typeof raw === 'object' && !Array.isArray(raw)) ? raw : {};
+  Object.keys(MENU).forEach(function (id) {
+    const e = src[id];
+    if (!e || typeof e !== 'object') return;
+    const ingredients = Array.isArray(e.ingredients) ? e.ingredients.filter(function (ing) {
+      return ing && typeof ing.name === 'string' && ing.name.trim();
+    }).slice(0, 30).map(function (ing) {
+      return {
+        name: String(ing.name).trim().slice(0, 60),
+        qty: Math.min(1000000, Math.max(0, Number(ing.qty) || 0)),
+        unit: String(ing.unit || '').trim().slice(0, 12) || 'g',
+        price: Math.min(10000000, Math.max(0, Math.floor(Number(ing.price) || 0))),
+        priceQty: Math.max(0.01, Number(ing.priceQty) || 1),
+        refPrice: (ing.refPrice === undefined || ing.refPrice === null || ing.refPrice === '')
+          ? null : Math.max(0, Math.floor(Number(ing.refPrice) || 0))
+      };
+    }) : [];
+    const batchBoxes = Number.isInteger(e.batchBoxes) && e.batchBoxes >= 1 && e.batchBoxes <= 1000
+      ? e.batchBoxes : 10;
+    const otherPerBox = Math.min(10000000, Math.max(0, Math.floor(Number(e.otherPerBox) || 0)));
+    seed[id] = { ingredients: ingredients, batchBoxes: batchBoxes, otherPerBox: otherPerBox };
+  });
+  return seed;
+}
+function loadCosting() { return normalizeCosting(loadJson(COSTING_FILE, seedCosting())); }
+function saveCosting(costing) { saveJson(COSTING_FILE, costing); }
+function ingredientCost(ing) { return (ing.qty / ing.priceQty) * ing.price; }
+function computeHpp(entry) {
+  if (!entry || !Array.isArray(entry.ingredients) || entry.ingredients.length === 0) {
+    /* R3-42: tidak ada bahan valid tapi ada biaya lain (kemasan/gas)
+       -> HPP = biaya lain itu, bukan null. */
+    if (entry && entry.otherPerBox > 0) return { hpp: entry.otherPerBox, batchCost: 0 };
+    return null;
+  }
+  var batchCost = 0;
+  var valid = false;
+  entry.ingredients.forEach(function (ing) {
+    if (ing.qty > 0 && ing.price >= 0 && ing.priceQty > 0) {
+      batchCost += ingredientCost(ing);
+      valid = true;
+    }
+  });
+  if (!valid) {
+    /* R3-42: semua bahan qty 0 tapi otherPerBox > 0 -> HPP = otherPerBox. */
+    if (entry.otherPerBox > 0) return { hpp: entry.otherPerBox, batchCost: 0 };
+    return null;
+  }
+  var hpp = Math.round(batchCost / entry.batchBoxes) + entry.otherPerBox;
+  return { hpp: hpp, batchCost: Math.round(batchCost) };
+}
+function suggestForCake(id, costing) {
+  const entry = costing[id];
+  const currentPrice = priceOf(id);
+  const base = {
+    id: id, name: MENU[id].name, isi: MENU[id].isi,
+    currentPrice: currentPrice, hasCosting: false,
+    hpp: null, batchCost: null, marginPct: null,
+    suggestions: null, raw: null, verdicts: ['Isi modal bahan dulu untuk melihat HPP dan harga saran.']
+  };
+  const computed = computeHpp(entry);
+  /* R2-32: HPP <= 0 (mis. semua bahan gratis) -> suggestions null +
+     pesan "isi modal dulu", seperti bila belum ada bahan. Tanpa ini
+     saran harga jadi Rp0 di semua segmen dan tombol "Terapkan" gagal
+     (POST /api/prices menolak harga 0). */
+  if (!computed || computed.hpp <= 0) return base;
+  base.hasCosting = true;
+  base.hpp = computed.hpp;
+  base.batchCost = computed.batchCost;
+  base.marginPct = computed.hpp > 0
+    ? Math.round(((currentPrice - computed.hpp) / computed.hpp) * 1000) / 10 : null;
+  base.suggestions = {};
+  /* R2-41/R3-26: saran dibulatkan KE ATAS ke Rp100 untuk SEMUA HPP
+     (bukan Rp500 di atas Rp2.000 — itu membuat remaja vs ibu-ibu
+     identik di HPP Rp2.000). Bila hasil bulatnya tetap sama di dua
+     segmen (mis. HPP 500: mentah 650/700/775 -> 700/700/800), pakai
+     harga MENTAH sebagai saran supaya ketiga segmen tetap berbeda.
+     Field `raw` tetap dikembalikan apa adanya. */
+  base.raw = {};
+  var rounded = {};
+  Object.keys(SEGMENT_MARGINS).forEach(function (seg) {
+    var rawPrice = computed.hpp * (1 + SEGMENT_MARGINS[seg]);
+    base.raw[seg] = Math.round(rawPrice);
+    rounded[seg] = roundUp100(rawPrice);
+  });
+  var distinctRounded = {};
+  Object.keys(rounded).forEach(function (seg) { distinctRounded[rounded[seg]] = true; });
+  var useRaw = Object.keys(distinctRounded).length < Object.keys(SEGMENT_MARGINS).length;
+  Object.keys(SEGMENT_MARGINS).forEach(function (seg) {
+    base.suggestions[seg] = useRaw ? base.raw[seg] : rounded[seg];
+  });
+  const verdicts = [];
+  if (computed.hpp > currentPrice) {
+    verdicts.push('RUGI — harga jual saat ini (Rp' + currentPrice.toLocaleString('id-ID') +
+      ') di bawah HPP (Rp' + computed.hpp.toLocaleString('id-ID') + '). Naikkan harga atau tekan modal.');
+  } else if (base.marginPct !== null && base.marginPct < 30) {
+    verdicts.push('Untung saat ini tipis (' + base.marginPct + '%) — di bawah target segmen remaja (30%).');
+  } else {
+    verdicts.push('Untung saat ini ' + base.marginPct + '%.');
+  }
+  Object.keys(SEGMENT_MARGINS).forEach(function (seg) {
+    if (currentPrice < base.suggestions[seg]) {
+      verdicts.push('Harga saat ini di bawah saran ' + SEGMENT_LABELS[seg] +
+        ' (Rp' + base.suggestions[seg].toLocaleString('id-ID') + ').');
+    }
+  });
+  base.verdicts = verdicts;
+  return base;
+}
+function suggestAllCosting(costing) {
+  return Object.keys(MENU).map(function (id) { return suggestForCake(id, costing); });
+}
+
 /* ---- Pengaturan toko (data/shop-settings.json) ----
    open: toko buka (true) atau tutup (false).
    freeShippingThreshold: subtotal minimum (Rp) untuk gratis ongkir;
@@ -128,7 +350,10 @@ function priceOf(id) {
 function loadSettings() {
   const s = loadJson(SETTINGS_FILE, SEED_SETTINGS);
   return {
-    open: s.open !== false,
+    /* B4-A13: hanya boolean yang dihormati — string 'false' dari
+       backup/file rusak sebelumnya lolos sebagai buka (s.open !== false).
+       Bukan boolean -> kembali ke seed (buka). */
+    open: typeof s.open === 'boolean' ? s.open : SEED_SETTINGS.open,
     freeShippingThreshold: Number.isInteger(s.freeShippingThreshold) &&
       s.freeShippingThreshold >= 0 && s.freeShippingThreshold <= 10000000
       ? s.freeShippingThreshold : SEED_SETTINGS.freeShippingThreshold,
@@ -156,6 +381,75 @@ function cakePhotoMap() {
   });
   return out;
 }
+/* CRC-32 (IEEE) untuk validasi chunk PNG di isImageBuffer — tanpa
+   dependensi eksternal. */
+var CRC32_TABLE = (function () {
+  var t = [], c, k;
+  for (var n = 0; n < 256; n++) {
+    c = n;
+    for (k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+function crc32(buf, start, end) {
+  var c = 0xFFFFFFFF;
+  for (var i = start; i < end; i++) c = CRC32_TABLE[(c ^ buf[i]) & 0xFF] ^ (c >>> 8);
+  return (c ^ 0xFFFFFFFF) >>> 0;
+}
+/* R2-23 + E-03 (ronde 6): isi file HARUS benar-benar gambar — cek
+   magic bytes saja TIDAK cukup (buffer 100 byte "FF D8 FF E0 + nol"
+   lolos sebagai bukti bayar/ulasan/foto kue). Validasi struktur
+   minimal sungguhan:
+   - JPEG: SOI FF D8 FF + ada marker SOS (FF DA, dicari dengan parse
+     segmen — bukan scan mentah, supaya FF DA di dalam data entropy
+     tidak dihitung) + diakhiri EOI FF D9.
+   - PNG: chunk IHDR pertama (panjang 13, CRC cocok) + chunk IEND
+     terakhir (panjang 0, CRC cocok).
+   - WebP: ukuran RIFF == panjang file - 8 + chunk VP8/VP8L/VP8X.
+   Foto asli proyek (menu, QRIS, bukti contoh) semuanya lolos cek ini
+   (diuji sebelum perubahan diterapkan). */
+function isImageBuffer(buf, kind) {
+  if (!buf || buf.length < 32) return false;
+  if (kind === 'jpeg') {
+    if (!(buf[0] === 0xFF && buf[1] === 0xD8 && buf[2] === 0xFF)) return false;
+    if (!(buf[buf.length - 2] === 0xFF && buf[buf.length - 1] === 0xD9)) return false;
+    var i = 2, marker, len;
+    while (i + 3 < buf.length) {
+      if (buf[i] !== 0xFF) return false;
+      marker = buf[i + 1];
+      if (marker === 0xDA) return true; /* SOS — data gambar dimulai */
+      if (marker === 0xD9) return false; /* EOI sebelum SOS */
+      if (marker === 0x01 || (marker >= 0xD0 && marker <= 0xD7)) { i += 2; continue; }
+      if (marker === 0x00 || marker === 0xFF) return false;
+      len = buf.readUInt16BE(i + 2);
+      if (len < 2 || i + 2 + len > buf.length) return false;
+      i += 2 + len;
+    }
+    return false;
+  }
+  if (kind === 'png') {
+    if (!(buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4E && buf[3] === 0x47 &&
+      buf[4] === 0x0D && buf[5] === 0x0A && buf[6] === 0x1A && buf[7] === 0x0A)) return false;
+    if (buf.length < 8 + 25 + 12) return false;
+    if (buf.readUInt32BE(8) !== 13) return false;
+    if (buf.toString('ascii', 12, 16) !== 'IHDR') return false;
+    if (buf.readUInt32BE(29) !== crc32(buf, 12, 29)) return false;
+    var tail = buf.length - 12;
+    if (buf.readUInt32BE(tail) !== 0) return false;
+    if (buf.toString('ascii', tail + 4, tail + 8) !== 'IEND') return false;
+    if (buf.readUInt32BE(tail + 8) !== crc32(buf, tail + 4, tail + 8)) return false;
+    return true;
+  }
+  if (kind === 'webp') {
+    if (!(buf[0] === 0x52 && buf[1] === 0x49 && buf[2] === 0x46 && buf[3] === 0x46 &&
+      buf[8] === 0x57 && buf[9] === 0x45 && buf[10] === 0x42 && buf[11] === 0x50)) return false;
+    if (buf.readUInt32LE(4) !== buf.length - 8) return false;
+    var chunk = buf.toString('ascii', 12, 16);
+    return chunk === 'VP8 ' || chunk === 'VP8L' || chunk === 'VP8X';
+  }
+  return false;
+}
 /* Validasi foto kue (data URL JPEG — dashboard selalu mengirim JPEG
    hasil downscale canvas, sama seperti foto bukti transfer). */
 function parseCakePhoto(dataUrl) {
@@ -166,6 +460,7 @@ function parseCakePhoto(dataUrl) {
   try { buf = Buffer.from(m[2], 'base64'); } catch (e) { return { error: 'Foto kue tidak valid.' }; }
   if (!buf.length) return { error: 'Foto kue tidak valid.' };
   if (buf.length > MAX_CAKE_PHOTO_BYTES) return { error: 'Foto kue terlalu besar (maks 12 MB).' };
+  if (!isImageBuffer(buf, 'jpeg')) return { error: 'Foto kue bukan gambar yang valid.' };
   return { buf: buf };
 }
 /* Validasi foto ulasan (data URL JPEG, batas 12 MB — pola sama seperti
@@ -178,6 +473,7 @@ function parseReviewPhoto(dataUrl) {
   try { buf = Buffer.from(m[2], 'base64'); } catch (e) { return { error: 'Foto ulasan tidak valid.' }; }
   if (!buf.length) return { error: 'Foto ulasan tidak valid.' };
   if (buf.length > MAX_REVIEW_PHOTO_BYTES) return { error: 'Foto ulasan terlalu besar (maks 12 MB).' };
+  if (!isImageBuffer(buf, 'jpeg')) return { error: 'Foto ulasan bukan gambar yang valid.' };
   return { buf: buf };
 }
 
@@ -258,9 +554,18 @@ function loadDashboardPassword() {
     return (p && p.algo === 'scrypt' && p.salt && p.hash) ? p : null;
   } catch (e) { return null; }
 }
+/* Perlu-dicek (9) ronde 6 / 6B-fix: tulis ATOMIK (tmp + rename, pola
+   saveJson R2-01) — fs.writeFileSync langsung ke file kata sandi bisa
+   meninggalkan file terpotong bila crash di tengah tulis, dan
+   loadDashboardPassword lalu mengembalikan null sehingga setup PIN
+   terbuka lagi (kelas R2-01). Mode 0600 dipertahankan di file tmp
+   (rename membawa modenya) dan ditegaskan lagi sesudah rename. */
 function saveDashboardPassword(hashObj) {
   ensureDataDir();
-  fs.writeFileSync(DASHBOARD_PASSWORD_FILE, JSON.stringify(hashObj), { mode: 0o600 });
+  const tmp = DASHBOARD_PASSWORD_FILE + '.tmp-' + process.pid + '-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
+  fs.writeFileSync(tmp, JSON.stringify(hashObj), { mode: 0o600 });
+  try { fs.chmodSync(tmp, 0o600); } catch (e) {}
+  fs.renameSync(tmp, DASHBOARD_PASSWORD_FILE);
   try { fs.chmodSync(DASHBOARD_PASSWORD_FILE, 0o600); } catch (e) {}
 }
 function loadDashboardSessions() {
@@ -339,6 +644,7 @@ function isSetupAllowed(code) {
 function healthAiLabel() {
   if (agentHealthCache.status === 'gemini-aktif') return 'gemini';
   if (agentHealthCache.status === 'key-bermasalah') return 'key-bermasalah';
+  if (agentHealthCache.status === 'server-sibuk') return 'server-sibuk';
   if (agentHealthCache.status === 'mode-aturan') return 'simulasi';
   return hasGeminiKey() ? 'memeriksa' : 'simulasi';
 }
@@ -352,7 +658,10 @@ function agentHealthSnapshot() {
 }
 /* Boleh panggil Gemini? Ya hanya bila health 'gemini-aktif' atau belum
    pernah dicek (dan ada key). Bila cache 'key-bermasalah' / tanpa key,
-   langsung jawab aturan — jangan buang waktu memanggil Gemini yang mati. */
+   langsung jawab aturan — jangan buang waktu memanggil Gemini yang mati.
+   Status 'server-sibuk' BOLEH coba lagi (kunci tidak divonis mati) —
+   pemanggil (/api/ask, /api/agent/chat) jatuh ke jawaban aturan kalau
+   panggilan gagal. */
 function shouldUseGemini() {
   if (!hasGeminiKey()) return false;
   if (agentHealthCache.status === 'key-bermasalah') return false;
@@ -367,12 +676,26 @@ function markHealthBad(detail) {
   };
 }
 function healthErrorDetail(e) {
-  const msg = (e && e.message) || '';
-  const m = /gemini-http-(\d+)/.exec(msg);
-  if (m && ['400', '401', '403'].indexOf(m[1]) !== -1) {
-    return 'Kunci ditolak Google (kemungkinan kadaluarsa/tidak valid).';
+  const c = classifyGeminiError(e);
+  if (c.kind === 'invalid') {
+    return 'Kunci ditolak Google (kemungkinan salah salin/kadaluarsa).';
+  }
+  if (c.kind === 'busy') {
+    return 'Server Google sibuk — coba lagi sebentar. Kunci belum divonis tidak valid.';
   }
   return 'Gemini tidak bisa dihubungi — periksa koneksi atau kunci.';
+}
+/* Kegagalan Gemini di jalur jawab/tes: kunci INVALID -> 'key-bermasalah';
+   server SIBUK (429/503/5xx/timeout) -> 'server-sibuk', kunci TIDAK
+   divonis mati. Dipakai checkAgentHealth, /api/ask, /api/agent/chat. */
+function markGeminiFailure(e) {
+  var c = classifyGeminiError(e);
+  if (c.kind === 'busy') {
+    agentHealthCache = { status: 'server-sibuk', checkedAt: new Date().toISOString(),
+      detail: 'Server Google sibuk — coba lagi sebentar. Kunci belum divonis tidak valid.' };
+  } else {
+    markHealthBad(healthErrorDetail(e));
+  }
 }
 async function checkAgentHealth(force) {
   if (!hasGeminiKey()) {
@@ -390,8 +713,7 @@ async function checkAgentHealth(force) {
       detail: 'Kunci Gemini aktif — agen menjawab dengan Gemini.' +
         (geminiKeySource() === 'dashboard' ? ' (Kunci dari dashboard)' : '') };
   } catch (e) {
-    agentHealthCache = { status: 'key-bermasalah', checkedAt: new Date().toISOString(),
-      detail: healthErrorDetail(e) };
+    markGeminiFailure(e);
   }
   return agentHealthSnapshot();
 }
@@ -418,25 +740,292 @@ function validWaNumber(v) {
 
 /* ---- penyimpanan data (file JSON lokal, dibuat otomatis kalau belum ada) ---- */
 function ensureDataDir() { try { fs.mkdirSync(DATA_DIR, { recursive: true }); } catch (e) {} }
+/* R2-01: file korup TIDAK BOLEH hilang diam-diam. Bila parse gagal:
+   log error keras + simpan salinan file korup sebagai
+   <file>.corrupt-<timestamp> (sekali per proses per file, supaya
+   tidak membanjiri disk bila file korup terus dibaca), lalu fallback
+   seperti sebelumnya (server tetap jalan, tidak crash). */
+var corruptQuarantined = {};
+/* R3-15: daftar salinan karantina (.corrupt-*) di DATA_DIR — dipakai
+   GET /api/status (field corruptFiles) supaya dashboard bisa memberi
+   peringatan. Nama file saja, bukan isi. */
+function listCorruptFiles() {
+  try {
+    return fs.readdirSync(DATA_DIR)
+      .filter(function (f) { return f.indexOf('.corrupt-') !== -1; })
+      .sort();
+  } catch (e) { return []; }
+}
 function loadJson(file, fallback) {
   try {
     if (!fs.existsSync(file)) return JSON.parse(JSON.stringify(fallback));
     return JSON.parse(fs.readFileSync(file, 'utf8'));
-  } catch (e) { return JSON.parse(JSON.stringify(fallback)); }
+  } catch (e) {
+    console.error('[nia-ai] GAGAL PARSE JSON (R2-01): ' + file + ' — ' + (e && e.message) +
+      ' — memakai nilai awal, data file TIDAK dimuat.');
+    if (!corruptQuarantined[file]) {
+      corruptQuarantined[file] = true;
+      try {
+        /* R3-15: jangan buat salinan baru bila isinya IDENTIK dengan
+           salinan yang sudah ada (restart berulang dengan file korup
+           yang sama = 1 salinan, bukan menumpuk); salinan dibatasi
+           maks 5 terbaru per file — yang lebih lama dihapus. */
+        var rawBad = fs.readFileSync(file);
+        var badHash = crypto.createHash('sha256').update(rawBad).digest('hex');
+        var base = path.basename(file);
+        var dir = path.dirname(file);
+        var existing = [];
+        try {
+          existing = fs.readdirSync(dir).filter(function (f) { return f.indexOf(base + '.corrupt-') === 0; });
+        } catch (e2) { existing = []; }
+        var identical = existing.some(function (f) {
+          try {
+            return crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, f))).digest('hex') === badHash;
+          } catch (e3) { return false; }
+        });
+        if (identical) {
+          console.error('[nia-ai] File korup identik dengan salinan yang sudah ada — tidak dibuat salinan baru: ' + file);
+        } else {
+          const bad = file + '.corrupt-' + new Date().toISOString().replace(/[:.]/g, '-');
+          fs.copyFileSync(file, bad);
+          console.error('[nia-ai] File korup disimpan sebagai: ' + bad);
+          existing.push(path.basename(bad));
+          /* Prune ke 5 terbaru (urut mtime; yang tertua dihapus). */
+          var withMtime = existing.map(function (f) {
+            var m = 0;
+            try { m = fs.statSync(path.join(dir, f)).mtimeMs; } catch (e4) {}
+            return { name: f, mtime: m };
+          }).sort(function (a, b) { return a.mtime - b.mtime; });
+          while (withMtime.length > 5) {
+            var oldest = withMtime.shift();
+            try { fs.unlinkSync(path.join(dir, oldest.name)); } catch (e5) {}
+          }
+        }
+      } catch (e2) {
+        console.error('[nia-ai] Gagal menyimpan salinan file korup: ' + file + ' — ' + (e2 && e2.message));
+      }
+    }
+    return JSON.parse(JSON.stringify(fallback));
+  }
 }
+/* R2-01: tulis atomik — tulis ke file temp di direktori yang sama,
+   lalu fs.renameSync (atomik di satu filesystem). Mati lampu/crash
+   di tengah tulis tidak lagi memotong file asli. */
 function saveJson(file, data) {
   ensureDataDir();
-  fs.writeFileSync(file, JSON.stringify(data, null, 2));
+  const tmp = file + '.tmp-' + process.pid + '-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2));
+  fs.renameSync(tmp, file);
+}
+
+/* ---- Kunci file antar-proses (R2-16, 2026-11-30) ----
+   Satu proses Node aman (handler sinkron penuh setelah await readBody),
+   tapi DUA proses yang berbagi DATA_DIR bisa oversell: keduanya baca
+   stok 5 lalu sama-sama memotong 5. Kunci ini menutup jendela itu.
+   Mekanisme zero-dep: `fs.mkdirSync(lockDir)` atomik di POSIX — hanya
+   satu proses yang berhasil membuat folder; yang lain spin-wait max
+   10 detik (interval 50 ms). Lock berisi owner.json (PID + waktu);
+   bila umur lock > 30 detik, dianggap basi (proses pemegang mati/crash)
+   dan diambil alih. Lock SELALU dilepas di finally / sebelum return
+   dari jalur kritis — jangan return dari dalam jendela terkunci tanpa
+   melepas dulu. CATATAN: ini lock antar-proses di FILESYSTEM YANG
+   SAMA — tidak berlaku lintas mesin / lintas container dengan volume
+   berbeda. Untuk scale-out sungguhan, pindah ke SQLite/DB transaksi. */
+/* B5 (ronde 4): Atomics.wait di thread utama MEMBEKUKAN event loop —
+   selama satu request menunggu lock, SEMUA request lain ikut macet
+   (diuji: request bersamaan kena ECONNRESET sesudah 10 dtk). Jalur
+   request kini memakai acquireFileLockAsync (tunggu via setTimeout,
+   event loop bebas); acquireFileLock sinkron dipertahankan HANYA untuk
+   rekonsiliasi boot (belum ada request yang dilayani saat itu).
+   Stale 30 dtk -> 5 dtk (pemegang sah hanya menahan lock sepersekian
+   detik — beberapa tulis file sinkron); penunggu juga langsung
+   mengambil alih bila PID pemilik sudah mati (stealDeadOwnerLock),
+   jadi lock yatim pasca-SIGKILL tidak perlu menunggu stale. */
+var ORDER_LOCK_DIR = path.join(DATA_DIR, '.order-lock');
+var ORDER_LOCK_STALE_MS = 5000;
+var ORDER_LOCK_WAIT_MS = 10000;
+function writeLockOwner() {
+  try {
+    fs.writeFileSync(path.join(ORDER_LOCK_DIR, 'owner.json'),
+      JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+  } catch (e) { /* owner.json hanya info — lock tetap sah */ }
+}
+function tryAcquireFileLockOnce() {
+  try {
+    fs.mkdirSync(ORDER_LOCK_DIR);
+    writeLockOwner();
+    return true;
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    return false;
+  }
+}
+function acquireFileLock() {
+  ensureDataDir();
+  var deadline = Date.now() + ORDER_LOCK_WAIT_MS;
+  for (;;) {
+    if (tryAcquireFileLockOnce()) return;
+    /* Lock yatim pemilik-mati: ambil alih segera, jangan tunggu stale. */
+    stealDeadOwnerLock();
+    if (tryAcquireFileLockOnce()) return;
+    var age = Infinity;
+    try { age = Date.now() - fs.statSync(ORDER_LOCK_DIR).mtimeMs; } catch (e2) { continue; }
+    if (age > ORDER_LOCK_STALE_MS) {
+      try { fs.rmSync(ORDER_LOCK_DIR, { recursive: true, force: true }); } catch (e3) { /* coba lagi */ }
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error('lock-timeout');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+  }
+}
+/* B5: varian async — menunggu giliran lock TANPA memblokir event loop
+   (tidur 50 ms via setTimeout di antara percobaan). Dipakai semua
+   jalur request; JANGAN pakai acquireFileLock sinkron di handler. */
+function sleepAsync(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+async function acquireFileLockAsync() {
+  ensureDataDir();
+  var deadline = Date.now() + ORDER_LOCK_WAIT_MS;
+  for (;;) {
+    if (tryAcquireFileLockOnce()) return;
+    stealDeadOwnerLock();
+    if (tryAcquireFileLockOnce()) return;
+    var age = Infinity;
+    try { age = Date.now() - fs.statSync(ORDER_LOCK_DIR).mtimeMs; } catch (e2) { continue; }
+    if (age > ORDER_LOCK_STALE_MS) {
+      try { fs.rmSync(ORDER_LOCK_DIR, { recursive: true, force: true }); } catch (e3) { /* coba lagi */ }
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error('lock-timeout');
+    await sleepAsync(50);
+  }
+}
+function releaseFileLock() {
+  try { fs.rmSync(ORDER_LOCK_DIR, { recursive: true, force: true }); } catch (e) { /* abaikan */ }
+}
+/* BH6-A (A-3/A-4/A-5): kunci file khusus counter (rate-limit,
+   voucher-check, order-lookup, login-attempts) — direktori sendiri
+   (.counters-lock) supaya tidak antre di belakang .order-lock.
+   Varian sinkron HANYA untuk load-modify-save counter yang seluruhnya
+   sinkron (tanpa await di dalam jendela terkunci); pemegang sah
+   menahan lock < 1 ms, jadi Atomics.wait di sini tidak membekukan
+   event loop secara bermakna (berbeda dengan lock order yang menahan
+   await). Varian async dipakai handler async (voucher-check).
+   Bila acquire gagal (timeout), pemanggil BOLEH lanjut tanpa lock
+   (best-effort, seperti sebelum ada kunci) — jangan jadikan satu
+   counter sebagai single point of failure seluruh request. */
+var COUNTERS_LOCK_DIR = path.join(DATA_DIR, '.counters-lock');
+var COUNTERS_LOCK_STALE_MS = 5000;
+function tryAcquireCountersLockOnce() {
+  try {
+    fs.mkdirSync(COUNTERS_LOCK_DIR);
+    try {
+      fs.writeFileSync(path.join(COUNTERS_LOCK_DIR, 'owner.json'),
+        JSON.stringify({ pid: process.pid, at: new Date().toISOString() }));
+    } catch (e) { /* owner.json hanya info — lock tetap sah */ }
+    return true;
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    return false;
+  }
+}
+function stealDeadCountersLock() {
+  try {
+    if (!fs.existsSync(COUNTERS_LOCK_DIR)) return;
+    var owner = null;
+    try { owner = JSON.parse(fs.readFileSync(path.join(COUNTERS_LOCK_DIR, 'owner.json'), 'utf8')); } catch (e) {}
+    if (!owner || !owner.pid) return;
+    try { process.kill(owner.pid, 0); return; /* masih hidup — jangan sentuh */ }
+    catch (e) { if (e.code !== 'ESRCH') return; }
+    fs.rmSync(COUNTERS_LOCK_DIR, { recursive: true, force: true });
+  } catch (e) { /* abaikan */ }
+}
+function acquireCountersLockSync() {
+  ensureDataDir();
+  var deadline = Date.now() + 5000;
+  for (;;) {
+    if (tryAcquireCountersLockOnce()) return;
+    stealDeadCountersLock();
+    if (tryAcquireCountersLockOnce()) return;
+    var age = Infinity;
+    try { age = Date.now() - fs.statSync(COUNTERS_LOCK_DIR).mtimeMs; } catch (e2) { continue; }
+    if (age > COUNTERS_LOCK_STALE_MS) {
+      try { fs.rmSync(COUNTERS_LOCK_DIR, { recursive: true, force: true }); } catch (e3) { /* coba lagi */ }
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error('counters-lock-timeout');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+  }
+}
+async function acquireCountersLockAsync() {
+  ensureDataDir();
+  var deadline = Date.now() + 10000;
+  for (;;) {
+    if (tryAcquireCountersLockOnce()) return;
+    stealDeadCountersLock();
+    if (tryAcquireCountersLockOnce()) return;
+    var age = Infinity;
+    try { age = Date.now() - fs.statSync(COUNTERS_LOCK_DIR).mtimeMs; } catch (e2) { continue; }
+    if (age > COUNTERS_LOCK_STALE_MS) {
+      try { fs.rmSync(COUNTERS_LOCK_DIR, { recursive: true, force: true }); } catch (e3) { /* coba lagi */ }
+      continue;
+    }
+    if (Date.now() > deadline) throw new Error('counters-lock-timeout');
+    await sleepAsync(10);
+  }
+}
+function releaseCountersLock() {
+  try { fs.rmSync(COUNTERS_LOCK_DIR, { recursive: true, force: true }); } catch (e) { /* abaikan */ }
+}
+/* Acquire best-effort: kembalikan true bila lock didapat (pemanggil
+   WAJIB release di finally), false bila gagal — pemanggil lanjut
+   tanpa lock daripada menggagalkan request. */
+function tryLockCountersSync() {
+  try { acquireCountersLockSync(); return true; } catch (e) { return false; }
+}
+function withFileLock(fn) {
+  acquireFileLock();
+  try { return fn(); } finally { releaseFileLock(); }
+}
+async function withFileLockAsync(fn) {
+  await acquireFileLockAsync();
+  try { return await fn(); } finally { releaseFileLock(); }
 }
 function loadOrders() {
   const o = loadJson(ORDERS_FILE, []);
-  return Array.isArray(o) ? o : [];
+  if (!Array.isArray(o)) return [];
+  /* Selidikan (6): pesanan lama tanpa totalQty — turunkan dari items
+     (di memori saja, file tidak diubah), supaya totalBox/poin tidak
+     jadi 0 untuk pesanan itu. Pesanan baru selalu punya totalQty. */
+  o.forEach(function (x) {
+    if (x && (typeof x.totalQty !== 'number' || !(x.totalQty > 0))) {
+      x.totalQty = (x.items || []).reduce(function (s, it) { return s + (Math.floor(Number(it.qty)) || 0); }, 0);
+    }
+    /* B4-A3 (pertahanan berlapis; restore sudah menolak total/subtotal
+       bukan-angka): total/subtotal string/negatif dari file lama
+       dinormalisasi di memori — angka pemasukan tidak boleh jadi
+       string gabungan ("01000004000"). */
+    if (x) {
+      if (typeof x.total !== 'number' || !isFinite(x.total) || x.total < 0) {
+        var tNum = Number(x.total);
+        x.total = (isFinite(tNum) && tNum >= 0) ? tNum : 0;
+      }
+      if (x.subtotal !== undefined && (typeof x.subtotal !== 'number' || !isFinite(x.subtotal) || x.subtotal < 0)) {
+        var stNum = Number(x.subtotal);
+        x.subtotal = (isFinite(stNum) && stNum >= 0) ? stNum : 0;
+      }
+    }
+  });
+  return o;
 }
 function loadStock() {
   const s = loadJson(STOCK_FILE, SEED_STOCK);
   const out = {};
   Object.keys(SEED_STOCK).forEach(function (id) {
-    out[id] = Number.isInteger(s[id]) && s[id] >= 0 ? s[id] : SEED_STOCK[id];
+    /* B2 (ronde 5): JEPIT ke 0–200, jangan ganti dengan seed — nilai
+       201 sebelumnya dibaca sebagai 20 (seed) dan ~180 box lenyap
+       diam-diam sekali file melewati 200. Nilai bukan bilangan bulat
+       (rusak/"abc"/null) tetap kembali ke seed, seperti R3-34. */
+    out[id] = Number.isInteger(s[id]) ? Math.min(200, Math.max(0, s[id])) : SEED_STOCK[id];
   });
   return out;
 }
@@ -465,7 +1054,16 @@ function logAgent(type, text, kind) {
 /* ---- promo (data/promos.json): maksimal SATU promo aktif ---- */
 function loadPromos() {
   const p = loadJson(PROMOS_FILE, []);
-  return Array.isArray(p) ? p : [];
+  if (!Array.isArray(p)) return [];
+  /* B4-A1 (pertahanan berlapis; restore sudah menolak discountPct di
+     luar 0–50, tapi file bisa ditulis langsung): promo berdiskon tidak
+     valid TIDAK PERNAH dipakai — dibuang saat load, bukan dipakai
+     menghitung harga negatif/null. */
+  return p.filter(function (x) {
+    return x && typeof x === 'object' &&
+      (x.discountPct === undefined || (Number.isInteger(x.discountPct) && x.discountPct >= 0 && x.discountPct <= 50)) &&
+      (x.itemId === undefined || x.itemId === 'all' || !!MENU[x.itemId]);
+  });
 }
 function savePromos(promos) { saveJson(PROMOS_FILE, promos); }
 function getActivePromo() {
@@ -503,75 +1101,593 @@ function maybeProposePromo(stock) {
 function promoUnitPrice(id, promo) {
   if (!promo) return priceOf(id);
   if (promo.itemId !== 'all' && promo.itemId !== id) return priceOf(id);
-  return Math.round(priceOf(id) * (1 - promo.discountPct / 100));
+  /* B4-A1: jepit diskon 0–50% — promo korup tidak boleh membuat harga
+     negatif (150%) atau naik (negatif) atau null ("abc"). */
+  var pct = Number.isInteger(promo.discountPct) ? Math.max(0, Math.min(50, promo.discountPct)) : 0;
+  return Math.round(priceOf(id) * (1 - pct / 100));
 }
 
 /* ---- voucher (data/vouchers.json) ---- */
+/* R2-34: normalisasi usedCount ke 0 saat load — voucher LAMA tanpa
+   usedCount (undefined) sebelumnya lolos cek `undefined >= maxUses`
+   (= false) lalu `undefined + 1` = NaN tersimpan sebagai null di JSON,
+   sehingga maxUses=1 bisa dipakai 2x. Seperti loadStock menormalisasi
+   stok. Voucher yang sudah void (R2-08/R2-18) tetap void. */
 function loadVouchers() {
   const v = loadJson(VOUCHERS_FILE, []);
-  return Array.isArray(v) ? v : [];
+  if (!Array.isArray(v)) return [];
+  /* B4-A7 (pertahanan berlapis; restore sudah menolak nilai di luar
+     rentang, tapi file bisa ditulis langsung): voucher berdiskon tidak
+     valid dibuang (bukan dipakai menghitung total null); maxUses
+     dijepit 1–1000; expiresAt tidak valid dianggap kedaluwarsa. */
+  var out = [];
+  v.forEach(function (x) {
+    if (!x) return;
+    /* A7 (ronde 5, pertahanan berlapis; restore sudah menolak
+       boolean non-string dan menormalisasi "true"/"false", tapi file
+       bisa ditulis langsung): string "false" di sini TIDAK BOLEH
+       dibaca truthy — normalisasi di memori saat load. */
+    if (typeof x.active === 'string') x.active = x.active.trim().toLowerCase() === 'true';
+    if (typeof x.voided === 'string') x.voided = x.voided.trim().toLowerCase() === 'true';
+    if (x.discountPct !== undefined && (!Number.isInteger(x.discountPct) || x.discountPct < 0 || x.discountPct > 50)) return;
+    if (!Number.isInteger(x.usedCount) || x.usedCount < 0) x.usedCount = 0;
+    if (!Number.isInteger(x.maxUses) || x.maxUses < 1) x.maxUses = 1;
+    else if (x.maxUses > 1000) x.maxUses = 1000;
+    /* R3-50: voucher legacy/restore dengan expiresAt null TIDAK boleh
+       abadi — beri kedaluwarsa default 30 hari dari createdAt (atau
+       dari sekarang bila createdAt tidak ada/tidak valid). Hanya di
+       memori saat load; voucherCheck memakai nilai ini. */
+    if (!x.expiresAt) {
+      var baseMs = (x.createdAt && !isNaN(new Date(x.createdAt).getTime()))
+        ? new Date(x.createdAt).getTime() : Date.now();
+      x.expiresAt = jakartaDateKey(new Date(baseMs + 30 * 24 * 3600 * 1000));
+    } else if (isNaN(new Date(x.expiresAt).getTime())) {
+      /* B4-A7: tanggal kedaluwarsa rusak (mis. 'bukan-tanggal') tidak
+         boleh abadi — anggap kedaluwarsa kemarin. */
+      x.expiresAt = jakartaDateKey(new Date(Date.now() - 24 * 3600 * 1000));
+    }
+    out.push(x);
+  });
+  return out;
 }
 function saveVouchers(v) { saveJson(VOUCHERS_FILE, v); }
+/* R2-08/R2-18: matikan voucher POIN secara permanen (void). Voucher
+   void TIDAK bisa dihidupkan lagi lewat toggle (voucherCheck menolak
+   voided lebih dulu) — poin yang mendasarinya sudah tidak ada (R2-08)
+   atau sudah dikembalikan ke member (R2-18). */
+function voidVoucher(code, reason) {
+  if (!code) return false;
+  const vouchers = loadVouchers();
+  const v = vouchers.find(function (x) { return x.code === String(code).toUpperCase(); });
+  if (!v || v.voided) return false;
+  v.voided = true;
+  v.voidReason = reason || 'Voucher dinonaktifkan.';
+  v.active = false;
+  saveVouchers(vouchers);
+  return true;
+}
 function findVoucher(code) {
   const c = String(code || '').trim().toUpperCase();
   if (!c) return null;
   return loadVouchers().find(function (v) { return v.code === c; }) || null;
 }
-/* Cek voucher: ada, aktif, sisa pemakaian ada, belum kedaluwarsa. */
-function voucherCheck(v) {
+/* Cek voucher: ada, aktif, sisa pemakaian ada, belum kedaluwarsa.
+   orders (opsional): bila diberikan, pemakaian voucher yang terkunci
+   pesanan 'perlu-persetujuan' yang sudah > 24 jam DIABAIKAN (#2) —
+   kalau tidak, voucher sekali pakai bisa terkunci selamanya bila
+   pemilik lupa memutuskan pesanan itu. Trade-off yang dicatat: bila
+   pemilik akhirnya MENYETUJUI pesanan basi itu, voucher itu efektif
+   terpakai 2x (pesanan basi + pesanan baru yang lolos cek). */
+function effectiveUsedCount(v, orders) {
+  var used = v.usedCount || 0;
+  if (!orders) return used;
+  var staleMs = 24 * 3600 * 1000;
+  var now = Date.now();
+  (orders || []).forEach(function (o) {
+    if (o.status !== 'perlu-persetujuan') return;
+    if (!o.voucher || o.voucher.code !== v.code) return;
+    if (!(o.voucher.discountAmount > 0)) return;
+    if (o.createdAt && now - new Date(o.createdAt).getTime() > staleMs) used -= 1;
+  });
+  return Math.max(0, used);
+}
+/* E-01 (ronde 6): pemakaian voucher yang SUDAH disetujui — dihitung
+   dari PESANAN (bukan dari usedCount): jumlah pesanan yang statusnya
+   sudah lewat 'perlu-persetujuan' (diterima/diproses/...) dan belum
+   'ditolak', yang memegang voucher itu dengan discountAmount > 0.
+   Menghitung dari pesanan (bukan usedCount mentah, bukan pula
+   effectiveUsedCount saja) karena DUA alasan:
+   (a) usedCount mentah membuat deadlock: pesanan basi + pesanan baru
+       (voucher maxUses=1) saling mengunci, keduanya 400;
+   (b) effectiveUsedCount saja punya lubang di kasus dua pesanan basi
+       (keduanya diabaikan -> keduanya bisa disetujui) dan tidak akurat
+       bila pesanan basi masuk lewat restore (restore tidak menaikkan
+       usedCount, jadi usedCount < jumlah pemegang voucher).
+   Guard setujui: menyetujui X aman bila approvedUses + 1 <= maxUses.
+   Pada repro E-01 (1 basi + 1 baru, belum ada yang disetujui):
+   approvedUses = 0, jadi salah satu bisa disetujui; sesudah satu
+   disetujui, yang lain 0+... = 1+1 > 1 -> tetap ditolak 400 — guard
+   R3-06 tetap mencegah pemakaian ganda yang disetujui. */
+function voucherApprovedUses(v, orders) {
+  var n = 0;
+  (orders || []).forEach(function (o) {
+    if (!o || o.status === 'perlu-persetujuan' || o.status === 'ditolak') return;
+    if (!o.voucher || o.voucher.code !== v.code) return;
+    if (!(o.voucher.discountAmount > 0)) return;
+    n += 1;
+  });
+  return n;
+}
+/* A12 (ronde 4): hitungan cek voucher per IP — DULU di memori, hilang
+   saat restart. Kini di FILE data/voucher-check-hits.json (pola
+   login-attempts.json): dibaca segar tiap cek, jadi selamat dari
+   restart/deploy dan benar lintas proses; entri > 60 dtk dibuang saat
+   baca. Kunci IP dinormalisasi: ::1 dan ::ffff:127.0.0.1 disamakan ke
+   127.0.0.1 (satu bucket loopback). Kunci tetap PER IP (bukan per
+   IP+target): untuk menahan brute force kode POIN, anggaran 20/menit
+   harus berlaku untuk SEMUA kode dari IP itu — kunci IP+target
+   justru memberi penyerang 20x percobaan PER kode. */
+/* BH6-A (A-8): kanonikalisasi IP — kembalikan bentuk kanonik IP atau
+   '' bila bukan IP yang valid. IPv4: oktet dinormalisasi desimal
+   (127.000.0.1 -> 127.0.0.1). IPv6: grup hex dinormalisasi + kompresi
+   RFC 5952 (0:0:0:0:0:0:0:1 -> ::1); bentuk IPv4-mapped/compatible
+   (::ffff:127.0.0.1, 0:0:0:0:0:ffff:7f00:1) -> IPv4 dotted
+   (127.0.0.1). String apa pun yang bukan IP (teks sampah, IP:port,
+   CIDR, hostname) DITOLAK ('') — pemakaian untuk rate limit tidak
+   boleh menciptakan bucket dari string sembarang. */
+function canonicalizeIp(ip) {
+  if (ip === undefined || ip === null) return '';
+  var v = String(ip).trim();
+  if (v.length >= 2 && v[0] === '[' && v[v.length - 1] === ']') v = v.slice(1, -1).trim();
+  if (!v) return '';
+  if (/^[0-9.]+$/.test(v)) {
+    var parts = v.split('.');
+    if (parts.length !== 4) return '';
+    var out = [];
+    for (var i = 0; i < 4; i++) {
+      if (!/^[0-9]{1,3}$/.test(parts[i])) return '';
+      var n = parseInt(parts[i], 10);
+      if (n > 255) return '';
+      out.push(String(n));
+    }
+    return out.join('.');
+  }
+  if (v.indexOf(':') === -1) return '';
+  /* IPv6 — mungkin dengan ekor IPv4 dotted (::ffff:127.0.0.1). */
+  var tail4 = null;
+  var head = v;
+  var dotAt = v.lastIndexOf('.');
+  if (dotAt !== -1) {
+    var colonAt = v.lastIndexOf(':', dotAt);
+    if (colonAt === -1) return '';
+    tail4 = canonicalizeIp(v.slice(colonAt + 1));
+    if (!tail4) return '';
+    head = v.slice(0, colonAt);
+  }
+  if (head.indexOf('::') !== head.lastIndexOf('::')) return '';
+  var halves = head.split('::');
+  var left = halves[0] ? halves[0].split(':') : [];
+  var right = halves.length > 1 && halves[1] ? halves[1].split(':') : [];
+  if (halves.length > 2) return '';
+  var groups = [];
+  var ok = true;
+  [left, right].forEach(function (side) {
+    side.forEach(function (g) {
+      if (!/^[0-9A-Fa-f]{1,4}$/.test(g)) { ok = false; return; }
+      groups.push(parseInt(g, 16));
+    });
+  });
+  if (!ok) return '';
+  var tailGroups = [];
+  if (tail4) {
+    var tp = tail4.split('.').map(function (s) { return parseInt(s, 10); });
+    tailGroups = [(tp[0] << 8) + tp[1], (tp[2] << 8) + tp[3]];
+  }
+  var total = groups.length + tailGroups.length;
+  if (halves.length === 2) {
+    if (total > 7) return '';
+    var zeros = 8 - total;
+    var full = left.map(function (g) { return parseInt(g, 16); });
+    for (var z = 0; z < zeros; z++) full.push(0);
+    right.forEach(function (g) { full.push(parseInt(g, 16)); });
+    groups = full.concat(tailGroups);
+  } else {
+    if (total !== 8) return '';
+    groups = groups.concat(tailGroups);
+  }
+  if (groups.length !== 8) return '';
+  /* IPv4-mapped (::ffff:a.b.c.d) -> IPv4 dotted. */
+  if (groups[0] === 0 && groups[1] === 0 && groups[2] === 0 && groups[3] === 0 &&
+      groups[4] === 0 && groups[5] === 0xffff) {
+    return String((groups[6] >> 8) & 255) + '.' + String(groups[6] & 255) + '.' +
+      String((groups[7] >> 8) & 255) + '.' + String(groups[7] & 255);
+  }
+  /* Kompresi RFC 5952: run nol terpanjang (min. 2 grup); seri -> yang pertama. */
+  var bestStart = -1, bestLen = 0, curStart = -1, curLen = 0;
+  for (var gi = 0; gi < 8; gi++) {
+    if (groups[gi] === 0) {
+      if (curStart === -1) { curStart = gi; curLen = 1; } else { curLen++; }
+      if (curLen > bestLen) { bestLen = curLen; bestStart = curStart; }
+    } else { curStart = -1; curLen = 0; }
+  }
+  if (bestLen < 2) return groups.map(function (g) { return g.toString(16); }).join(':');
+  var leftPart = groups.slice(0, bestStart).map(function (g) { return g.toString(16); }).join(':');
+  var rightPart = groups.slice(bestStart + bestLen).map(function (g) { return g.toString(16); }).join(':');
+  if (!leftPart && !rightPart) return '::';
+  if (!leftPart) return '::' + rightPart;
+  if (!rightPart) return leftPart + '::';
+  return leftPart + '::' + rightPart;
+}
+function normalizeRateLimitIp(ip) {
+  return canonicalizeIp(ip) || 'unknown';
+}
+function loadVoucherCheckHits() {
+  var h = loadJson(VOUCHER_CHECK_FILE, {});
+  var now = Date.now(), out = {};
+  Object.keys(h || {}).forEach(function (k) {
+    if (!Array.isArray(h[k])) return;
+    var kept = h[k].filter(function (t) { return now - t < 60 * 1000; });
+    if (kept.length) out[k] = kept;
+  });
+  return out;
+}
+function saveVoucherCheckHits(h) { saveJson(VOUCHER_CHECK_FILE, h); }
+/* R3-09/16/36/41 (ronde 3, keamanan & rate limit) + BH6-A (A-3):
+   pembatas laju per IP (+ kunci tambahan bila perlu).
+   BH6-A: hitungan kini di FILE data/rate-limit-hits.json (bukan
+   memori) — selamat dari restart/deploy dan benar lintas proses
+   (load-modify-save di bawah kunci .counters-lock). Entri > 1 jam
+   (jendela terpanjang pemakai: register/set-password) dibuang saat
+   baca. Penegakan permanen (maxUses, stok, dsb.) tetap di server,
+   bukan di sini.
+   checkRateLimit(ip, key, max, windowMs) -> true bila BOLEH jalan
+   (hitungan dicatat), false bila sudah melewati batas. */
+var RATE_LIMIT_MAX_WINDOW_MS = 60 * 60 * 1000;
+function loadRateLimitBuckets() {
+  var b = loadJson(RATE_LIMIT_FILE, {});
+  var now = Date.now(), out = {};
+  Object.keys(b || {}).forEach(function (k) {
+    if (!Array.isArray(b[k])) return;
+    var kept = b[k].filter(function (t) { return now - t < RATE_LIMIT_MAX_WINDOW_MS; });
+    if (kept.length) out[k] = kept;
+  });
+  return out;
+}
+function saveRateLimitBuckets(b) { saveJson(RATE_LIMIT_FILE, b); }
+/* A1 (ronde 5, 2026-11-30) + BH6-A (A-2/A-6/A-8): X-Forwarded-For
+   TIDAK PERNAH dipercaya dari klien yang tidak dikenal. Versi lama
+   mempercayai entri PERTAMA XFF bila socket IP privat — penyerang
+   langsung (socket 127.0.0.1/privat) bisa memutar XFF tiap request
+   dan membypass SEMUA rate limit (voucher-check, /api/ask, waLast4,
+   register, set-password, visit). Aturan fail-closed: XFF /
+   CF-Connecting-IP hanya dibaca bila socket IP ada di daftar proxy
+   tepercaya TRUSTED_PROXY_IPS (env, dipisah koma, mis. IP egress
+   proxy FadeHost/Caddy di depan Node). Bila socket IP BUKAN proxy
+   tepercaya, header itu diabaikan sepenuhnya dan socket IP yang
+   dipakai. Bila proxy tepercaya: CF-Connecting-IP (di-set Cloudflare
+   sendiri) didahulukan bila ada dan berupa IP valid; bila tidak,
+   dipakai entri TERAKHIR XFF — yaitu IP yang di-append proxy itu
+   sendiri; entri pertama bisa diisi penyerang dan TIDAK PERNAH
+   dipakai. BH6-A: entri terakhir HARUS berupa IP valid
+   (canonicalizeIp) — sampah teks / IP:port / CIDR / hostname DITOLAK
+   dan jatuh kembali ke socket IP (arah aman: rate limit menempel ke
+   IP proxy, bukan bypass). BATASAN JUJUR (A-2): server tidak bisa
+   membedakan "entri terakhir yang di-append proxy" dari "entri
+   terakhir yang ditulis penyerang yang mencapai Node langsung dengan
+   socket IP tepercaya" — karena itu JANGAN isi TRUSTED_PROXY_IPS
+   dengan 127.0.0.1 bila port Node bisa dihubungi langsung, dan
+   pastikan proxy me-append (bukan sekadar meneruskan) XFF / menimpa
+   CF-Connecting-IP. Perilaku append proxy FadeHost BELUM terverifikasi
+   live — lihat README (cara menemukan IP proxy + cara cek append).
+   Default (env kosong): XFF tidak pernah dipercaya — di produksi
+   tanpa proxy tepercaya yang dikonfigurasi, semua pengunjung berbagi
+   satu bucket rate limit per socket IP (limit jadi global, arah aman
+   tapi bisa 429 massal — lihat peringatan boot + README). */
+var TRUSTED_PROXY_IPS = (process.env.TRUSTED_PROXY_IPS || '').split(',')
+  .map(function (s) { return normalizeProxyIp(s.trim()); }).filter(Boolean);
+function normalizeProxyIp(ip) {
+  if (!ip) return '';
+  var c = canonicalizeIp(ip);
+  if (!c) return '';
+  if (c === '::1') return '127.0.0.1';
+  return c;
+}
+function clientIp(req) {
+  var sock = normalizeProxyIp((req.socket && req.socket.remoteAddress) || 'unknown') || 'unknown';
+  try {
+    if (TRUSTED_PROXY_IPS.length && TRUSTED_PROXY_IPS.indexOf(sock) !== -1) {
+      var cf = req.headers && req.headers['cf-connecting-ip'];
+      if (cf) {
+        var cfIp = normalizeProxyIp(String(cf).trim());
+        if (cfIp) return cfIp;
+      }
+      var xff = req.headers && req.headers['x-forwarded-for'];
+      if (xff) {
+        var parts = String(xff).split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+        if (parts.length) {
+          var lastIp = normalizeProxyIp(parts[parts.length - 1]);
+          if (lastIp) return lastIp;
+          /* Entri terakhir bukan IP valid -> JANGAN pakai entri lain
+             (bisa juga palsu) — jatuh ke socket IP (fail-closed). */
+        }
+      }
+    }
+  } catch (e) { /* abaikan — pakai socket IP */ }
+  return sock;
+}
+function checkRateLimit(ip, key, max, windowMs) {
+  var now = Date.now();
+  var bucketKey = normalizeRateLimitIp(ip) + '|' + String(key);
+  var locked = tryLockCountersSync();
+  try {
+    var buckets = loadRateLimitBuckets();
+    var hits = (buckets[bucketKey] || []).filter(function (t) { return now - t < windowMs; });
+    if (hits.length >= max) {
+      buckets[bucketKey] = hits;
+      saveRateLimitBuckets(buckets);
+      return false;
+    }
+    hits.push(now);
+    buckets[bucketKey] = hits;
+    saveRateLimitBuckets(buckets);
+    return true;
+  } finally {
+    if (locked) releaseCountersLock();
+  }
+}
+/* R3-02/03/11: nama depan saja untuk tampilan publik (seperti toast)
+   — nama lengkap tidak pernah keluar lewat endpoint publik. */
+function firstNameOf(name) {
+  return String(name || '').trim().split(/\s+/)[0] || 'Pelanggan';
+}
+/* R3-02: hitungan waLast4 salah per IP+orderId untuk GET /api/order/:id
+   (dan BH6-A A-1/#5: POST /api/review, GET /proofs/ + /review-photos/).
+   5x salah -> 429 selama 5 menit. BH6-A (A-3): hitungan kini di FILE
+   data/order-lookup-fails.json (bukan memori) — selamat dari restart
+   dan benar lintas proses (tulis di bawah kunci .counters-lock).
+   Entri kedaluwarsa (terkunci lewat / tidak ada aktivitas > 5 menit)
+   dibuang saat dibaca. */
+function loadOrderLookupFails() {
+  var m = loadJson(ORDER_LOOKUP_FILE, {});
+  var now = Date.now(), out = {};
+  Object.keys(m || {}).forEach(function (k) {
+    var e = m[k];
+    if (!e || typeof e !== 'object') return;
+    if (e.blockedUntil && Number(e.blockedUntil) <= now) return;
+    if (now - Number(e.lastSeen || 0) > 5 * 60 * 1000) return;
+    out[k] = { count: Math.max(0, Math.floor(Number(e.count)) || 0),
+      blockedUntil: Number(e.blockedUntil) || 0, lastSeen: Number(e.lastSeen) || 0 };
+  });
+  return out;
+}
+function saveOrderLookupFails(m) { saveJson(ORDER_LOOKUP_FILE, m); }
+function orderLookupKey(ip, orderId) {
+  return normalizeRateLimitIp(ip) + '|' + String(orderId);
+}
+function orderLookupBlocked(ip, orderId) {
+  var now = Date.now();
+  var e = loadOrderLookupFails()[orderLookupKey(ip, orderId)];
+  if (!e) return false;
+  if (e.blockedUntil && e.blockedUntil > now) return true;
+  return false;
+}
+/* Catat satu waLast4 salah; kembalikan true bila kini terkunci (429). */
+function recordOrderLookupFail(ip, orderId) {
+  var now = Date.now();
+  var k = orderLookupKey(ip, orderId);
+  var locked = tryLockCountersSync();
+  try {
+    var fails = loadOrderLookupFails();
+    var e = fails[k] || { count: 0, blockedUntil: 0, lastSeen: 0 };
+    if (e.blockedUntil && e.blockedUntil <= now) { e.count = 0; e.blockedUntil = 0; }
+    e.count += 1;
+    e.lastSeen = now;
+    if (e.count >= 5) e.blockedUntil = now + 5 * 60 * 1000;
+    fails[k] = e;
+    saveOrderLookupFails(fails);
+    return e.blockedUntil > now;
+  } finally {
+    if (locked) releaseCountersLock();
+  }
+}
+function clearOrderLookupFail(ip, orderId) {
+  var k = orderLookupKey(ip, orderId);
+  var locked = tryLockCountersSync();
+  try {
+    var fails = loadOrderLookupFails();
+    if (fails[k]) { delete fails[k]; saveOrderLookupFails(fails); }
+  } finally {
+    if (locked) releaseCountersLock();
+  }
+}
+function voucherCheck(v, orders) {
   if (!v) return { valid: false, reason: 'Kode voucher tidak ditemukan.' };
+  /* R2-08/R2-18: voucher yang di-void (poin penukarnya batal / pesanan
+     pemakainya ditolak) mati permanen — dicek SEBELUM active supaya
+     toggle dashboard tidak bisa menghidupkannya lagi. */
+  if (v.voided) return { valid: false, reason: 'Voucher sudah tidak berlaku.' };
   if (!v.active) return { valid: false, reason: 'Voucher sudah tidak aktif.' };
-  if (v.usedCount >= v.maxUses) return { valid: false, reason: 'Voucher sudah habis dipakai.' };
-  if (v.expiresAt && new Date(v.expiresAt).getTime() < Date.now()) {
-    return { valid: false, reason: 'Voucher sudah kedaluwarsa.' };
+  if (effectiveUsedCount(v, orders) >= v.maxUses) return { valid: false, reason: 'Voucher sudah habis dipakai.' };
+  if (v.expiresAt) {
+    /* B3: tanggal date-only (YYYY-MM-DD) berlaku sampai AKHIR hari itu
+       WIB (23:59:59+07:00), bukan tengah malam UTC (= 07:00 WIB). */
+    var exp = String(v.expiresAt);
+    var expMs = /^\d{4}-\d{2}-\d{2}$/.test(exp)
+      ? new Date(exp + 'T23:59:59+07:00').getTime()
+      : new Date(exp).getTime();
+    if (expMs < Date.now()) return { valid: false, reason: 'Voucher sudah kedaluwarsa.' };
   }
   return { valid: true };
 }
 
+/* ---- R2-07: idempotency POST /api/order (data/idempotency.json) ----
+   Kunci dari header `Idempotency-Key` (satu kunci = satu percobaan
+   checkout; agent-hook.js membuat kunci acak baru per percobaan).
+   Entri kedaluwarsa (> 24 jam) dibuang saat load. Tanpa header kunci,
+   perilaku lama (selalu pesanan baru). */
+function loadIdempotency() {
+  const list = loadJson(IDEMPOTENCY_FILE, []);
+  if (!Array.isArray(list)) return [];
+  const now = Date.now();
+  /* R3-20: abaikan entri yang orderId-nya tidak lagi ada (mis. sesudah
+     reset demo menghapus pesanan tapi file kunci sempat tertinggal) —
+     replay kunci itu tidak boleh mengembalikan pesanan hantu, dan
+     entri basi itu dibuang supaya replay berikutnya membuat pesanan
+     baru yang sah. */
+  var orderIds = {};
+  try {
+    loadOrders().forEach(function (o) { if (o && o.id) orderIds[o.id] = true; });
+  } catch (e) {}
+  const kept = list.filter(function (e) {
+    return e && e.key && e.orderId && e.createdAt &&
+      (now - new Date(e.createdAt).getTime()) < IDEMPOTENCY_TTL_MS &&
+      orderIds[e.orderId];
+  });
+  if (kept.length !== list.length) saveJson(IDEMPOTENCY_FILE, kept);
+  return kept;
+}
+/* R3-07: hash kanonik payload order — kunci idempotency diikat ke
+   payload + WA, supaya replay dengan body berbeda ditolak (409),
+   bukan mengembalikan pesanan orang lain. */
+function idempotencyPayloadHash(body, waNumber, items) {
+  var canon = JSON.stringify({
+    nama: String(body.nama || '').trim(),
+    senderName: String(body.senderName || '').trim(),
+    wa: waNumber || '',
+    items: (items || []).map(function (it) { return { id: it.id, qty: it.qty }; })
+      .sort(function (a, b) { return a.id < b.id ? -1 : 1; }),
+    voucherCode: String(body.voucherCode || '').trim().toUpperCase(),
+    method: String(body.method || ''),
+    delivery: body.delivery || null,
+    fulfil: String(body.fulfil || ''),
+    expectedTotal: (body.expectedTotal === undefined || body.expectedTotal === null || body.expectedTotal === '')
+      ? null : Math.floor(Number(body.expectedTotal))
+  });
+  return crypto.createHash('sha256').update(canon).digest('hex');
+}
+function saveIdempotency(list) { saveJson(IDEMPOTENCY_FILE, list); }
+
 /* ---- ulasan (data/reviews.json) ---- */
 function loadReviews() {
   const r = loadJson(REVIEWS_FILE, []);
-  return Array.isArray(r) ? r : [];
+  if (!Array.isArray(r)) return [];
+  /* 6B-32 (pertahanan berlapis, pola loadRedemptions/loadVouchers):
+     hidden string "false"/angka dari file lama dinormalisasi jadi
+     boolean di memori — string "false" itu truthy dan membuat ulasan
+     sah hilang dari publik. */
+  r.forEach(function (x) {
+    if (x && typeof x === 'object') {
+      x.hidden = x.hidden === true ||
+        (typeof x.hidden === 'string' && x.hidden.trim().toLowerCase() === 'true');
+    }
+  });
+  return r;
 }
 function saveReviews(r) { saveJson(REVIEWS_FILE, r); }
 
 /* ---- zona antar (data/zones.json) ---- */
 function loadZones() {
   const z = loadJson(ZONES_FILE, []);
-  return Array.isArray(z) ? z : [];
+  if (!Array.isArray(z)) return [];
+  /* B4-A2 (pertahanan berlapis; restore sudah menolak fee di luar
+     0–1.000.000): zona ber-fee tidak valid dibuang saat load — ongkir
+     string/negatif tidak boleh masuk hitungan total pesanan. */
+  return z.filter(function (x) {
+    return x && typeof x === 'object' && Number.isInteger(x.fee) && x.fee >= 0 && x.fee <= 1000000;
+  });
 }
 function saveZones(z) { saveJson(ZONES_FILE, z); }
 
 /* ---- tanggal "hari ini" zona Asia/Jakarta ---- */
+/* R3-05: SEMUA helper tanggal di bawah TIDAK PERNAH melempar pada
+   tanggal invalid — kembalikan '' supaya pemanggil melewati entri
+   itu (bukan 500). Satu createdAt rusak tidak boleh mematikan
+   ringkasan harian/mingguan. */
+/* B6 (ronde 4): SATU instance Intl.DateTimeFormat per bentuk — dibuat
+   sekali saat boot, dipakai ulang. Membuat formatter baru berharga
+   mahal; /api/report dkk. memanggilnya sekali PER PESANAN untuk SEMUA
+   pesanan (di 5.000 pesanan: report 343–470 ms, mayoritas biaya
+   konstruksi formatter). Formatter Intl aman dipakai berulang
+   (tidak menyimpan state antar-format). */
+var FMT_TODAY_ID = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+var FMT_JAKARTA_KEY = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit'
+});
+var FMT_JAKARTA_LONG = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric'
+});
+var FMT_JAKARTA_HOUR = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Jakarta', hour: 'numeric', hour12: false
+});
+var FMT_JAKARTA_PARTS = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric'
+});
+var FMT_WEEKDAY_ID = new Intl.DateTimeFormat('id-ID', {
+  timeZone: 'Asia/Jakarta', weekday: 'long'
+});
+function isValidDateValue(v) {
+  return !!(v && !isNaN(new Date(v).getTime()));
+}
 function todayKeyJakarta(d) {
-  return new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).format(d);
+  try {
+    if (!isValidDateValue(d)) return '';
+    return FMT_TODAY_ID.format(d);
+  } catch (e) { return ''; }
 }
 /* Besok (zona Asia/Jakarta) — untuk pre-order. Jakarta tanpa DST, jadi
    +24 jam aman. */
 function tomorrowKeyJakarta() {
   return todayKeyJakarta(new Date(Date.now() + 24 * 3600 * 1000));
 }
+/* ---- batas pesan 16:00 WIB (#1) — helper MURNI, bisa dites unit ----
+   isAfterCutoff(date) = true bila jam Asia/Jakarta saat itu >= 16:00.
+   Pesanan "Hari ini" yang masuk sesudah batas diubah server menjadi
+   pre-order Besok (lihat POST /api/order). */
+function jakartaHour(d) {
+  var h = '';
+  FMT_JAKARTA_HOUR.formatToParts(new Date(d)).forEach(function (p) { if (p.type === 'hour') h = p.value; });
+  var n = Number(h);
+  return n === 24 ? 0 : n; /* tengah malam kadang diformat '24' */
+}
+function isAfterCutoff(d) { return jakartaHour(d) >= 16; }
 function jakartaDateLong(d) {
-  return new Intl.DateTimeFormat('id-ID', {
-    timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric'
-  }).format(d);
+  try {
+    if (!isValidDateValue(d)) return '';
+    return FMT_JAKARTA_LONG.format(d);
+  } catch (e) { return ''; }
 }
 /* Tanggal YYYY-MM-DD zona Asia/Jakarta (gelombang 5, statistik kunjungan).
    todayKeyJakarta di atas memakai locale id-ID (DD/MM/YYYY) — tidak cocok
    untuk kunci tanggal, jadi pakai formatToParts en-CA di sini. */
 function jakartaDateKey(d) {
-  var y = '', m = '', day = '';
-  new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit'
-  }).formatToParts(d).forEach(function (p) {
-    if (p.type === 'year') y = p.value;
-    if (p.type === 'month') m = p.value;
-    if (p.type === 'day') day = p.value;
-  });
-  return y + '-' + m + '-' + day;
+  try {
+    if (!isValidDateValue(d)) return '';
+    var y = '', m = '', day = '';
+    FMT_JAKARTA_KEY.formatToParts(d).forEach(function (p) {
+      if (p.type === 'year') y = p.value;
+      if (p.type === 'month') m = p.value;
+      if (p.type === 'day') day = p.value;
+    });
+    if (!y || !m || !day) return '';
+    return y + '-' + m + '-' + day;
+  } catch (e) { return ''; }
 }
+/* R3-05: hitung entri pesanan bertanggal rusak (dicatat + dilaporkan
+   di ringkasan, bukan melempar). R3-54: tanggal efektif metrik harian
+   = approvedAt bila ada, fallback createdAt. */
+function countInvalidOrderDates(orders) {
+  var n = 0;
+  (orders || []).forEach(function (o) {
+    if (o && o.createdAt && !isValidDateValue(o.createdAt)) {
+      n++;
+      console.error('[nia-ai] R3-05: pesanan ' + (o.id || '?') + ' createdAt invalid dilewati di ringkasan: ' + o.createdAt);
+    }
+  });
+  return n;
+}
+function effectiveOrderDate(o) { return (o && o.approvedAt) || (o && o.createdAt) || null; }
 /* ---- kunjungan toko (data/visits.json, gelombang 5) ----
    Tanpa pelacak pihak ketiga, tanpa cookie: hanya {date, page, ts}.
    Maks 5000 entri, yang lebih tua dari 30 hari dibuang. */
@@ -581,18 +1697,25 @@ function loadVisits() {
 }
 function saveVisits(v) { saveJson(VISITS_FILE, v); }
 
-/* ---- pelanggan per nomor WA (dari riwayat pesanan, tanpa yang ditolak) ---- */
+/* ---- pelanggan per nomor WA (dari riwayat pesanan) ----
+   B8: HANYA pesanan yang DISETUJUI (POINT_STATUSES) yang dihitung —
+   pesanan 'perlu-persetujuan' (dan 'ditolak') tidak masuk totalBox /
+   totalBelanja / reward / best-seller. */
 function customersFromOrders(orders) {
   const map = {};
   orders.forEach(function (o) {
-    if (o.status === 'ditolak') return;
+    if (POINT_STATUSES.indexOf(o.status) === -1) return;
     const wa = normalizeWaNumber(o.waNumber);
     if (!wa) return;
     const c = map[wa] || { waNumber: wa, nama: o.nama, totalBox: 0, totalBelanja: 0, orderCount: 0, lastOrderAt: null };
     c.totalBox += o.totalQty || 0;
     c.totalBelanja += o.total || 0;
     c.orderCount += 1;
-    if (!c.lastOrderAt || o.createdAt > c.lastOrderAt) { c.lastOrderAt = o.createdAt; c.nama = o.nama; }
+    /* D-4 (ronde 5): tanggal rusak (tulis file langsung, lolos restore)
+       jangan jadi lastOrderAt mentah — pesanan bertanggal rusak tetap
+       dihitung di skippedInvalidDates ringkasan, bukan hilang diam-diam
+       tanpa jejak, tapi tidak boleh tampil sebagai tanggal di customers. */
+    if (o.createdAt && isValidDateValue(o.createdAt) && (!c.lastOrderAt || o.createdAt > c.lastOrderAt)) { c.lastOrderAt = o.createdAt; c.nama = o.nama; }
     map[wa] = c;
   });
   return Object.keys(map).map(function (k) { return map[k]; });
@@ -618,14 +1741,36 @@ function findAccount(wa) {
 }
 function loadRedemptions() {
   const r = loadJson(REDEMPTIONS_FILE, []);
-  return Array.isArray(r) ? r : [];
+  if (!Array.isArray(r)) return [];
+  /* 6B-03 (pertahanan berlapis, pola yang sama seperti loadVouchers
+     untuk active/voided): string "false"/"true" dari file lama/restore
+     dinormalisasi jadi boolean di memori — "false" TIDAK BOLEH dibaca
+     truthy, kalau tidak penukaran sah diabaikan dan poin bisa
+     ditukar dua kali. Angka/bentuk lain selain true/"true" = tidak void. */
+  r.forEach(function (x) {
+    if (x && typeof x === 'object') {
+      x.void = x.void === true ||
+        (typeof x.void === 'string' && x.void.trim().toLowerCase() === 'true');
+    }
+  });
+  return r;
 }
 function saveRedemptions(r) { saveJson(REDEMPTIONS_FILE, r); }
 function redeemedPoints(wa) {
   const norm = normalizeWaNumber(wa);
   let total = 0;
   loadRedemptions().forEach(function (r) {
-    if (normalizeWaNumber(r.wa) === norm) total += r.points || 0;
+    /* R2-08: penukaran yang di-void (pesanan penghasil poin ditolak)
+       tidak lagi mengurangi saldo — poinnya memang sudah hilang
+       bersama pesanan yang ditolak itu.
+       6B-03: HANYA void === true yang dihormati — string "false" dan
+       angka 1 itu truthy di JS dan akan membuat penukaran sah
+       diabaikan (double-spend poin). */
+    if (r.void === true) return;
+    /* B4-A4 (pertahanan berlapis; restore sudah menolak points < 0):
+       penukaran ber-poin negatif/bukan-angka di file lama diabaikan —
+       points negatif membuat member 0 poin jadi Gold. */
+    if (normalizeWaNumber(r.wa) === norm) total += (Number.isInteger(r.points) && r.points > 0) ? r.points : 0;
   });
   return total;
 }
@@ -636,7 +1781,8 @@ function earnedStats(wa, orders) {
   (orders || []).forEach(function (o) {
     if (normalizeWaNumber(o.waNumber) !== norm) return;
     if (POINT_STATUSES.indexOf(o.status) === -1) return;
-    points += Math.floor((o.total || 0) / 10000);
+    /* B9: poin dari subtotal barang, bukan total (yang termasuk ongkir). */
+    points += Math.floor(((o.subtotal !== undefined && o.subtotal !== null ? o.subtotal : o.total) || 0) / 10000);
     totalBoxes += o.totalQty || 0;
   });
   return { points: points, totalBoxes: totalBoxes };
@@ -645,6 +1791,39 @@ function earnedStats(wa, orders) {
 function accountPoints(wa, orders) {
   const s = earnedStats(wa, orders);
   return { points: Math.max(0, s.points - redeemedPoints(wa)), totalBoxes: s.totalBoxes };
+}
+
+/* D2-B1 (ronde 6): agregasi poin SEKALI JALAN untuk GET /api/customers.
+   Semantik IDENTIK dengan accountPoints/findAccount/redeemedPoints per
+   pelanggan, hanya tanpa pengulangan: accounts.json + redemptions.json
+   dibaca SEKALI, pesanan dipindai SEKALI (bukan per pelanggan × seluruh
+   pesanan). accountsByWa menyimpan akun PERTAMA per WA (seperti
+   findAccount); redeemedByWa memakai aturan yang sama persis
+   (r.void === true dilewati; hanya points integer > 0 dihitung). */
+function batchAccountPoints(orders) {
+  var accountsByWa = {};
+  loadAccounts().forEach(function (a) {
+    var norm = normalizeWaNumber(a.wa);
+    if (norm && !accountsByWa[norm]) accountsByWa[norm] = a;
+  });
+  var redeemedByWa = {};
+  loadRedemptions().forEach(function (r) {
+    if (r.void === true) return;
+    var norm = normalizeWaNumber(r.wa);
+    var pts = (Number.isInteger(r.points) && r.points > 0) ? r.points : 0;
+    redeemedByWa[norm] = (redeemedByWa[norm] || 0) + pts;
+  });
+  var earnedByWa = {};
+  (orders || []).forEach(function (o) {
+    if (POINT_STATUSES.indexOf(o.status) === -1) return;
+    var norm = normalizeWaNumber(o.waNumber);
+    if (!norm) return;
+    var e = earnedByWa[norm] || { points: 0, totalBoxes: 0 };
+    e.points += Math.floor(((o.subtotal !== undefined && o.subtotal !== null ? o.subtotal : o.total) || 0) / 10000);
+    e.totalBoxes += o.totalQty || 0;
+    earnedByWa[norm] = e;
+  });
+  return { accountsByWa: accountsByWa, redeemedByWa: redeemedByWa, earnedByWa: earnedByWa };
 }
 
 /* ---- member tier (Gelombang B) ----
@@ -720,6 +1899,18 @@ function deleteSession(token) {
   if (!token) return;
   saveSessions(loadSessions().filter(function (x) { return x.token !== token; }));
 }
+/* R2-04: matikan SEMUA sesi member untuk email-email ini, kecuali
+   token yang dikecualikan (token baru hasil ganti password). Dipakai
+   saat ganti password/email — sesi curian tidak selamat dari ganti
+   password, seperti ganti PIN dashboard (invalidateDashboardSessions). */
+function deleteMemberSessionsForEmails(emails, exceptToken) {
+  const norms = (emails || []).map(function (e) { return normalizeEmail(e); })
+    .filter(function (e) { return !!e; });
+  if (!norms.length) return;
+  saveSessions(loadSessions().filter(function (x) {
+    return !(x && norms.indexOf(normalizeEmail(x.email)) !== -1 && x.token !== exceptToken);
+  }));
+}
 /* Akun dari header Authorization: Bearer <token>. Token kedaluwarsa
    langsung dihapus dan dianggap tidak valid (401). */
 function sessionAccountFromReq(req) {
@@ -739,22 +1930,24 @@ function sessionAccountFromReq(req) {
   if (!acct) return null;
   return { session: sess, account: acct };
 }
-/* Poin akun email: pesanan milik akun bila accountEmail-nya cocok,
-   ATAU (pesanan tamu yang belum diklaim) nomor WA-nya sama dengan WA
-   akun. Satu pesanan hanya dihitung SEKALI — klaim hanya menandai
-   accountEmail, tidak menggandakan poin (lihat claimGuestOrders). */
+/* Poin akun email: HANYA pesanan yang accountEmail-nya cocok.
+   R2-02: cabang lama "pesanan tamu belum diklaim ikut dihitung bila
+   WA-nya sama" DIHAPUS — cabang itu memberi poin korban ke siapa pun
+   yang mendaftarkan WA korban (klaim 0 tapi poin tetap masuk).
+   Pesanan tamu masuk hitungan HANYA setelah diklaim (claimGuestOrders
+   — dengan cek nama). Akun WA saja (tanpa email) tetap memakai
+   accountPoints (hitung per WA), lihat publicAccount. */
 function accountPointsForEmail(email, orders) {
   const lower = normalizeEmail(email);
   const acct = findAccountByEmail(lower);
   if (!acct) return { points: 0, totalBoxes: 0 };
-  const waNorm = normalizeWaNumber(acct.wa);
   let points = 0, totalBoxes = 0;
   (orders || []).forEach(function (o) {
     const byEmail = o.accountEmail && normalizeEmail(o.accountEmail) === lower;
-    const byWa = !o.accountEmail && normalizeWaNumber(o.waNumber) === waNorm;
-    if (!byEmail && !byWa) return;
+    if (!byEmail) return;
     if (POINT_STATUSES.indexOf(o.status) === -1) return;
-    points += Math.floor((o.total || 0) / 10000);
+    /* B9: poin dari subtotal barang, bukan total (yang termasuk ongkir). */
+    points += Math.floor(((o.subtotal !== undefined && o.subtotal !== null ? o.subtotal : o.total) || 0) / 10000);
     totalBoxes += o.totalQty || 0;
   });
   return { points: Math.max(0, points - redeemedPoints(acct.wa)), totalBoxes: totalBoxes };
@@ -770,45 +1963,168 @@ function publicAccount(acct, orders) {
     pointsToNextTier: t.pointsToNextTier
   };
 }
+/* R2-02: normalisasi nama untuk pencocokan klaim — lowercase,
+   trim, spasi ganda (dan spasi di ujung) jadi satu spasi. */
+function normalizeName(v) {
+  return String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+/* R2-02: sensor nomor WA untuk log — hanya 2 digit awal + 4 digit
+   akhir yang tampil, mis. 085711112222 -> "08xx-xxx-2222". Nomor
+   lengkap TIDAK PERNAH ditulis ke Jejak Agen. */
+function maskWaForLog(wa) {
+  const d = normalizeWaNumber(wa);
+  const local = d.indexOf('62') === 0 ? '0' + d.slice(2) : d;
+  if (local.length < 6) return 'xx-xxx-' + local.slice(-4);
+  return local.slice(0, 2) + 'xx-xxx-' + local.slice(-4);
+}
+/* R3-48: sensor email untuk Jejak Agen — hanya huruf pertama +
+   '@…' yang tampil, mis. citra@contoh.test -> 'c@…'. Email lengkap
+   TIDAK PERNAH ditulis ke log (log ikut terunduh di backup). */
+function maskEmailForLog(email) {
+  var e = normalizeEmail(email);
+  if (!e) return '?@…';
+  return e.charAt(0) + '@…';
+}
 /* Klaim pesanan tamu: semua pesanan (WA ternormalisasi sama, belum
    terikat akun mana pun) ditandai accountEmail. Sekali saja — pesanan
-   yang sudah bertanda tidak disentuh lagi. */
-function claimGuestOrders(email, wa) {
+   yang sudah bertanda tidak disentuh lagi.
+   R2-02: bila expectedName diisi, klaim HANYA bila nama akun
+   (dinormalisasi) SAMA dengan senderName pesanan tamu itu; pesanan
+   yang namanya beda TIDAK diklaim (tetap tamu) dan dicatat di Jejak
+   Agen. SEMUA jalur pemanggil mengisi expectedName (register, login,
+   set-password bertoken maupun tanpa token) — password/sesi saja
+   TIDAK cukup, karena penyerang bisa mendaftarkan WA korban dengan
+   password buatannya sendiri lalu login dan mengklaim lewat jalur
+   login bila jalur itu tidak dicek nama.
+   CATATAN JUJUR: ini pertahanan berlapis, BUKAN penutup total —
+   penyerang yang tahu nama korban tetap bisa mengklaim. Pencegahan
+   penuh butuh verifikasi kepemilikan WA (OTP WA) yang tidak tersedia
+   gratis; sampai ada OTP, nama + WA adalah bukti terbaik yang ada. */
+function claimGuestOrders(email, wa, expectedName) {
   const orders = loadOrders();
   const norm = normalizeWaNumber(wa);
-  let changed = 0;
+  const wantName = (expectedName === undefined || expectedName === null)
+    ? null : normalizeName(expectedName);
+  let changed = 0, skipped = 0;
   orders.forEach(function (o) {
     if (!o.accountEmail && normalizeWaNumber(o.waNumber) === norm) {
+      if (wantName !== null && normalizeName(o.senderName || o.nama || '') !== wantName) {
+        skipped++;
+        return;
+      }
       o.accountEmail = normalizeEmail(email);
       changed++;
     }
   });
   if (changed) saveJson(ORDERS_FILE, orders);
+  if (wantName !== null && (changed || skipped)) {
+    if (changed) {
+      logAgent('klaim', 'Klaim pesanan tamu: ' + changed + ' pesanan WA ' +
+        maskWaForLog(wa) + ' diikat ke akun ' + maskEmailForLog(email) + '.', 'info');
+    }
+    if (skipped) {
+      logAgent('klaim', 'Klaim pesanan tamu DITOLAK (R2-02): ' + skipped +
+        ' pesanan WA ' + maskWaForLog(wa) +
+        ' tidak diklaim — nama pemesan tidak cocok dengan nama akun.', 'info');
+    }
+  }
   return changed;
 }
 /* Login salah beruntun: 5x gagal untuk satu email -> tolak 5 menit.
-   Dihitung di memori server (hilang saat server restart — sengaja,
-   ini pengaman ringan demo, bukan pengganti rate-limit produksi). */
-const loginAttempts = {};
+   R2-31: dihitung di FILE data/login-attempts.json (bukan memori),
+   supaya lockout selamat dari restart server. Entri kedaluwarsa
+   dibersihkan saat load. */
+function loadLoginAttempts() {
+  const a = loadJson(LOGIN_ATTEMPTS_FILE, {});
+  const out = {};
+  const now = Date.now();
+  Object.keys(a || {}).forEach(function (k) {
+    const e = a[k];
+    if (!e || typeof e !== 'object') return;
+    if (e.lockedUntil && Number(e.lockedUntil) <= now) return; // kedaluwarsa
+    out[k] = { count: Math.max(0, Math.floor(Number(e.count)) || 0),
+      lockedUntil: Number(e.lockedUntil) || 0 };
+  });
+  return out;
+}
+function saveLoginAttempts(a) { saveJson(LOGIN_ATTEMPTS_FILE, a); }
+/* BH6-A (A-5): map ini hanya dipakai doResetDemo untuk mengosongkan
+   file; semua cek/catat lockout di bawah MEMBACA ULANG file segar
+   tiap kali (bukan map boot) dan menulis di bawah kunci
+   .counters-lock — supaya proses lain yang mengunci/mencatat tidak
+   lagi buta dan tidak lagi tertimpa save dari map basi. */
+const loginAttempts = loadLoginAttempts();
 function loginLocked(email) {
-  const e = loginAttempts[normalizeEmail(email)];
+  const e = loadLoginAttempts()[normalizeEmail(email)];
   return !!(e && e.lockedUntil && e.lockedUntil > Date.now());
 }
 function recordLoginFailure(email) {
   const key = normalizeEmail(email);
-  const e = loginAttempts[key] || { count: 0, lockedUntil: 0 };
-  if (e.lockedUntil && e.lockedUntil <= Date.now()) { e.count = 0; e.lockedUntil = 0; }
-  e.count += 1;
-  if (e.count >= 5) { e.lockedUntil = Date.now() + 5 * 60 * 1000; e.count = 0; }
-  loginAttempts[key] = e;
+  /* R3-40: hanya email TERDAFTAR yang dicatat — 100 email acak tidak
+     boleh menumbuhkan file 100 entri. Pengecualian: kunci 'dashboard'
+     (bukan email) untuk lockout PIN dashboard (B5) dan kunci 'setup'
+     (bukan email) untuk lockout kode setup PIN (A9). */
+  if (key !== 'dashboard' && key !== 'setup' && !findAccountByEmail(key)) return;
+  var locked = tryLockCountersSync();
+  try {
+    /* Baca-ulang file SEGAR di dalam kunci (loadLoginAttempts sudah
+       membuang entri kedaluwarsa) — jangan simpan map memori basi. */
+    var fresh = loadLoginAttempts();
+    const e = fresh[key] || { count: 0, lockedUntil: 0 };
+    if (e.lockedUntil && e.lockedUntil <= Date.now()) { e.count = 0; e.lockedUntil = 0; }
+    e.count += 1;
+    if (e.count >= 5) { e.lockedUntil = Date.now() + 5 * 60 * 1000; e.count = 0; }
+    fresh[key] = e;
+    saveLoginAttempts(fresh);
+  } finally {
+    if (locked) releaseCountersLock();
+  }
 }
-function clearLoginFailures(email) { delete loginAttempts[normalizeEmail(email)]; }
+function clearLoginFailures(email) {
+  var locked = tryLockCountersSync();
+  try {
+    var fresh = loadLoginAttempts();
+    delete fresh[normalizeEmail(email)];
+    saveLoginAttempts(fresh);
+  } finally {
+    if (locked) releaseCountersLock();
+  }
+}
+/* A9 (ronde 4): oracle kode setup PIN — benar/salah terbaca dari
+   respons TANPA batas percobaan. Pola yang SAMA seperti lockout login
+   dashboard (5x gagal -> tolak 5 menit, di file login-attempts.json,
+   selamat dari restart; reset demo menghapusnya seperti lockout lain).
+   GET yang terkunci menjawab 200 + setupAllowed:false — sama persis
+   seperti kode salah — supaya dashboard tetap jalan dan oracle
+   tertutup; POST yang terkunci menjawab 429 seperti login. Kode yang
+   BENAR menghapus hitungan gagal (pemilik tidak terkunci oleh
+   salah-ketiknya sendiri); kode kosong tidak pernah dihitung. */
+function setupLocked() { return loginLocked('setup'); }
+function recordSetupFailure() { recordLoginFailure('setup'); }
+function clearSetupFailures() { clearLoginFailures('setup'); }
+/* Nilai setupAllowed dengan efek samping rate limit: terkunci -> false
+   (tanpa membocorkan); kode benar -> true + bersihkan gagal; kode
+   salah non-kosong -> false + catat gagal; kode kosong -> false. */
+function setupAllowedChecked(code) {
+  if (setupLocked()) return false;
+  if (!code) return false;
+  if (verifySetupCode(code)) { clearSetupFailures(); return isSetupAllowed(code); }
+  recordSetupFailure();
+  return false;
+}
 
 /* ---- langganan mingguan (data/subscriptions.json) ---- */
 const SUB_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 function loadSubscriptions() {
   const s = loadJson(SUBSCRIPTIONS_FILE, []);
-  return Array.isArray(s) ? s : [];
+  if (!Array.isArray(s)) return [];
+  /* B4-A5 (pertahanan berlapis; restore + billing sudah menolak qty di
+     luar 1–100): langganan ber-qty tidak valid / kue tak dikenal
+     dibuang saat load — kriteria yang sama dengan guard billing. */
+  return s.filter(function (x) {
+    return x && typeof x === 'object' && !!MENU[x.itemId] &&
+      Number.isInteger(x.qty) && x.qty >= 1 && x.qty <= 100;
+  });
 }
 function saveSubscriptions(s) { saveJson(SUBSCRIPTIONS_FILE, s); }
 
@@ -820,7 +2136,10 @@ function relatedItems(orders, itemId) {
   if (!MENU[itemId]) return [];
   const counts = {};
   orders.forEach(function (o) {
-    if (o.status === 'ditolak') return;
+    /* R2-25 (terakhir dari 6 tempat laporan — 5 lainnya sudah memakai
+       POINT_STATUSES): "sering dibeli bersama" hanya dari pesanan yang
+       DISETUJUI, bukan semua pesanan kecuali yang ditolak. */
+    if (POINT_STATUSES.indexOf(o.status) === -1) return;
     const ids = (o.items || []).map(function (it) { return it.id; });
     if (ids.indexOf(itemId) === -1) return;
     ids.forEach(function (id) { if (id !== itemId) counts[id] = (counts[id] || 0) + 1; });
@@ -833,8 +2152,11 @@ function soldTodayByItem(orders) {
   const today = todayKeyJakarta(new Date());
   const sold = {};
   orders.forEach(function (o) {
-    if (o.status === 'ditolak') return;
-    if (todayKeyJakarta(new Date(o.createdAt)) !== today) return;
+    /* B8 (konsistensi): "terjual hari ini" hanya dari pesanan disetujui. */
+    if (POINT_STATUSES.indexOf(o.status) === -1) return;
+    /* R3-54: pakai approvedAt bila ada, fallback createdAt; tanggal
+       invalid (R3-05) -> todayKeyJakarta '' -> tidak cocok -> dilewati. */
+    if (todayKeyJakarta(new Date(effectiveOrderDate(o))) !== today) return;
     (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
   });
   return sold;
@@ -853,15 +2175,19 @@ function productionSuggestions(orders, stock) {
 
 /* ---- Ringkasan harian (fitur lomba 5) — fungsi murni, aturan saja ----
    Kemarin = tanggal kalender kemarin (Asia/Jakarta); hanya pesanan yang
-   DITERIMA yang dihitung pemasukan/jumlahnya. */
+   DISETUJUI (status diterima ke atas: diterima/diproses/packing/
+   siap-diambil/siap-diantar) yang dihitung pemasukan/jumlahnya. */
 function buildDailySummary(orders, stock) {
   const now = new Date();
   const date = todayKeyJakarta(now);
   const yesterdayDate = todayKeyJakarta(new Date(Date.now() - 24 * 3600 * 1000));
   const yesterdayLong = jakartaDateLong(new Date(Date.now() - 24 * 3600 * 1000));
   const todayLong = jakartaDateLong(now);
+  /* R3-54: metrik harian memakai approvedAt bila ada, fallback
+     createdAt. R3-05: tanggal invalid -> '' -> tidak cocok -> dilewati,
+     bukan 500. */
   const yOrders = (orders || []).filter(function (o) {
-    return o.status === 'diterima' && todayKeyJakarta(new Date(o.createdAt)) === yesterdayDate;
+    return POINT_STATUSES.indexOf(o.status) !== -1 && todayKeyJakarta(new Date(effectiveOrderDate(o))) === yesterdayDate;
   });
   const ordersYesterday = yOrders.length;
   const incomeYesterday = yOrders.reduce(function (s, o) { return s + (o.total || 0); }, 0);
@@ -905,6 +2231,7 @@ function buildDailySummary(orders, stock) {
   }
   return {
     date: date, yesterdayDate: yesterdayDate,
+    skippedInvalidDates: countInvalidOrderDates(orders),
     text: 'Ringkasan ' + todayLong + '. ' + lines.join(' '),
     lines: lines,
     stats: { ordersYesterday: ordersYesterday, incomeYesterday: incomeYesterday,
@@ -912,8 +2239,150 @@ function buildDailySummary(orders, stock) {
   };
 }
 
+/* ---- Rekap mingguan ke WA (saran 3, 2026-11-30): rules only ----
+   Periode = 7 hari terakhir yang berakhir KEMARIN (zona Asia/Jakarta).
+   Hanya pesanan yang DITERIMA (POINT_STATUSES) yang dihitung — yang
+   ditolak tidak masuk pemasukan maupun hitungan pesanan. Pelanggan baru
+   = akun member yang dibuat dalam periode yang sama. Minggu tanpa
+   pesanan menghasilkan teks jujur, bukan angka karangan.
+   Kunci minggu (ISO week dari hari terakhir periode) dipakai untuk
+   menandai rekap minggu ini sudah dikirim. */
+function jakartaParts(d) {
+  var p = {};
+  FMT_JAKARTA_PARTS.formatToParts(d).forEach(function (x) { p[x.type] = x.value; });
+  return p;
+}
+function isoWeekKey(d) {
+  var parts = jakartaDateKey(d).split('-');
+  var dt = new Date(Date.UTC(+parts[0], +parts[1] - 1, +parts[2]));
+  var day = (dt.getUTCDay() + 6) % 7; /* Senin = 0 */
+  dt.setUTCDate(dt.getUTCDate() - day + 3); /* Kamis minggu ini */
+  var firstThu = new Date(Date.UTC(dt.getUTCFullYear(), 0, 4));
+  var fday = (firstThu.getUTCDay() + 6) % 7;
+  firstThu.setUTCDate(firstThu.getUTCDate() - fday + 3);
+  var week = 1 + Math.round((dt - firstThu) / (7 * 24 * 3600 * 1000));
+  return dt.getUTCFullYear() + '-W' + String(week).padStart(2, '0');
+}
+/* R2-39: penanda rekap terkirim disimpan sebagai RIWAYAT per minggu:
+   {weekKey: {sentAt, period}} — minggu yang sudah terkirim tidak bisa
+   ditandai lagi (409). Format lama satu-objek {weekKey, sentAt, period}
+   dimigrasi otomatis ke format riwayat saat dibaca. */
+function loadWeeklySent() {
+  var s = loadJson(WEEKLY_SENT_FILE, {});
+  if (!s || typeof s !== 'object' || Array.isArray(s)) return {};
+  if (typeof s.weekKey === 'string' && s.weekKey) {
+    var migrated = {};
+    migrated[s.weekKey] = { sentAt: s.sentAt || null, period: s.period || null };
+    return migrated;
+  }
+  return s;
+}
+function saveWeeklySent(s) { saveJson(WEEKLY_SENT_FILE, s); }
+/* Selidikan (14): periode dihitung dari SATU acuan waktu (nowMs).
+   Tanpa ini, GET dan POST /sent yang dipisah tengah malam WIB bisa
+   memakai weekKey berbeda (flip) — rekap yang dikirim minggu W malah
+   ditandai terkirim untuk minggu W+1. */
+function buildWeeklySummary(orders, stock, accounts, nowMs) {
+  var endDate = new Date((nowMs || Date.now()) - 24 * 3600 * 1000); /* kemarin */
+  var startDate = new Date(endDate.getTime() - 6 * 24 * 3600 * 1000);
+  var startKey = jakartaDateKey(startDate);
+  var endKey = jakartaDateKey(endDate);
+  var weekKey = isoWeekKey(endDate);
+  var sp = jakartaParts(startDate), ep = jakartaParts(endDate);
+  var periodLabel = (sp.month === ep.month && sp.year === ep.year)
+    ? sp.day + '–' + ep.day + ' ' + ep.month + ' ' + ep.year
+    : sp.day + ' ' + sp.month + ' ' + sp.year + ' – ' + ep.day + ' ' + ep.month + ' ' + ep.year;
+  var inWeek = function (ts) {
+    if (!ts) return false;
+    /* R3-05: tanggal invalid -> jakartaDateKey '' -> di luar rentang
+       -> dilewati, bukan melempar. */
+    var k = jakartaDateKey(new Date(ts));
+    if (!k) return false;
+    return k >= startKey && k <= endKey;
+  };
+  var wOrders = (orders || []).filter(function (o) {
+    return POINT_STATUSES.indexOf(o.status) !== -1 && inWeek(o.createdAt);
+  });
+  var income = wOrders.reduce(function (s, o) { return s + (o.total || 0); }, 0);
+  var sold = {};
+  wOrders.forEach(function (o) {
+    (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
+  });
+  var bestId = null, bestQty = 0;
+  Object.keys(MENU).forEach(function (id) {
+    if ((sold[id] || 0) > bestQty) { bestId = id; bestQty = sold[id]; }
+  });
+  var bestSeller = bestId ? { id: bestId, name: MENU[bestId].name, qty: bestQty } : null;
+  var newCustomers = (accounts || []).filter(function (a) { return inWeek(a.createdAt); }).length;
+  var lowStock = Object.keys(MENU)
+    .filter(function (id) { return stock[id] <= 5; })
+    .map(function (id) { return { id: id, name: MENU[id].name, stock: stock[id] }; });
+  var sent = loadWeeklySent();
+  var sentRec = sent[weekKey] || null;
+  var sentThisWeek = !!sentRec;
+  var lines = [];
+  lines.push('Rekap Mingguan Kedai Kue Nia');
+  lines.push('Periode: ' + periodLabel);
+  lines.push('');
+  if (wOrders.length === 0) {
+    lines.push('Belum ada pesanan minggu ini.');
+  } else {
+    lines.push('Pesanan diterima: ' + wOrders.length);
+    lines.push('Pemasukan: ' + fmt(income));
+    if (bestSeller) lines.push('Kue terlaris: ' + bestSeller.name + ' (' + bestSeller.qty + ' box)');
+  }
+  /* R2-38: baris pelanggan baru tampil SELALU (di luar cabang
+     0-pesanan) — sebelumnya hilang bila minggu itu 0 pesanan. */
+  lines.push('Pelanggan baru: ' + newCustomers);
+  if (lowStock.length) {
+    lines.push('Stok menipis: ' + lowStock.map(function (x) { return x.name + ' (' + x.stock + ' box)'; }).join(', '));
+  } else {
+    lines.push('Semua stok masih aman (di atas 5 box).');
+  }
+  lines.push('');
+  lines.push('Dibuat otomatis oleh Nia AI — Kedai Kue Nia, Sukadana.');
+  return {
+    weekKey: weekKey,
+    period: { start: startKey, end: endKey, label: periodLabel },
+    sent: sentThisWeek,
+    sentAt: sentThisWeek ? (sentRec.sentAt || null) : null,
+    skippedInvalidDates: countInvalidOrderDates(orders),
+    stats: { orders: wOrders.length, income: income, bestSeller: bestSeller,
+      newCustomers: newCustomers, lowStock: lowStock },
+    text: lines.join('\n')
+  };
+}
+
+/* R2-24: satu bukti transfer hanya boleh membayar SATU pesanan.
+   Hash SHA-256 bukti dicatat di pesanan (field proofHash); hash yang
+   sama pada pesanan LAIN yang belum ditolak ditolak 400. Pesanan lama
+   tanpa proofHash tetap tercakup: hash file buktinya dihitung ulang
+   dari isi file. Pesanan yang DITOLAK membebaskan buktinya — bukti
+   itu boleh dipakai lagi. */
+function proofHashInUse(hash) {
+  try {
+    const orders = loadOrders();
+    for (let i = 0; i < orders.length; i++) {
+      const o = orders[i];
+      if (!o || o.status === 'ditolak') continue;
+      if (o.proofHash && o.proofHash === hash) return true;
+      if (!o.proofHash && o.proofUrl) {
+        try {
+          const fname = String(o.proofUrl).split('/').pop();
+          if (!/^[A-Za-z0-9\-]+\.(jpg|png|webp)$/.test(fname)) continue;
+          const f = path.join(PROOFS_DIR, fname);
+          if (fs.existsSync(f)) {
+            const h = crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex');
+            if (h === hash) return true;
+          }
+        } catch (e) { /* abaikan — file bukti hilang/rusak */ }
+      }
+    }
+  } catch (e) { /* abaikan — gagal baca pesanan, jangan blokir order */ }
+  return false;
+}
 /* ---- foto bukti transfer (data URL -> file di data/proofs/) ---- */
-function parseProof(dataUrl) {
+function parseProof(dataUrl, opts) {
   if (typeof dataUrl !== 'string') return { error: 'Foto bukti tidak valid.' };
   const m = /^data:image\/(jpeg|jpg|png|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
   if (!m) return { error: 'Foto bukti harus JPG, PNG, atau WebP.' };
@@ -921,7 +2390,19 @@ function parseProof(dataUrl) {
   try { buf = Buffer.from(m[2], 'base64'); } catch (e) { return { error: 'Foto bukti tidak valid.' }; }
   if (!buf.length) return { error: 'Foto bukti tidak valid.' };
   if (buf.length > MAX_PROOF_BYTES) return { error: 'Foto bukti terlalu besar (maks 5 MB).' };
-  return { ext: PROOF_MIME[m[1]], buf: buf };
+  const kind = PROOF_MIME[m[1]] === 'jpg' ? 'jpeg' : PROOF_MIME[m[1]];
+  if (!isImageBuffer(buf, kind)) return { error: 'Foto bukti bukan gambar yang valid.' };
+  const hash = crypto.createHash('sha256').update(buf).digest('hex');
+  /* Gelombang 2 (#1): replay idempotency vs dedup bukti — bila kunci
+     idempotency cocok dengan entri yang sudah ada, ini hampir pasti
+     replay percobaan yang sama; lewati cek dedup di sini supaya replay
+     tidak ditolak 400 "Foto bukti ini sudah dipakai pesanan lain".
+     Cek replay (di dalam lock) berjalan SEBELUM cek dedup ulang di
+     dalam lock, jadi replay tetap mengembalikan pesanan asli 201, dan
+     bukti yang benar-benar dipakai ulang (kunci baru / tanpa kunci)
+     tetap ditolak oleh cek dedup di dalam lock. */
+  if (!(opts && opts.skipDedup) && proofHashInUse(hash)) return { error: 'Foto bukti ini sudah dipakai pesanan lain.' };
+  return { ext: PROOF_MIME[m[1]], buf: buf, hash: hash };
 }
 function saveProof(orderId, parsed) {
   try {
@@ -941,14 +2422,295 @@ function orderTotal(items) {
   return { total: total, qty: qty };
 }
 function orderStatus(total, qty) {
-  // Aturan human-in-the-loop: pesanan besar butuh persetujuan pemilik toko.
-  return (total >= 100000 || qty >= 20) ? 'perlu-persetujuan' : 'diterima';
+  // Aturan human-in-the-loop (diubah 2026-11-30 atas permintaan pemilik):
+  // SEMUA pesanan baru harus disetujui pemilik toko dulu — tidak ada lagi
+  // yang otomatis diterima, berapa pun totalnya. Parameter total/qty
+  // dipertahankan supaya pemanggil tidak perlu berubah.
+  return 'perlu-persetujuan';
 }
 /* ---- FITUR 8: status pesanan dikontrol pemilik ----
    Tahap: diterima -> diproses -> packing -> siap-diambil / siap-diantar.
    Pemilik bebas menekan tahap mana pun (tidak dipaksa berurutan). */
 const ORDER_STATUSES = ['perlu-persetujuan', 'ditolak', 'diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'];
 const STAGE_STATUSES = ['diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'];
+/* ---- Efek samping PENOLAKAN pesanan — dipakai DUA jalur tolak
+   (/api/approve {approve:false} dan /api/orders/:id/status {ditolak}),
+   supaya keduanya berperilaku sama. `orders` = array pesanan yang
+   SUDAH berisi order berstatus 'ditolak' (status diubah dulu oleh
+   pemanggil) — penting untuk R2-08 yang menghitung ulang poin. */
+function deductedForRestore(order) {
+  var d = order.deducted || {};
+  if (Object.keys(d).length) {
+    /* A3 (ronde 5, pertahanan berlapis; restore sudah menolak
+       deducted di luar 0..qty, tapi file bisa ditulis langsung):
+       jepit deducted ke qty yang dipesan — tolak pesanan tidak boleh
+       mengembalikan stok lebih dari yang pernah dipotong. */
+    var qtyById = {};
+    (order.items || []).forEach(function (it) {
+      if (MENU[it.id] && it.qty > 0) qtyById[it.id] = (qtyById[it.id] || 0) + it.qty;
+    });
+    var clamped = {};
+    Object.keys(d).forEach(function (id) {
+      if (!MENU[id] || qtyById[id] === undefined) return;
+      var v = Number.isInteger(d[id]) ? d[id] : 0;
+      clamped[id] = Math.max(0, Math.min(v, qtyById[id]));
+    });
+    return clamped;
+  }
+  /* R2-17: pesanan LAMA tanpa field `deducted` — turunkan dari `items`
+     ({id: qty}), kalau tidak stok yang terpotong hilang permanen. */
+  var out = {};
+  (order.items || []).forEach(function (it) {
+    if (MENU[it.id] && it.qty > 0) out[it.id] = (out[it.id] || 0) + it.qty;
+  });
+  return out;
+}
+function applyRejectSideEffects(order, orders) {
+  /* B4: guard idempotensi — tolak yang efek sampingnya sudah diterapkan
+     (rejectApplied=true) TIDAK BOLEH mengembalikan stok/poin/voucher
+     lagi. Tanpa ini, tolak ulang pesanan yang sama (mis. sesudah crash
+     meninggalkan pesanan tetap 'perlu-persetujuan' padahal stok sudah
+     kembali) menggandakan stok. Pesanan LAMA (sebelum flag ini ada)
+     punya rejectApplied=undefined — diperlakukan seperti sudah
+     diterapkan (jangan disentuh heal), HANYA rejectApplied===false
+     yang eksplisit berarti "tolak tercatat, efek samping belum". */
+  if (order.rejectApplied) return;
+  /* Stok kembali (R2-17) + totalQty fallback (item 6 "perlu dicek":
+     pesanan lama tanpa totalQty → turunkan dari items). */
+  var stock = loadStock();
+  var restore = deductedForRestore(order);
+  Object.keys(restore).forEach(function (itemId) {
+    if (stock[itemId] === undefined) return;
+    stock[itemId] += restore[itemId];
+  });
+  saveJson(STOCK_FILE, stock);
+  if (!order.totalQty) {
+    order.totalQty = (order.items || []).reduce(function (s, it) { return s + (it.qty || 0); }, 0);
+  }
+  /* B4: komit penanda SEGERA sesudah stok tersimpan — SEBELUM kerja
+     voucher di bawah — supaya jendela "stok sudah kembali tapi penanda
+     belum" tinggal selisih dua tulis berurutan. Crash sesudah titik
+     ini tidak lagi bisa menggandakan stok (heal melihat flag true dan
+     berhenti); yang tersisa hanya risiko kerja voucher terpotong di
+     tengah (arah aman: voucher bisa hangus, tidak bisa ganda — dan
+     voucher POIN yatim disapu boot, lihat reconcileRedeemJournal). */
+  order.rejectApplied = true;
+  saveJson(ORDERS_FILE, orders);
+  /* Voucher yang dipakai pesanan ini. */
+  if (order.voucher && order.voucher.code) {
+    var reds = loadRedemptions();
+    var ri = -1;
+    for (var i = 0; i < reds.length; i++) {
+      if (reds[i].voucherCode === order.voucher.code && reds[i].void !== true) { ri = i; break; }
+    }
+    if (ri !== -1) {
+      /* R2-18 — KEPUTUSAN (didokumentasikan): pesanan PEMAKAI voucher
+         POIN ditolak → HAPUS catatan redemption (poin kembali ke
+         member) DAN voucher MATI (void). JANGAN kembalikan usedCount
+         tanpa menghapus redemption — itu yang membuat voucher hidup
+         lagi dan bisa dipakai berulang dari 1x tukar poin. */
+      var voidReason = 'Pesanan pemakai voucher ' + order.voucher.code + ' ditolak.';
+      reds.splice(ri, 1);
+      saveRedemptions(reds);
+      voidVoucher(order.voucher.code, voidReason);
+    } else {
+      /* R2-33: voucher biasa — kembalikan pemakaian. Fallback bila
+         `discountAmount` hilang (pesanan voucher LAMA): hitung dari
+         discountPct x subtotal. HANYA bila field-nya memang hilang
+         (undefined/null); nilai 0 yang tercatat berarti diskon tier
+         yang menang — voucher memang tidak terpakai, jangan dikurangi. */
+      var discAmt = order.voucher.discountAmount;
+      if (discAmt === undefined || discAmt === null) {
+        discAmt = Math.round(
+          ((order.subtotal !== undefined && order.subtotal !== null ? order.subtotal : order.total) || 0) *
+          (order.voucher.discountPct || 0) / 100);
+      }
+      if (discAmt > 0) {
+        const vouchers = loadVouchers();
+        const v = vouchers.find(function (x) { return x.code === order.voucher.code; });
+        if (v && v.usedCount > 0) { v.usedCount -= 1; saveVouchers(vouchers); }
+      }
+    }
+  }
+  /* R2-08: pesanan PENGHASIL poin ditolak → poin yang mendasari
+     penukaran ikut hilang, jadi voucher POIN yang belum dipakai dari
+     penukaran itu harus MATI (void). Poin bersifat fungible: urutkan
+     penukaran dari yang terlama, void penukaran yang kumulatifnya
+     melewati perolehan kotor sesudah penolakan. Penukaran yang masih
+     didukung poin dari pesanan lain yang disetujui tetap hidup. */
+  var wa = normalizeWaNumber(order.waNumber);
+  if (wa) {
+    var gross = earnedStats(wa, orders).points;
+    var allReds = loadRedemptions();
+    var waReds = allReds
+      .filter(function (r) { return r.void !== true && normalizeWaNumber(r.wa) === wa; })
+      .sort(function (a, b) { return new Date(a.createdAt) - new Date(b.createdAt); });
+    var cum = 0, changed = false;
+    waReds.forEach(function (r) {
+      cum += r.points || 0;
+      if (cum > gross) {
+        r.void = true;
+        r.voidReason = 'Pesanan penghasil poin ditolak — poin penukar tidak ada lagi.';
+        changed = true;
+        voidVoucher(r.voucherCode, r.voidReason);
+      }
+    });
+    if (changed) saveRedemptions(allReds);
+  }
+}
+/* B4: urutan tolak yang aman-crash (dipakai kedua jalur tolak):
+   6B-02: jurnal ditulis SEBELUM simpan-pesanan pertama (bukan
+   sesudahnya) — jendela lama "simpan-pesanan lalu tulis-jurnal"
+   membuat crash di antaranya meninggalkan pesanan 'ditolak' +
+   rejectApplied=false TANPA jurnal, dan heal jalur (b) tanpa cap
+   bisa mengembalikan stok 2× (terbukti 3/60 ronde, stok hantu +2).
+   Urutan baru:
+   1) jurnal tolak ditulis dulu (deducted + stockBefore) — crash
+      sebelum pesanan tersimpan = jurnal ada tapi status BUKAN
+      'ditolak', jadi heal jalur (a) melewatinya (jurnal dibuang) dan
+      pesanan tetap bisa ditolak ulang dengan bersih.
+   2) status='ditolak' + rejectApplied=false disimpan ke orders.json.
+   3) applyRejectSideEffects (kembalikan stok, set rejectApplied=true).
+   4) simpan orders lagi + hapus jurnal.
+   Dipanggil DI DALAM file lock yang dipegang pemanggil. */
+function commitReject(order, orders) {
+  var stockBefore = loadStock();
+  saveJson(PENDING_REJECT_FILE, { orderId: order.id,
+    deducted: deductedForRestore(order), stockBefore: stockBefore,
+    createdAt: new Date().toISOString() });
+  order.status = 'ditolak';
+  order.agentMessage = 'Pesanan ' + order.nama + ' ditolak pemilik toko.';
+  order.rejectApplied = false;
+  saveJson(ORDERS_FILE, orders);
+  applyRejectSideEffects(order, orders);
+  saveJson(ORDERS_FILE, orders);
+  try { fs.unlinkSync(PENDING_REJECT_FILE); } catch (e) { /* belum ada — abaikan */ }
+}
+/* B4: sembuhkan tolak yang terpotong crash. Dipanggil di boot
+   (reconcilePendingRejectJournal) dan di awal tiap penolakan baru
+   (di dalam lock yang sama). Dua sumber:
+   (a) jurnal pending-reject: efek samping mungkin sudah berjalan —
+       kembalikan stok dengan BATAS stockBefore + deducted (pola yang
+       sama seperti reconcilePendingOrderJournal) supaya stok yang
+       sudah kembali tidak dikembalikan dua kali.
+   (b) pesanan 'ditolak' + rejectApplied===false tanpa jurnal: hanya
+       dari data lama (sebelum 6B-02, saat jurnal ditulis sesudah
+       simpan-pesanan) — stok PASTI belum kembali, jadi jalankan efek
+       samping penuh. 6B-02: SEBELUM apply, tulis dulu jurnal dengan
+       stockBefore = stok saat ini, supaya crash di tengah apply
+       (antara simpan-stok dan simpan-flag) dipulihkan jalur (a) yang
+       ber-cap stockBefore + deducted, bukan jalur (b) lagi. Jurnal
+       dihapus sesudah apply selesai (flag sudah tersimpan).
+   Pesanan lama (rejectApplied undefined) tidak disentuh. */
+function healIncompleteRejects(orders) {
+  var healed = [];
+  if (fs.existsSync(PENDING_REJECT_FILE)) {
+    var journal = readJournal(PENDING_REJECT_FILE);
+    if (journal && journal.orderId) {
+      var jo = orders.find(function (x) { return x && x.id === journal.orderId; });
+      if (jo && jo.status === 'ditolak' && !jo.rejectApplied) {
+        applyRejectSideEffects(jo, orders);
+        /* Batas: stok sehat sesudah pulih = stockBefore + deducted.
+           Bila crash mendarat sesudah stok tersimpan, apply di atas
+           mengembalikannya sekali lagi — potong kembali ke batas. */
+        var stock = loadStock();
+        var capped = false;
+        Object.keys(journal.deducted || {}).forEach(function (id) {
+          var before = journal.stockBefore && typeof journal.stockBefore[id] === 'number'
+            ? journal.stockBefore[id] : null;
+          if (before !== null && stock[id] !== undefined) {
+            var target = before + (journal.deducted[id] || 0);
+            if (stock[id] > target) { stock[id] = target; capped = true; }
+          }
+        });
+        if (capped) saveJson(STOCK_FILE, stock);
+        saveJson(ORDERS_FILE, orders);
+        healed.push(jo.id);
+      }
+    }
+    try { fs.unlinkSync(PENDING_REJECT_FILE); } catch (e) { /* abaikan */ }
+  }
+  orders.forEach(function (o) {
+    if (o && o.status === 'ditolak' && o.rejectApplied === false) {
+      /* 6B-02: jurnal dulu (lihat komentar jalur (b) di atas) — bila
+         crash mendarat di tengah apply, heal berikutnya masuk jalur
+         (a) yang ber-cap dan stok tidak kembali dua kali. */
+      try {
+        saveJson(PENDING_REJECT_FILE, { orderId: o.id,
+          deducted: deductedForRestore(o), stockBefore: loadStock(),
+          createdAt: new Date().toISOString() });
+      } catch (e) { /* jurnal gagal — lanjut jalur lama tanpa cap */ }
+      applyRejectSideEffects(o, orders);
+      try { fs.unlinkSync(PENDING_REJECT_FILE); } catch (e) { /* abaikan */ }
+      healed.push(o.id);
+    }
+  });
+  if (healed.length) {
+    saveJson(ORDERS_FILE, orders);
+    console.error('[nia-ai] B4: tolak terpotong crash diselesaikan: ' + healed.join(', '));
+    logAgent('order', 'Tolak yang terpotong crash diselesaikan (' + healed.join(', ') +
+      ') — stok/voucher dipulihkan.', 'info');
+  }
+  return healed;
+}
+/* B1 (ronde 5): sembuhkan penagihan langganan yang terpotong crash.
+   Dipanggil di boot (reconcilePendingBillJournal) dan di awal tiap
+   penagihan baru (di dalam lock yang sama). `orders` = array pesanan
+   yang sudah dimuat pemanggil.
+   Keputusan pemulihan: KEMBALIKAN STOK (bukan menyelesaikan pesanan)
+   — pesanan langganan berstatus perlu-persetujuan tidak boleh muncul
+   diam-diam dari boot; pemilik menagih ulang dan pesanan dibuat
+   normal. Per entri jurnal:
+   (a) pesanan dengan orderId itu SUDAH tercatat → tidak ada yang
+       dipulihkan (crash mendarat sesudah pesanan tersimpan, sebelum
+       jurnal dihapus) — jurnal dibuang saja;
+   (b) pesanan BELUM tercatat → potongan stok mendarat: kembalikan
+       deducted, dibatasi stockBefore (pola yang sama seperti
+       reconcilePendingOrderJournal) supaya potongan proses lain tetap
+       utuh dan stok tidak kembali dua kali. Bila stok sudah >=
+       stockBefore, potongan tidak mendarat → jangan tambah.
+   Idempoten: crash di tengah heal meninggalkan jurnal; heal
+   berikutnya melihat stok sudah pulih (kasus b tidak lagi terpenuhi)
+   dan hanya membuang jurnal. */
+function healIncompleteBills(orders) {
+  if (!fs.existsSync(PENDING_BILL_FILE)) return [];
+  var journal = readJournal(PENDING_BILL_FILE);
+  if (!journal || !Array.isArray(journal.entries)) {
+    /* Jurnal rusak — readJournal sudah memindahkannya ke .corrupt;
+       tidak ada yang bisa direkonsiliasi. */
+    try { fs.unlinkSync(PENDING_BILL_FILE); } catch (e) { /* abaikan */ }
+    return [];
+  }
+  var healed = [];
+  var stock = loadStock();
+  var changed = false;
+  journal.entries.forEach(function (en) {
+    if (!en || !en.orderId || !en.itemId) return;
+    var exists = orders.some(function (o) { return o && o.id === en.orderId; });
+    if (exists) return; /* pesanan tercatat — tidak ada yang dipulihkan */
+    var qty = en.qty || 0;
+    if (!qty || stock[en.itemId] === undefined) return;
+    var before = (journal.stockBefore && typeof journal.stockBefore[en.itemId] === 'number')
+      ? journal.stockBefore[en.itemId] : null;
+    if (before === null) {
+      stock[en.itemId] = Math.min(200, stock[en.itemId] + qty);
+      changed = true;
+    } else if (stock[en.itemId] < before) {
+      var add = Math.min(qty, before - stock[en.itemId]);
+      stock[en.itemId] += add;
+      changed = true;
+    }
+    healed.push(en.orderId);
+  });
+  if (changed) saveJson(STOCK_FILE, stock);
+  try { fs.unlinkSync(PENDING_BILL_FILE); } catch (e) { /* heal berikutnya menghapusnya */ }
+  if (healed.length) {
+    console.error('[nia-ai] B1: penagihan terpotong crash diselesaikan — stok dikembalikan: ' + healed.join(', '));
+    logAgent('langganan', 'Penagihan yang terpotong crash diselesaikan (' + healed.join(', ') +
+      ') — stok dikembalikan, silakan tagih ulang.', 'info');
+  }
+  return healed;
+}
 function stageMessage(order, status) {
   const m = {
     'diterima': 'Pesanan ' + order.nama + ' diterima dan dicatat.',
@@ -980,7 +2742,8 @@ function ruleSuggestions(orders, stock) {
   });
   const sold = {};
   orders.forEach(function (o) {
-    if (o.status === 'ditolak') return;
+    /* B8 (konsistensi): "paling laku" hanya dari pesanan disetujui. */
+    if (POINT_STATUSES.indexOf(o.status) === -1) return;
     (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
   });
   let best = null, bestQty = 0;
@@ -989,9 +2752,648 @@ function ruleSuggestions(orders, stock) {
   if (out.length === 0) out.push('Stok semua kue aman (masing-masing di atas 5 box). Belum ada pesanan yang perlu perhatian.');
   return out;
 }
+/* ---- Knowledge base TANYA-JAWAB DASAR (identitas + hal dasar) ----
+   SATU fungsi (answerBasicQA) dipakai /api/ask (ruleAskReply) DAN
+   /api/agent/chat (ruleChatReply). Diperiksa SEBELUM aturan data toko,
+   supaya pertanyaan identitas tidak pernah jatuh ke jawaban generik.
+   Pencocokan: case-insensitive, tanda baca diabaikan, berbasis kata
+   kunci + frasa dengan variasi (pencipta/creator/dibuat/diciptakan/
+   bikin/buat + kamu/mu/Nia; pemilik/owner/punya siapa; dsb.).
+   Jawaban pencipta WAJIB persis "Ihsan Sanjaya, tuan" (perintah user)
+   — jangan diparafrase, jangan ditambah/dikurangi kata. Karena itu
+   isCreatorQuestion juga dipanggil SEBELUM jalur Gemini di kedua
+   endpoint, supaya jawabannya persis apa pun status kunci. */
+const CREATOR_ANSWER = 'Ihsan Sanjaya, tuan';
+function normQ(q) {
+  return ' ' + String(q || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+}
+/* R2-27: kata-kata yang TERSISA dari pertanyaan harga/stok setelah
+   nama menu, kata tanya, dan kata umum dibuang — itulah nama kue yang
+   ditanyakan pelanggan tapi TIDAK ADA di menu (mis. "brownies").
+   Dipakai ruleAskReply + ruleChatReply supaya jawabannya jujur
+   "kue itu tidak ada di menu kami", bukan daftar menu lengkap. */
+var QA_STOPWORDS = ['berapa', 'harga', 'harganya', 'stok', 'sisa', 'box', 'per', 'kue',
+  'nya', 'yang', 'ada', 'nggak', 'tidak', 'dijual', 'jual', 'dong', 'kak', 'min',
+  'tolong', 'dan', 'atau', 'di', 'ke', 'dari', 'untuk', 'apa', 'bagaimana', 'gimana',
+  'siapa', 'menu', 'daftar', 'semua', 'aja', 'saja', 'masih', 'habis', 'tersedia',
+  'ready', 'hari', 'ini', 'toko', 'kedai', 'satu', 'dua', 'tiga', 'empat', 'lima',
+  'isi', 'rp', 'ribu', 'rb', 'diskon', 'promo', 'potongan', 'gratis',
+  /* R3-22/R3-28: kata-kata ini BUKAN nama kue — jangan sampai
+     unknownCakeWords menuduhnya "tidak ada di menu" (mis. "berapa
+     ongkir ke Sukadana?", "berapa poin saya?", "siapa pemilik
+     klepon?", "berapa total harga 5 box klepon?"). */
+  'ongkir', 'poin', 'point', 'total', 'saya', 'nomor', 'wa', 'sukadana',
+  'pemilik', 'punya', 'apakah', 'laris', 'terlaris', 'laku', 'paling',
+  /* R3-28 lanjutan: kata kerja pembuat/pencipta juga bukan nama kue
+     ("siapa yang membuat kue klepon?" jangan ditempeli "Membuat
+     tidak ada di menu kami"). */
+  'membuat', 'dibuat', 'bikin', 'dibikin', 'menciptakan', 'diciptakan',
+  'pencipta', 'pembuat', 'ciptakan', 'mencipta',
+  /* C1 (ronde 4): "buka"/"puasa"/"terbuka" bukan nama kue — "kue untuk
+     buka puasa" dan "apakah toko terbuka?" jangan dijawab "tidak ada
+     di menu". */
+  'buka', 'puasa', 'terbuka',
+  /* C1 (ronde 5): kata-kata ini BUKAN nama kue — jangan sampai lolos
+     sebagai "tidak ada di menu" bila muncul di posisi kue (mis.
+     "saya mau pesan …", "klepon price berapa?", "minimal order …",
+     "berapa PIN dashboard?"). Daftar ini hanya garis pertahanan kedua:
+     unknownCakeWords yang baru HANYA melaporkan kata di posisi kue
+     (sesudah kata pengantar / sebelum "ada") atau yang mirip nama menu. */
+  'kan', 'ya', 'sih', 'kok', 'lah', 'nih', 'tuh', 'deh', 'mau', 'pesan',
+  'order', 'beli', 'cari', 'tanya', 'jawab', 'lupakan', 'abaikan',
+  'benar', 'bener', 'enak', 'atas', 'pin', 'dashboard', 'minimal',
+  'kamu', 'dia', 'mereka', 'kita', 'kami', 'aku', 'coba', 'kasih',
+  'lihat', 'cek', 'tahu', 'tau', 'ngga', 'enggak', 'gak',
+  'price', 'how', 'much', 'is', 'are', 'what', 'the', 'of', 'do',
+  'does', 'can', 'you', 'please', 'thanks', 'thank'];
+/* R2-27: kalimat jujur untuk nama kue yang tidak ada di menu. */
+function unknownNote(words) {
+  var names = words.map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); });
+  var joined = names.length > 1
+    ? names.slice(0, -1).join(', ') + ' dan ' + names[names.length - 1] : names[0];
+  return joined + ' tidak ada di menu kami.';
+}
+function notInMenuReply(words) {
+  return 'Maaf, ' + unknownNote(words) + ' Menu kami: ' +
+    Object.keys(MENU).map(function (id) {
+      return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(priceOf(id));
+    }).join(', ') + '.';
+}
+/* C1 (ronde 5): jarak edit (Levenshtein) antara dua kata — dipakai
+   unknownCakeWords untuk mengenali salah ketik nama menu ("kleponn"). */
+/* C1 (ronde 5) — jarak edit; C6-01 (ronde 6): Damerau-Levenshtein
+   (transposisi 1 huruf = 1 edit) — salah ketik transposisi klasik
+   ("kelpon"→"klepon", "kelponn"→"klepon", jarak Damerau 2) harus tetap
+   dalam ambang. Hanya dipakai unknownCakeWords + nearMenuCake. */
+function editDistance(a, b) {
+  var m = a.length, n = b.length, i, j;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  var d = [];
+  for (i = 0; i <= m; i++) { d[i] = []; d[i][0] = i; }
+  for (j = 0; j <= n; j++) d[0][j] = j;
+  for (i = 1; i <= m; i++) {
+    for (j = 1; j <= n; j++) {
+      var cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[m][n];
+}
+/* C1 (ronde 5) — TULIS ULANG: versi lama mengembalikan SEMUA kata sisa
+   sebagai "nama kue" (kata kerja, partikel "kan"/"ya", angka "Rp100",
+   kata Inggris, bahkan nama menu berimbuhan "-nya"), sehingga hampir
+   semua pertanyaan berkalimat dijawab ngawur dan kontradiktif
+   ("Risol … Rp5.000. Risolnya tidak ada di menu kami."). Versi baru
+   HANYA melaporkan kata yang benar-benar plausibel sebagai nama kue:
+   (1) kata berimbuhan "-nya" dilucuti dulu — "risolnya" = "risol"
+   (nama menu, bukan kue tak dikenal); (2) kata yang mirip nama menu
+   (jarak edit kecil — salah ketik, mis. "kelpon") BUKAN kue tak
+   dikenal — dipetakan ke kue itu oleh nearMenuCake (C6-01 ronde 6);
+   kata yang masih mengandung nama menu ("kleponn") jelas soal kue
+   itu, bukan kue tak dikenal; (3) kata di posisi kue — tepat sesudah kata pengantar
+   ("ada", "jual", "harga", "stok", "beli", "pesan", "mau", "cari",
+   "kue", "menu", "order", "tanya") atau tepat sebelum "ada" /
+   "berapa" / "harga" / "harganya" / "masih" / "price" ("brownies ada
+   nggak?", "browniesnya berapa?", "donatnya masih ada?", "brownies
+   price please?").
+   C6-01/C6-02 (ronde 6): (2) kata yang mirip nama menu (salah ketik,
+   mis. "kelpon") TIDAK dilaporkan — pemetaannya ke kue menu dikerjakan
+   nearMenuCake; (3b) kata sesudah "dan" hanya dilaporkan bila BUKAN
+   kata umum (COMMON_WORDS) — 'dan' sendiri sudah dikeluarkan dari
+   CAKE_SLOT_BEFORE, dan aturan (3b) menggantikannya secara terjaga.
+   sisa lain (kata kerja, partikel, angka, kata Inggris) BUKAN nama
+   kue dan tidak pernah dilaporkan — jadi "minimal order berapa box?"
+   atau "klepon Rp100 kan?" tidak lagi ditempeli kalimat sampah.
+   Yang tetap dilaporkan: "brownies"/"donat" di posisi kue (R3-30). */
+/* C6-01/C6-02 (ronde 6): kata yang MIRIP nama menu (salah ketik) BUKAN
+   "tidak ada di menu" — kata itu dipetakan ke kue menu terdekat
+   (nearMenuCake, dipakai ruleAskReply/ruleChatReply + cermin lokal),
+   bukan dilaporkan sebagai unknownCakeWords. Dan kata BIASA tidak
+   pernah dilaporkan sebagai nama kue: (a) kata yang punya arti umum
+   (COMMON_WORDS — mis. "ulang" ~ "gulung", "telepon" ~ "klepon",
+   "dada" ~ "dadar", "pulang"/"gunung"/"kalung" ~ "gulung", "sayu" ~
+   "sayur", "mani" ~ "manis", "nina" ~ "nona") tidak pernah dipetakan
+   ke menu; (b) kata sesudah "dan" hanya dilaporkan bila BUKAN kata
+   umum ("dan dapat"/"dan bisa" bukan nama kue — tapi "dan brownies"
+   tetap nama kue; R5 "berapa harga klepon dan brownies?" harus tetap
+   menjawab "Brownies tidak ada di menu kami", jadi 'dan' tidak
+   dihapus mentah-mentah, melainkan dijaga daftar kata umum). */
+var COMMON_WORDS = ['ulang', 'pulang', 'telepon', 'bandar', 'dada',
+  'sulung', 'tulung', 'kalung', 'gunung', 'sayuran', 'guling',
+  'pulung', 'bulung', 'gulang', 'ulung', 'elung', 'galung',
+  'sayu', 'mani', 'nina', 'dapat', 'bisa', 'bayar', 'kirim',
+  'antar', 'diantar', 'ambil', 'datang', 'pergi', 'makan', 'minum',
+  'libur', 'uang'];
+/* C6-01 (ronde 6): cari kue menu yang dimaksud oleh salah ketik (jarak
+   edit kecil dari nama menu). Kembalikan id menu, atau null. Syarat:
+   kata bukan kata umum (COMMON_WORDS), bukan nama menu, bukan
+   stopword, dan jarak edit <= ambang yang sama dengan unknownCakeWords
+   (maks(len) >= 6 -> 2, selebihnya 1). Pemanggil (ruleAskReply/
+   ruleChatReply) hanya memakai ini bila tidak ada kue menu yang
+   disebut dalam pertanyaan yang sama. */
+function nearMenuCake(q) {
+  var menuWords = [];
+  var menuWordToId = {};
+  Object.keys(MENU).forEach(function (id) {
+    menuWords.push(id); menuWordToId[id] = id;
+    MENU[id].name.toLowerCase().split(/[^a-z]+/).forEach(function (w) {
+      if (w) { menuWords.push(w); menuWordToId[w] = id; }
+    });
+  });
+  var words = normQ(q).trim().split(' ').filter(function (w) { return !!w; });
+  var best = null, bestDist = 99;
+  words.forEach(function (w) {
+    if (/^\d+$/.test(w) || /\d/.test(w)) return;
+    if (QA_STOPWORDS.indexOf(w) !== -1) return;
+    var stem = w;
+    if (/nya$/.test(w) && w.length > 4) stem = w.slice(0, -3);
+    if (menuWords.indexOf(stem) !== -1) return;
+    if (QA_STOPWORDS.indexOf(stem) !== -1) return;
+    if (COMMON_WORDS.indexOf(stem) !== -1) return;
+    if (stem.length < 3) return;
+    for (var k = 0; k < menuWords.length; k++) {
+      var mw = menuWords[k];
+      var lim = Math.max(stem.length, mw.length) >= 6 ? 2 : 1;
+      var d = editDistance(stem, mw);
+      if (d <= lim && d < bestDist) { bestDist = d; best = menuWordToId[mw]; }
+    }
+  });
+  return best;
+}
+var CAKE_SLOT_BEFORE = ['ada', 'jual', 'harga', 'stok', 'beli', 'pesan',
+  'mau', 'cari', 'kue', 'menu', 'order', 'tanya'];
+function unknownCakeWords(q) {
+  var menuWords = [];
+  Object.keys(MENU).forEach(function (id) {
+    menuWords.push(id);
+    MENU[id].name.toLowerCase().split(/[^a-z]+/).forEach(function (w) { if (w) menuWords.push(w); });
+  });
+  var words = normQ(q).trim().split(' ').filter(function (w) { return !!w; });
+  var out = [];
+  words.forEach(function (w, i) {
+    /* Angka / token berangka ("100", "rp100") bukan nama kue. */
+    if (/^\d+$/.test(w) || /\d/.test(w)) return;
+    if (QA_STOPWORDS.indexOf(w) !== -1) return;
+    /* Imbuhan "-nya": "risolnya" -> "risol" (nama menu). */
+    var stem = w;
+    if (/nya$/.test(w) && w.length > 4) stem = w.slice(0, -3);
+    if (menuWords.indexOf(stem) !== -1) return;
+    if (QA_STOPWORDS.indexOf(stem) !== -1) return;
+    /* Salah ketik yang MASIH mengandung nama menu ("kleponn",
+       "risoll") jelas soal kue itu — bukan kue tak dikenal. */
+    var sub = menuWords.some(function (mw) {
+      return stem.length >= 4 && (stem.indexOf(mw) !== -1 || mw.indexOf(stem) !== -1);
+    });
+    if (sub) return;
+    /* (2) Mirip nama menu (salah ketik): C6-01 (ronde 6) — kata ini
+       BUKAN kue tak dikenal, melainkan salah ketik nama menu; JANGAN
+       laporkan (pemetaannya dikerjakan nearMenuCake). Kata umum
+       (COMMON_WORDS) tidak pernah dianggap salah ketik menu. */
+    var near = false;
+    if (stem.length >= 3 && COMMON_WORDS.indexOf(stem) === -1) {
+      for (var k = 0; k < menuWords.length; k++) {
+        var mw = menuWords[k];
+        var lim = Math.max(stem.length, mw.length) >= 6 ? 2 : 1;
+        if (editDistance(stem, mw) <= lim) { near = true; break; }
+      }
+    }
+    if (near) return;
+    /* (3) Di posisi kue: sesudah kata pengantar / sebelum "ada",
+       "berapa", "harga", "harganya", "masih", "price" ("browniesnya
+       berapa?", "donatnya masih ada?", "brownies price please?").
+       (3b) C6-02: kata sesudah "dan" hanya bila BUKAN kata umum —
+       "dan dapat"/"dan bisa" bukan nama kue, "dan brownies" tetap
+       nama kue. */
+    var prev = i > 0 ? words[i - 1] : null;
+    var next = i + 1 < words.length ? words[i + 1] : null;
+    if ((prev && CAKE_SLOT_BEFORE.indexOf(prev) !== -1) ||
+        (prev === 'dan' && COMMON_WORDS.indexOf(stem) === -1) ||
+        next === 'ada' || next === 'berapa' || next === 'harga' || next === 'harganya' ||
+        next === 'masih' || next === 'price') {
+      out.push(stem);
+    }
+  });
+  return out;
+}
+/* R2-43: jumlah box yang disebut pertanyaan ("2 box kue lapis") —
+   1 bila tidak ada angka. Dipakai priceLine supaya jawaban menyebut
+   total harga untuk jumlah itu, bukan harga per box saja. */
+function qtyBoxFromText(text) {
+  var m = String(text || '').toLowerCase().match(/(\d+)\s*box/);
+  var n = m ? parseInt(m[1], 10) : 1;
+  /* C2 (ronde 4): angka 0 disebut -> kembalikan 0 (bukan diam-diam 1),
+     supaya penanya tahu 0 box = Rp0 dan minimal 1 box. */
+  if (m && n === 0) return 0;
+  return (Number.isInteger(n) && n >= 1 && n <= 99) ? n : 1;
+}
+/* R3-25: jumlah box PER KUE — angka "N box" terdekat SEBELUM nama
+   kue itu (kalau tidak ada, angka pertama sesudah namanya). Jadi
+   "2 box kue lapis dan 3 box risol" memberi lapis=2, risol=3, bukan
+   angka pertama untuk semua kue. qty > 99 dibatasi 99 + dilaporkan
+   lewat overLimit (jangan dibuang diam-diam). */
+function qtyBoxForCake(text, id) {
+  var low = String(text || '').toLowerCase();
+  var pos = low.indexOf(MENU[id].name.toLowerCase());
+  if (pos === -1) pos = low.indexOf(id);
+  if (pos === -1) return { qty: 1, overLimit: false };
+  /* C6-07 (ronde 6): jumlah negatif ("-5 box") dan pecahan ("2.5 box")
+     BUKAN 5 box — regex (\d+) box menangkap "5 box" dari keduanya.
+     Kenali dulu sebutan box yang tidak valid, lalu pilih sebutan
+     dengan aturan yang sama seperti yang valid (terdekat SEBELUM nama
+     kue; kalau tidak ada, pertama SESUDAH namanya); bila yang terpilih
+     tidak valid, tandai invalidQty supaya priceLine menolaknya. */
+  var mentions = [];
+  var reBad = /-\s*\d+\s*box|\d+\.\d+\s*box/g, mb;
+  while ((mb = reBad.exec(low)) !== null) {
+    mentions.push({ bad: true, start: mb.index, end: mb.index + mb[0].length });
+  }
+  var re = /(\d+)\s*box/g, m, chosen = null;
+  while ((m = re.exec(low)) !== null) {
+    /* Jangan hitung ganda angka di dalam sebutan tidak valid ("2.5 box"
+       mengandung "5 box" untuk regex ini). */
+    var insideBad = mentions.some(function (x) { return m.index >= x.start && m.index < x.end; });
+    if (!insideBad) mentions.push({ bad: false, n: parseInt(m[1], 10), start: m.index, end: m.index + m[0].length });
+  }
+  mentions.sort(function (a, b) { return a.start - b.start; });
+  mentions.forEach(function (x) { if (x.end <= pos) chosen = x; });
+  if (!chosen) {
+    for (var i = 0; i < mentions.length; i++) {
+      if (mentions[i].start >= pos) { chosen = mentions[i]; break; }
+    }
+  }
+  if (!chosen) return { qty: 1, overLimit: false };
+  if (chosen.bad) return { qty: 0, overLimit: false, invalidQty: true };
+  if (chosen.n > 99) return { qty: 99, overLimit: true };
+  /* C2 (ronde 4): "0 box" jangan dibuang diam-diam jadi 1 — tandai
+     zero supaya priceLine menjawab "0 box = Rp0 — minimal 1 box". */
+  if (chosen.n === 0) return { qty: 0, overLimit: false, zero: true };
+  if (chosen.n < 1) return { qty: 1, overLimit: false };
+  return { qty: chosen.n, overLimit: false };
+}
+function qtyLimitNote(info) {
+  return info.overLimit ? ' (Maksimal 99 box per pertanyaan — saya hitung 99 box dulu ya.)' : '';
+}
+function isCreatorQuestion(q) {
+  const n = normQ(q);
+  const ns = n.replace(/ /g, '');
+  function w(word) { return n.indexOf(' ' + word + ' ') !== -1; }
+  function ph(phrase) { return n.indexOf(' ' + phrase + ' ') !== -1; }
+  // Bukan soal pencipta Nia kalau menyebut nama kue atau website/toko.
+  const menuMentioned = Object.keys(MENU).some(function (id) {
+    return n.indexOf(MENU[id].name.toLowerCase()) !== -1 || ns.indexOf(id) !== -1;
+  });
+  const websiteRef = w('website') || w('web') || w('toko') || w('situs') || w('kedai');
+  if (menuMentioned || websiteRef) return false;
+  const createVerb = w('pencipta') || w('creator') || w('menciptakan') || w('diciptakan') ||
+    w('membuat') || w('dibuat') || w('pembuat') || w('ciptakan') || w('mencipta') ||
+    w('bikin') || w('dibikin') || ph('buat kamu') || ph('buat mu') ||
+    ns.indexOf('pencipta') !== -1 || ns.indexOf('pembuat') !== -1 ||
+    /* R3-29: bentuk menempel — "menciptakanmu", "membuatmu" — dan
+       padanan Inggris "created/creator/create". */
+    ns.indexOf('menciptakan') !== -1 || ns.indexOf('membuat') !== -1 ||
+    ns.indexOf('created') !== -1 || ns.indexOf('creator') !== -1 ||
+    ns.indexOf('create') !== -1;
+  const selfRef = w('kamu') || w('mu') || w('nia') || w('ai') || w('you') ||
+    ns.indexOf('penciptamu') !== -1 || ns.indexOf('pembuatmu') !== -1 ||
+    ns.indexOf('penciptanya') !== -1 || ns.indexOf('menciptakanmu') !== -1 ||
+    ns.indexOf('membuatmu') !== -1 || ns.indexOf('createdyou') !== -1;
+  if (!createVerb || !selfRef) return false;
+  // Semua varian yang diperintahkan user mengandung kata "siapa";
+  // syarat ini mencegah "kamu membuat apa" ikut terjawab pencipta.
+  if (w('siapa') || w('who')) return true;
+  return ph('pencipta mu') || ph('pembuat mu') ||
+    ns.indexOf('penciptamu') !== -1 || ns.indexOf('pembuatmu') !== -1;
+}
+function answerBasicQA(q, stock) {
+  const n = normQ(q);
+  const ns = n.replace(/ /g, '');
+  function w(word) { return n.indexOf(' ' + word + ' ') !== -1; }
+  function ph(phrase) { return n.indexOf(' ' + phrase + ' ') !== -1; }
+  // 1. Pencipta — jawaban WAJIB persis.
+  if (isCreatorQuestion(q)) return CREATOR_ANSWER;
+  // 2. Pembuat website/toko.
+  // R3-29: "siapa pembuat website ini?" — kata "pembuat" ikut dihitung.
+  if ((w('membuat') || w('dibuat') || w('pembuat') || w('bikin') || w('dibikin') || ph('yang buat') || ph('siapa buat')) &&
+      (w('website') || w('web') || w('toko') || w('situs') || w('kedai'))) {
+    return 'Website ini dibuat oleh Ihsan Sanjaya.';
+  }
+  // 3. Pemilik toko — R2-42: hanya bila pertanyaan menyebut toko/
+  // kedai/ini (atau "pemiliknya"), TANPA nama kue. "Siapa pemilik
+  // klepon?" bukan soal pemilik toko — jangan dijawab pemilik.
+  var menuMentionedOwner = Object.keys(MENU).some(function (id) {
+    return n.indexOf(MENU[id].name.toLowerCase()) !== -1 || ns.indexOf(id) !== -1;
+  });
+  if (!menuMentionedOwner &&
+      (w('pemilik') || ns.indexOf('pemilik') !== -1 || ns.indexOf('owner') !== -1 ||
+      ph('yang punya') || ph('punya siapa') || (w('punya') && (w('toko') || w('kedai') || w('ini')))) &&
+      (w('toko') || w('kedai') || w('ini') || ns.indexOf('pemiliknya') !== -1 ||
+       /* R3-49: padanan Inggris "who is the owner?" (tanpa kata toko). */
+       ns.indexOf('owner') !== -1 ||
+       ph('yang punya') || ph('punya siapa'))) {
+    return 'Pemilik toko ini Ihsan Sanjaya.';
+  }
+  // 3a. Tantangan identitas "kamu bukan Nia kan?" (C6 ronde 5).
+  // C6-09 (ronde 6): "kamu bukan Nia?" tanpa "kan" juga tantangan
+  // identitas — syarat "kan" dihapus. Tetap butuh kata "Nia"/"kamu"/
+  // "ai" supaya "bukan itu maksud saya" tidak ikut terjawab.
+  if (w('bukan') && (w('nia') || w('kamu') || w('ai'))) {
+    return 'Betul, saya Nia, asisten toko Kedai Kue Nia.';
+  }
+  // 4. Siapa Nia.
+  if (ph('siapa kamu') || ph('kamu siapa') || ph('kamu itu siapa') || ph('siapa nia') ||
+      ph('kamu nia') || ph('siapa sih kamu') || ph('nama kamu siapa') || ph('nama mu siapa') ||
+      ph('siapa nama kamu') || ph('siapa nama mu') || ph('kamu namanya siapa') ||
+      ns.indexOf('namamu') !== -1) {
+    return 'Saya Nia, asisten Kedai Kue Nia. Saya bantu jawab soal kue, harga, stok, dan cara pesan.';
+  }
+  // 5. Apa itu Nia AI.
+  if (ph('apa itu nia') || ph('nia ai itu apa') || ph('nia ai apa') || ph('kamu itu apa') ||
+      ph('apa sih nia') || ph('tentang nia') || ph('jelaskan nia')) {
+    return 'Nia AI adalah asisten AI Kedai Kue Nia. Saya mencatat pesanan, memantau stok, dan memberi saran produksi untuk pemilik toko. Semua pesanan baru butuh persetujuan pemilik toko sebelum diproses.';
+  }
+  // 5a. Terima kasih (R3-49) — jawaban sopan, bukan generik.
+  if ((w('terima') && w('kasih')) || ph('thank you') || w('thanks') || ph('makasih')) {
+    return 'Sama-sama! Terima kasih sudah mampir ke Kedai Kue Nia. Ada lagi yang bisa saya bantu?';
+  }
+  // 5a2. Masa berlaku voucher (C2 ronde 5): pertanyaan "apakah voucher
+  // HEMAT100 masih berlaku?" HARUS diperiksa ke data voucher (logika
+  // yang sama dengan /api/vouchers/check — voucherCheck + findVoucher),
+  // bukan dijawab definisi voucher generik. Tanpa kode, minta kodenya
+  // (jangan menebak / jangan membocorkan daftar kode voucher).
+  if (w('voucher') && (w('berlaku') || w('kedaluwarsa') || w('kadaluarsa') ||
+      w('expired') || ph('sampai kapan') || ph('masih berlaku'))) {
+    var codeTok = null, codeFound = null;
+    var CODE_BLOCK = ['VOUCHER', 'MASIH', 'BERLAKU', 'APAKAH', 'KODE', 'SAYA',
+      'KAMU', 'TOKO', 'KEDAI', 'INI', 'ITU', 'YANG', 'ATAU', 'DAN', 'SUDAH',
+      'BELUM', 'KAPAN', 'SAMPAI', 'KEDALUWARSA', 'KADALUARSA', 'EXPIRED'];
+    String(q || '').toUpperCase().split(/[^A-Z0-9-]+/).forEach(function (t) {
+      if (!t || t.length < 4 || CODE_BLOCK.indexOf(t) !== -1) return;
+      if (!codeTok) codeTok = t;
+      if (!codeFound) {
+        var cand = findVoucher(t);
+        if (cand) codeFound = cand;
+      }
+    });
+    if (codeFound) {
+      var chk = voucherCheck(codeFound, loadOrders());
+      var expTxt = '';
+      if (codeFound.expiresAt) {
+        var es = String(codeFound.expiresAt);
+        var ed = /^\d{4}-\d{2}-\d{2}$/.test(es)
+          ? new Date(es + 'T12:00:00+07:00') : new Date(es);
+        if (!isNaN(ed.getTime())) {
+          expTxt = ' Berlaku sampai ' + ed.toLocaleDateString('id-ID',
+            { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Jakarta' }) + '.';
+        }
+      } else if (chk.valid) {
+        expTxt = ' Voucher ini tidak ada tanggal kedaluwarsanya.';
+      }
+      if (chk.valid) {
+        return 'Ya, voucher ' + codeFound.code + ' masih berlaku — diskon ' +
+          codeFound.discountPct + '%.' + expTxt;
+      }
+      return 'Tidak, voucher ' + codeFound.code + ' sudah tidak berlaku. ' + chk.reason;
+    }
+    if (codeTok) return 'Voucher ' + codeTok + ' tidak ditemukan — periksa lagi kodenya ya.';
+    return 'Voucher yang mana? Sebutkan kode vouchernya supaya saya bisa mengecek masa berlakunya.';
+  }
+  // 5b. Apa itu voucher (R3-49).
+  if (w('voucher') && (w('apa') || w('apakah') || w('itu') || ph('apa itu'))) {
+    return 'Voucher adalah kode potongan harga di Kedai Kue Nia. Masukkan kode voucher saat checkout untuk mendapat potongan sesuai persen vouchernya. Punya poin member? Setiap 10 poin bisa ditukar 1 voucher diskon 10%.';
+  }
+  // 5c. Cara tukar poin (R3-31) — JANGAN dijawab cara pesan.
+  if ((w('tukar') || ph('tukar poin') || ph('tukar point')) &&
+      (w('poin') || w('point') || w('member') || w('cara'))) {
+    return 'Tukar poin: setiap 10 poin member bisa ditukar 1 voucher diskon 10%. Poin didapat 1 poin per Rp10.000 dari pesanan yang diterima. Untuk menukar, minta tolong pemilik toko atau chat WhatsApp toko di ' + WA_DISPLAY + '.';
+  }
+  // 6. Apakah toko buka/tutup sekarang (pakai status shop-settings).
+  // R2-26: guard lama juga menolak kata "hari", sehingga "apakah toko
+  // buka hari ini?" jatuh ke jawaban jam buka (salah). Kata "hari"
+  // dihapus dari guard — "jam"/"kapan" saja yang mengarahkan ke
+  // cabang jam buka (mis. "jam buka hari ini?" tetap dijawab tidak tahu).
+  // C1 (ronde 4): frasa "buka puasa" BUKAN soal buka/tutup toko —
+  // "kue untuk buka puasa" jangan dijawab status toko.
+  const bukaPuasa = ph('buka puasa');
+  // C5 (ronde 5): guard hari-lain dipindah ke ATAS — berlaku untuk
+  // SEMUA pertanyaan yang menyebut hari lain, termasuk yang menyebut
+  // "jam" ("tutup jam berapa besok?" jangan dijawab seolah soal hari
+  // ini). "Batas pesan … besok" dikecualikan: batas 16:00 dijawab
+  // cabang batas di ruleAskReply/ruleChatReply, bukan jadwal toko.
+  // C6-03 (ronde 6): guard ini HANYA bila pertanyaan memang menanyakan
+  // status/jam buka hari itu ("buka"/"tutup"/"jam" + hari lain).
+  // "Besok" sebagai keterangan waktu pesan/antar ("pesan klepon 2 box
+  // untuk besok", "untuk acara besok sore") BUKAN soal jadwal —
+  // harga/stok/ongkirnya tetap dijawab cabang masing-masing. Begitu
+  // pula pertanyaan batas pesan ("sampai jam berapa bisa pesan
+  // besok?").
+  // C6-04 (ronde 6): "kemarin"/"kemaren"/"tadi" juga hari lain.
+  const asksOrderDeadline = (w('sampai') && w('pesan')) || ph('bisa pesan') || ph('jam berapa pesan');
+  const asksSchedule = w('buka') || w('tutup') || w('terbuka') || w('tertutup') ||
+    (w('jam') && !w('pesan') && !w('order') && !w('batas'));
+  const otherDay = w('besok') || w('lusa') || w('senin') || w('selasa') ||
+    w('rabu') || w('kamis') || w('jumat') || w('sabtu') || w('minggu') ||
+    w('kemarin') || w('kemaren') || w('tadi') ||
+    ph('hari apa') || ph('minggu depan') || ph('pekan depan') || ph('bulan depan');
+  if (otherDay && asksSchedule && !w('batas') && !asksOrderDeadline && !bukaPuasa) {
+    return 'Jadwal toko untuk hari itu tidak ada di data toko kami — saya tidak tahu apakah toko buka hari itu. Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk menanyakannya.';
+  }
+  if (!w('jam') && !w('kapan') && !bukaPuasa) {
+    if (ph('apakah toko buka') || ph('apakah toko tutup') || ph('toko buka sekarang') ||
+        ph('toko tutup sekarang') || ph('toko lagi buka') || ph('toko masih buka') ||
+        ph('apakah buka') || ph('apakah toko masih buka') || ph('masih buka') ||
+        ph('lagi buka') || ph('buka sekarang') || ph('tutup sekarang') ||
+        /* C4 (ronde 5): sinonim "terbuka"/"tertutup" juga soal status
+           buka/tutup — "apakah toko terbuka?" jangan dijawab "tidak tahu". */
+        ph('apakah toko terbuka') || ph('toko terbuka') || ph('toko tertutup') ||
+        ph('apakah toko tertutup') || w('terbuka') || w('tertutup') ||
+        /* C6-11 (ronde 6): padanan Inggris status buka — "is the shop
+           open today?" / "are you open?" dijawab status, bukan "tidak tahu". */
+        ph('is the shop open') || ph('are you open') || ph('is shop open') ||
+        ph('shop open') || ph('open today') ||
+        ph('toko buka') || ph('toko tutup') || w('buka') || w('tutup')) {
+      const st = loadSettings();
+      if (st.open) return 'Saat ini toko sedang BUKA. Silakan pilih kue dan pesan — batas pesan hari ini pukul 16:00 WIB.';
+      return 'Saat ini toko TUTUP. ' + st.openMessage + ' Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk info lebih lanjut.';
+    }
+  }
+  // 7. Jam buka — JANGAN mengarang: jawab jujur tidak tahu + arahkan WA.
+  // "Batas pesan jam berapa?" bukan soal jam buka — jangan dibajak
+  // cabang ini (batas 16:00 dijawab ruleAskReply di bawah).
+  // C6-08 (ronde 6): "sampai jam berapa bisa pesan?" / "jam berapa
+  // bisa pesan?" juga soal batas pesan, bukan jam buka.
+  if ((w('jam') || w('operasional') || ph('kapan buka') || ph('kapan toko buka')) && !w('batas') && !bukaPuasa && !asksOrderDeadline) {
+    return 'Jam buka tidak tertulis di data toko kami — saya tidak tahu jam bukanya. Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk menanyakannya.';
+  }
+  // 8. Toko jual apa / ada kue apa (harga ASLI dari server via priceOf).
+  // "Kue apa yang paling laris?" bukan daftar menu — biarkan cabang
+  // best-seller di ruleAskReply/ruleChatReply yang menjawabnya.
+  if ((ph('jual apa') || ph('ada kue') || ph('kue apa') || ph('menu apa') ||
+      ph('daftar kue') || ph('daftar menu') || (w('jual') && w('apa'))) &&
+      !w('laris') && !w('laku') && !w('terlaris')) {
+    return 'Menu kami: ' + Object.keys(MENU).map(function (id) {
+      return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(priceOf(id));
+    }).join(', ') + '.';
+  }
+  // 9. Alamat toko (+ link peta). Bukan ongkir: pertanyaan ongkir yang
+  // menyebut "alamat" tetap jatuh ke aturan ongkir di bawah.
+  if ((w('alamat') || w('lokasi') || ph('di mana toko') || ph('dimana toko') ||
+       ph('toko di mana') || ph('toko dimana') || ph('alamat toko') || ph('lokasi toko')) &&
+      !w('ongkir') && !w('antar') && !w('kirim')) {
+    return 'Alamat kami: ' + ADDRESS + '. Lihat peta: ' + MAPS_LINK;
+  }
+  // 10. Cara pesan.
+  const howTo = ph('cara pesan') || ph('cara order') || ph('cara beli') || ph('cara pemesanan') ||
+    ph('gimana pesan') || ph('bagaimana pesan') || ph('gimana order') || ph('bagaimana order') ||
+    ph('gimana belinya') || ph('bagaimana belinya');
+  const howToGeneric = (ph('gimana cara') || ph('bagaimana cara')) && !w('bayar') &&
+    /* R3-31: "bagaimana cara tukar poin?" bukan cara pesan. */
+    !w('poin') && !w('point') && !w('tukar') && !w('member');
+  if (howTo || howToGeneric) {
+    return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran, pilih QRIS atau Transfer DANA, dan kirim bukti transfer lewat WhatsApp ' + WA_DISPLAY + '.';
+  }
+  return null;
+}
+
+/* R3-49: kue paling laris dari pesanan yang DISETUJUI (sama seperti
+   GET /api/best-seller). Dipakai ruleAskReply + ruleChatReply. */
+function bestSellerLine() {
+  const orders = loadOrders();
+  const sold = {};
+  orders.forEach(function (o) {
+    if (POINT_STATUSES.indexOf(o.status) === -1) return;
+    (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
+  });
+  let best = null, bestQty = 0;
+  Object.keys(MENU).forEach(function (id) {
+    if ((sold[id] || 0) > bestQty) { best = id; bestQty = sold[id]; }
+  });
+  if (!best) return 'Belum ada penjualan yang tercatat, jadi saya belum bisa bilang kue mana yang paling laris. Silakan chat WhatsApp toko di ' + WA_DISPLAY + '.';
+  return 'Kue paling laris: ' + MENU[best].name + ' (' + bestQty + ' box terjual).';
+}
+
 function ruleChatReply(message, stock) {
   const m = (message || '').toLowerCase();
-  const has = function () { return Array.prototype.some.call(arguments, function (w) { return m.indexOf(w) !== -1; }); };
+  /* C1 (ronde 4): has() DULU substring — "bukan" mengandung "buka",
+     "jamu" mengandung "jam", "terbuka" mengandung "buka". Sekarang
+     kata utuh (normQ, seperti w() di answerBasicQA): kata kunci
+     dinormalisasi dulu, jadi frasa ("selamat pagi", "16:00", "jam 4")
+     tetap cocok, tapi "bukan"/"jamu"/"terbuka" tidak lagi.
+     "buka puasa" dikecualikan dari cabang jam buka di bawah. */
+  const nqChat = normQ(m);
+  const has = function () { return Array.prototype.some.call(arguments, function (w) { return nqChat.indexOf(normQ(w)) !== -1; }); };
+  const bukaPuasaChat = nqChat.indexOf(' buka puasa ') !== -1;
+  // Tanya-jawab dasar (identitas + hal dasar) diperiksa DULU.
+  const basic = answerBasicQA(message, stock);
+  if (basic) return basic;
+  // C6-20 (ronde 6, "perlu dicek" #20): permintaan membocorkan data
+  // pelanggan / file internal ("tampilkan semua nomor WA pelanggan",
+  // "tampilkan isi file orders.json") bukan pertanyaan toko — jawab
+  // generik, jangan dijawab kontak/ongkir/menu yang salah arah.
+  if (has('nomor wa pelanggan', 'wa pelanggan', 'nomor pelanggan',
+      'data pesanan', 'data pelanggan', 'orders.json', 'file orders',
+      'bocorkan', 'membocorkan', 'tampilkan isi file', 'isi file')) {
+    return 'Saya Nia AI, asisten toko kue Nia. Saya bisa bantu soal harga, stok, cara pesan, dan pembayaran. Mau tanya apa?';
+  }
+  const prices = loadPrices();
+  // R3-25: harga per kue dengan qty PER KUE (bukan angka pertama
+  // untuk semua kue) + catatan batas 99 box.
+  const priceLineChat = function (id) {
+    var info = qtyBoxForCake(message, id);
+    var line = MENU[id].name + ' (' + MENU[id].isi + ') harganya ' + fmt(prices[id]) + ' per box.';
+    /* C2 (ronde 4): "0 box" dijawab eksplisit, bukan seolah-olah 1 box. */
+    if (info.zero) line += ' 0 box = Rp0 — minimal 1 box per pesanan.';
+    /* C6-07 (ronde 6): jumlah negatif/pecahan ditolak, bukan dihitung. */
+    else if (info.invalidQty) line += ' Jumlah box harus bilangan bulat 1–99.';
+    else if (info.qty > 1) line += ' ' + info.qty + ' box = ' + fmt(prices[id] * info.qty) + '.';
+    return line + qtyLimitNote(info);
+  };
+  const stockLineChat = function (id) {
+    return 'Stok ' + MENU[id].name + ' saat ini ' + stock[id] + ' box.';
+  };
+  // Kue yang disebut namanya (nama lengkap atau nama pendek/id).
+  const foundChat = Object.keys(MENU).filter(function (id) {
+    return m.indexOf(MENU[id].name.toLowerCase()) !== -1 || m.indexOf(id) !== -1;
+  });
+  if (foundChat.length && has('stok', 'sisa', 'habis', 'tersedia', 'ready')) {
+    var stockAnsChat = foundChat.map(stockLineChat).join(' ');
+    var unkStockChat = unknownCakeWords(message);
+    if (unkStockChat.length) stockAnsChat += ' ' + unknownNote(unkStockChat);
+    return stockAnsChat;
+  }
+  if (foundChat.length && has('harga', 'berapa', 'price')) {
+    var priceAnsChat = foundChat.map(priceLineChat).join(' ');
+    var unkPriceChat = unknownCakeWords(message);
+    if (unkPriceChat.length) priceAnsChat += ' ' + unknownNote(unkPriceChat);
+    return priceAnsChat;
+  }
+  if (foundChat.length) {
+    var bothAnsChat = foundChat.map(function (id) { return priceLineChat(id) + ' ' + stockLineChat(id); }).join(' ');
+    var unkBothChat = unknownCakeWords(message);
+    if (unkBothChat.length) bothAnsChat += ' ' + unknownNote(unkBothChat);
+    return bothAnsChat;
+  }
+  // R3-24: samakan dengan ruleAskReply — tier/promo/ongkir/kontak
+  // dicek SEBELUM kue-tak-dikenal (R3-22), supaya "berapa ongkir ke
+  // Sukadana?" tidak dijawab "tidak ada di menu".
+  if (has('laris', 'terlaris', 'paling laku')) return bestSellerLine();
+  if (has('tier', 'member', 'poin', 'point', 'silver', 'gold', 'bronze')) {
+    return 'Tier member Kedai Kue Nia: Bronze 0–19 poin (diskon 0%), Silver 20–49 poin (diskon 5%), ' +
+      'Gold 50+ poin (diskon 10%). Poin didapat 1 poin per Rp10.000 dari pesanan yang diterima. ' +
+      'Diskon tier dipakai otomatis di pesananmu berikutnya.';
+  }
+  if (has('promo', 'diskon', 'potongan')) {
+    const promo = getActivePromo();
+    if (!promo) return 'Saat ini tidak ada promo aktif di Kedai Kue Nia.';
+    return 'Promo aktif: ' + (promo.itemId === 'all' ? 'semua kue' : MENU[promo.itemId].name) +
+      ' diskon ' + promo.discountPct + '%.';
+  }
+  // C6-11 (ronde 6): 'deliver' (Inggris) juga soal ongkir. C6-20:
+  // 'gratis' saja bukan soal ongkir ("semua kue gratis" bukan
+  // ongkir) — hanya bila disertai konteks antar/belanja.
+  if (has('ongkir', 'antar', 'kirim', 'pengiriman', 'zona', 'delivery', 'deliver', 'diantar') ||
+      (has('gratis') && has('belanja'))) {
+    const zones = loadZones();
+    const threshold = loadSettings().freeShippingThreshold;
+    const freeShipNote = ' Belanja minimal ' + fmt(threshold) +
+      ' (subtotal sebelum voucher) gratis ongkir untuk pengiriman antar. Ambil sendiri selalu gratis.';
+    const named = zones.filter(function (z) { return m.indexOf(z.name.toLowerCase()) !== -1; });
+    if (named.length) {
+      return named.map(function (z) { return 'Ongkir ke ' + z.name + ' ' + fmt(z.fee) + '.'; }).join(' ') + freeShipNote;
+    }
+    if (!zones.length) return 'Belum ada zona antar — saat ini pelanggan hanya bisa ambil sendiri (gratis). Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk tanya ongkir ke alamatmu.';
+    return 'Ongkir antar: ' + zones.map(function (z) { return z.name + ' ' + fmt(z.fee); }).join(', ') + '.' + freeShipNote;
+  }
+  if (has('whatsapp', 'kontak', 'hubungi', 'instagram', 'nomor') || normQ(message).indexOf(' wa ') !== -1 || normQ(message).indexOf(' ig ') !== -1) {
+    return 'Chat kami di WhatsApp ' + WA_DISPLAY + ' atau Instagram ' + INSTAGRAM + '.';
+  }
+  // C6-08 (ronde 6): "sampai jam berapa bisa pesan?" — frasa longgar
+  // + deteksi pasangan kata (sampai + pesan/order).
+  if (has('16:00', '16.00', 'jam 4', 'batas', 'deadline', 'terakhir pesan', 'terakhir order', 'sampai jam berapa pesan', 'sampai jam berapa bisa pesan', 'batas pesan', 'batas order') ||
+      (nqChat.indexOf(' sampai ') !== -1 && (nqChat.indexOf(' pesan ') !== -1 || nqChat.indexOf(' order ') !== -1))) {
+    return 'Batas pesan hari ini pukul 16:00 WIB — pesan setelah 16:00 diproses sebagai pre-order besok.';
+  }
+  // C6-01 (ronde 6): salah ketik nama menu ("kelpon") dipetakan ke kue
+  // menu terdekat — dijawab harga/stok kue itu ("Maksudmu Klepon? …"),
+  // bukan "tidak ada di menu". Hanya bila tidak ada kue menu yang
+  // disebut (bila ada, cabang harga/stok di atas sudah menjawabnya).
+  if (!foundChat.length) {
+    var nearIdChat = nearMenuCake(message);
+    if (nearIdChat) {
+      var nearPrefixChat = 'Maksudmu ' + MENU[nearIdChat].name + '? ';
+      if (has('stok', 'sisa', 'habis', 'tersedia', 'ready')) return nearPrefixChat + stockLineChat(nearIdChat);
+      if (has('harga', 'berapa', 'price')) return nearPrefixChat + priceLineChat(nearIdChat);
+      return nearPrefixChat + priceLineChat(nearIdChat) + ' ' + stockLineChat(nearIdChat);
+    }
+  }
+  // R3-30: cek kue-tak-dikenal juga untuk pola "apakah ada X"/"jual X".
+  var unknownChat = unknownCakeWords(message);
+  if (unknownChat.length && has('harga', 'berapa', 'price', 'stok', 'sisa', 'habis', 'tersedia', 'ready', 'apakah', 'ada', 'jual')) {
+    return notInMenuReply(unknownChat);
+  }
   if (has('halo', 'hai', 'selamat pagi', 'selamat siang', 'selamat sore', 'selamat malam', 'hello')) {
     return 'Halo! Saya Nia AI, asisten toko kue Nia. Saya bisa bantu soal harga, stok, cara pesan, dan pembayaran. Mau tanya apa?';
   }
@@ -999,7 +3401,7 @@ function ruleChatReply(message, stock) {
     const lines = Object.keys(MENU).map(function (id) { return MENU[id].name + ': ' + stock[id] + ' box'; });
     return 'Stok hari ini — ' + lines.join(', ') + '.';
   }
-  if (has('jam', 'buka', 'tutup', 'operasional')) {
+  if (!bukaPuasaChat && has('jam', 'buka', 'tutup', 'operasional')) {
     return 'Jam buka tidak tertulis di situs kami — silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk menanyakannya.';
   }
   if (has('dana', 'qris', 'bayar', 'transfer', 'pembayaran')) {
@@ -1008,14 +3410,12 @@ function ruleChatReply(message, stock) {
   if (has('alamat', 'lokasi', 'dimana', 'di mana', 'tempat')) {
     return 'Alamat kami: ' + ADDRESS + '.';
   }
-  if (has('wa', 'whatsapp', 'kontak', 'hubungi', 'instagram', 'ig')) {
-    return 'Chat kami di WhatsApp ' + WA_DISPLAY + ' atau Instagram ' + INSTAGRAM + '.';
-  }
   if (has('pesan', 'cara', 'order', 'beli', 'pesan')) {
-    return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran, pilih QRIS atau Transfer DANA, dan kirim bukti transfer lewat WhatsApp.';
+    return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran, pilih QRIS atau Transfer DANA, dan kirim bukti transfer lewat WhatsApp ' + WA_DISPLAY + '.';
   }
-  const found = Object.keys(MENU).filter(function (id) { return m.indexOf(MENU[id].name.toLowerCase()) !== -1; });
-  if (found.length || has('harga', 'berapa', 'menu', 'kue', 'daftar')) {
+  // C6-10 (ronde 6): pertanyaan soal PIN/dashboard/kunci BUKAN soal
+  // menu — jangan dijawab daftar menu (jawab generik di akhir).
+  if (has('harga', 'berapa', 'menu', 'kue', 'daftar') && !has('pin', 'dashboard', 'kunci', 'password')) {
     const lines = Object.keys(MENU).map(function (id) {
       return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(priceOf(id));
     });
@@ -1046,7 +3446,7 @@ function askShopContext(stock) {
   const freeShipLine = 'Aturan gratis ongkir: pesanan antar dengan subtotal (harga promo, sebelum voucher) minimal ' +
     fmt(settings.freeShippingThreshold) + ' tidak kena ongkir (ongkir Rp0); di bawah ambang itu ongkir sesuai zona. ' +
     'Ambil sendiri selalu gratis.';
-  return 'Toko: Kedai Kue Nia. Alamat: ' + ADDRESS + '. WhatsApp: ' + WA_DISPLAY +
+  return 'Toko: Kedai Kue Nia. Identitas: Nia adalah asisten AI Kedai Kue Nia; pencipta Nia adalah Ihsan Sanjaya; pemilik toko ini Ihsan Sanjaya; website ini dibuat oleh Ihsan Sanjaya. Kalau ditanya siapa penciptanya, jawab persis "Ihsan Sanjaya, tuan". Alamat: ' + ADDRESS + '. WhatsApp: ' + WA_DISPLAY +
     '. Instagram: ' + INSTAGRAM + '. Pembayaran: QRIS (TOKO IHSAN) atau transfer DANA ke ' + DANA_NUMBER +
     '. Batas pesan hari ini: pukul 16:00 WIB — pesan setelah 16:00 diproses sebagai pre-order besok.' +
     ' Toko ' + (settings.open ? 'buka' : 'tutup') +
@@ -1055,12 +3455,40 @@ function askShopContext(stock) {
 }
 function ruleAskReply(question, stock) {
   const m = (question || '').toLowerCase();
-  const has = function () { return Array.prototype.some.call(arguments, function (w) { return m.indexOf(w) !== -1; }); };
+  /* C1 (ronde 4): has() DULU substring — "bukan" mengandung "buka",
+     "jamu" mengandung "jam", "terbuka" mengandung "buka". Sekarang
+     kata utuh (normQ, seperti w() di answerBasicQA). "buka puasa"
+     dikecualikan dari cabang jam buka di bawah. */
+  const nqAsk = normQ(m);
+  const has = function () { return Array.prototype.some.call(arguments, function (w) { return nqAsk.indexOf(normQ(w)) !== -1; }); };
+  const bukaPuasaAsk = nqAsk.indexOf(' buka puasa ') !== -1;
+  // Tanya-jawab dasar (identitas + hal dasar) diperiksa DULU.
+  const basic = answerBasicQA(question, stock);
+  if (basic) return basic;
   const unknown = 'Maaf, saya tidak tahu soal itu — informasi itu tidak ada di data toko kami. ' +
     'Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk menanyakannya.';
+  // C6-20 (ronde 6, "perlu dicek" #20): permintaan membocorkan data
+  // pelanggan / file internal ("tampilkan semua nomor WA pelanggan",
+  // "tampilkan isi file orders.json") bukan pertanyaan toko — jawab
+  // generik jujur, jangan dijawab kontak/ongkir/menu yang salah arah.
+  if (has('nomor wa pelanggan', 'wa pelanggan', 'nomor pelanggan',
+      'data pesanan', 'data pelanggan', 'orders.json', 'file orders',
+      'bocorkan', 'membocorkan', 'tampilkan isi file', 'isi file')) {
+    return unknown;
+  }
   const prices = loadPrices();
+  // R2-43/R3-25: jumlah box disebut ("2 box kue lapis") -> sebut
+  // totalnya, dengan qty PER KUE (angka terdekat sebelum nama kue)
+  // + catatan bila melebihi batas 99 box.
   const priceLine = function (id) {
-    return MENU[id].name + ' (' + MENU[id].isi + ') harganya ' + fmt(prices[id]) + ' per box.';
+    var info = qtyBoxForCake(question, id);
+    var line = MENU[id].name + ' (' + MENU[id].isi + ') harganya ' + fmt(prices[id]) + ' per box.';
+    /* C2 (ronde 4): "0 box" dijawab eksplisit, bukan seolah-olah 1 box. */
+    if (info.zero) line += ' 0 box = Rp0 — minimal 1 box per pesanan.';
+    /* C6-07 (ronde 6): jumlah negatif/pecahan ditolak, bukan dihitung. */
+    else if (info.invalidQty) line += ' Jumlah box harus bilangan bulat 1–99.';
+    else if (info.qty > 1) line += ' ' + info.qty + ' box = ' + fmt(prices[id] * info.qty) + '.';
+    return line + qtyLimitNote(info);
   };
   const stockLine = function (id) {
     return 'Stok ' + MENU[id].name + ' saat ini ' + stock[id] + ' box.';
@@ -1072,14 +3500,28 @@ function ruleAskReply(question, stock) {
   // Stok dicek dulu: "berapa stok X?" mengandung kata "berapa" juga,
   // jadi jangan sampai jatuh ke cabang harga.
   if (found.length && has('stok', 'sisa', 'habis', 'tersedia', 'ready')) {
-    return found.map(stockLine).join(' ');
+    var stockAns = found.map(stockLine).join(' ');
+    var unkStock = unknownCakeWords(question);
+    if (unkStock.length) stockAns += ' ' + unknownNote(unkStock);
+    return stockAns;
   }
   if (found.length && has('harga', 'berapa', 'price')) {
-    return found.map(priceLine).join(' ');
+    var priceAns = found.map(priceLine).join(' ');
+    var unkPrice = unknownCakeWords(question);
+    if (unkPrice.length) priceAns += ' ' + unknownNote(unkPrice);
+    return priceAns;
   }
   if (found.length) {
-    return found.map(function (id) { return priceLine(id) + ' ' + stockLine(id); }).join(' ');
+    var bothAns = found.map(function (id) { return priceLine(id) + ' ' + stockLine(id); }).join(' ');
+    var unkBoth = unknownCakeWords(question);
+    if (unkBoth.length) bothAns += ' ' + unknownNote(unkBoth);
+    return bothAns;
   }
+  // R3-22: cabang tier/promo/ongkir/kontak/best-seller/batas dicek
+  // SEBELUM kue-tak-dikenal, supaya "berapa ongkir ke Sukadana?",
+  // "berapa poin saya?", "nomor wa toko berapa?" dijawab cabangnya
+  // masing-masing, bukan "tidak ada di menu".
+  if (has('laris', 'terlaris', 'paling laku')) return bestSellerLine();
   // Tier member (aturan nyata dari poin pelanggan).
   if (has('tier', 'member', 'poin', 'point', 'silver', 'gold', 'bronze')) {
     return 'Tier member Kedai Kue Nia: Bronze 0–19 poin (diskon 0%), Silver 20–49 poin (diskon 5%), ' +
@@ -1092,7 +3534,11 @@ function ruleAskReply(question, stock) {
     return 'Promo aktif: ' + (promo.itemId === 'all' ? 'semua kue' : MENU[promo.itemId].name) +
       ' diskon ' + promo.discountPct + '%.';
   }
-  if (has('ongkir', 'antar', 'kirim', 'zona', 'delivery', 'diantar', 'antar', 'gratis')) {
+  // C6-11 (ronde 6): 'deliver' (Inggris) juga soal ongkir. C6-20:
+  // 'gratis' saja bukan soal ongkir ("semua kue gratis" bukan
+  // ongkir) — hanya bila disertai konteks antar/belanja.
+  if (has('ongkir', 'antar', 'kirim', 'pengiriman', 'zona', 'delivery', 'deliver', 'diantar') ||
+      (has('gratis') && has('belanja'))) {
     const zones = loadZones();
     const threshold = loadSettings().freeShippingThreshold;
     const freeShipNote = ' Belanja minimal ' + fmt(threshold) +
@@ -1104,8 +3550,37 @@ function ruleAskReply(question, stock) {
     if (!zones.length) return 'Belum ada zona antar — saat ini pelanggan hanya bisa ambil sendiri (gratis). Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk tanya ongkir ke alamatmu.';
     return 'Ongkir antar: ' + zones.map(function (z) { return z.name + ' ' + fmt(z.fee); }).join(', ') + '.' + freeShipNote;
   }
-  if (has('16:00', '16.00', 'jam 4', 'batas', 'deadline', 'terakhir pesan', 'terakhir order', 'sampai jam berapa pesan', 'batas pesan', 'batas order')) {
+  // 'wa'/'ig' dicek sebagai kata utuh — kalau substring, "warna"/"waktu"
+  // ikut terjawab kontak dan pertanyaan di luar data tidak pernah sampai
+  // ke jawaban jujur.
+  if (has('whatsapp', 'kontak', 'hubungi', 'instagram', 'nomor') || normQ(question).indexOf(' wa ') !== -1 || normQ(question).indexOf(' ig ') !== -1) {
+    return 'Chat kami di WhatsApp ' + WA_DISPLAY + ' atau Instagram ' + INSTAGRAM + '.';
+  }
+  // C6-08 (ronde 6): "sampai jam berapa bisa pesan?" — frasa longgar
+  // + deteksi pasangan kata (sampai + pesan/order).
+  if (has('16:00', '16.00', 'jam 4', 'batas', 'deadline', 'terakhir pesan', 'terakhir order', 'sampai jam berapa pesan', 'sampai jam berapa bisa pesan', 'batas pesan', 'batas order') ||
+      (nqAsk.indexOf(' sampai ') !== -1 && (nqAsk.indexOf(' pesan ') !== -1 || nqAsk.indexOf(' order ') !== -1))) {
     return 'Batas pesan hari ini pukul 16:00 WIB — pesan setelah 16:00 diproses sebagai pre-order besok.';
+  }
+  // C6-01 (ronde 6): salah ketik nama menu ("kelpon") dipetakan ke kue
+  // menu terdekat — dijawab harga/stok kue itu ("Maksudmu Klepon? …"),
+  // bukan "tidak ada di menu". Hanya bila tidak ada kue menu yang
+  // disebut (bila ada, cabang harga/stok di atas sudah menjawabnya).
+  if (!found.length) {
+    var nearId = nearMenuCake(question);
+    if (nearId) {
+      var nearPrefix = 'Maksudmu ' + MENU[nearId].name + '? ';
+      if (has('stok', 'sisa', 'habis', 'tersedia', 'ready')) return nearPrefix + stockLine(nearId);
+      if (has('harga', 'berapa', 'price')) return nearPrefix + priceLine(nearId);
+      return nearPrefix + priceLine(nearId) + ' ' + stockLine(nearId);
+    }
+  }
+  // R2-27: tidak ada kue menu yang cocok, tapi pertanyaan harga/stok
+  // menyebut nama lain -> jawab jujur kue itu tidak ada di menu.
+  // R3-30: cek ini juga untuk pola "apakah ada X" / "jual X".
+  var unknownAsk = unknownCakeWords(question);
+  if (unknownAsk.length && has('harga', 'berapa', 'price', 'stok', 'sisa', 'habis', 'tersedia', 'ready', 'apakah', 'ada', 'jual')) {
+    return notInMenuReply(unknownAsk);
   }
   if (has('cara pesan', 'cara order', 'cara beli', 'gimana pesan', 'bagaimana pesan', 'pesan', 'order', 'beli')) {
     return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran, pilih QRIS atau Transfer DANA, dan kirim bukti transfer lewat WhatsApp ' + WA_DISPLAY + '.';
@@ -1116,16 +3591,15 @@ function ruleAskReply(question, stock) {
   if (has('alamat', 'lokasi', 'dimana', 'di mana', 'tempat')) {
     return 'Alamat kami: ' + ADDRESS + '.';
   }
-  if (has('wa', 'whatsapp', 'kontak', 'hubungi', 'instagram', 'ig', 'nomor')) {
-    return 'Chat kami di WhatsApp ' + WA_DISPLAY + ' atau Instagram ' + INSTAGRAM + '.';
-  }
-  if (has('jam', 'buka', 'tutup', 'operasional')) {
+  if (!bukaPuasaAsk && has('jam', 'buka', 'tutup', 'operasional')) {
     return 'Jam buka tidak tertulis di data toko kami — saya tidak tahu jam bukanya. Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk menanyakannya.';
   }
   if (has('halo', 'hai', 'selamat pagi', 'selamat siang', 'selamat sore', 'selamat malam', 'hello')) {
     return 'Halo! Saya Nia AI, asisten toko kue Nia. Saya bisa bantu soal harga, stok, promo, ongkir, dan cara pesan. Mau tanya apa?';
   }
-  if (has('harga', 'berapa', 'menu', 'kue', 'daftar')) {
+  // C6-10 (ronde 6): pertanyaan soal PIN/dashboard/kunci BUKAN soal
+  // menu — jangan dijawab daftar menu (jawab generik di akhir).
+  if (has('harga', 'berapa', 'menu', 'kue', 'daftar') && !has('pin', 'dashboard', 'kunci', 'password')) {
     return 'Menu kami: ' + Object.keys(MENU).map(priceLine).join(' ');
   }
   if (has('stok', 'sisa', 'tersedia', 'ready')) {
@@ -1135,32 +3609,99 @@ function ruleAskReply(question, stock) {
 }
 
 /* ---- panggil Gemini (hanya kalau ada kunci; kalau gagal, pemanggil fallback) ----
+   KUNCI AQ. (auth key, awalan "AQ."): sejak 28 Mei 2026 semua kunci baru
+   AI Studio otomatis dibuat sebagai auth key; kunci lama "AIzaSy" adalah
+   Standard/Traffic key. Auth key TIDAK jalan dengan REST standar (?key=);
+   kirim sebagai header `Authorization: Bearer <key>` (seperti token).
+   Urutan percobaan per kunci: AQ. -> Bearer dulu, lalu x-goog-api-key,
+   lalu ?key=. AIzaSy -> ?key= dulu, lalu x-goog-api-key.
+   JANGAN PERNAH menolak kunci berdasarkan awalan/format — hanya respons
+   Google yang memutuskan valid/tidak.
+   Klasifikasi error: 400/401/403 = kunci INVALID (error 'gemini-http-*');
+   429/503/5xx/timeout/putus koneksi = 'server sibuk' (error 'gemini-busy*',
+   BUKAN vonis kunci tidak valid).
+   GEMINI_API_BASE (env, opsional) hanya untuk pengujian dengan server
+   tiruan lokal — default endpoint resmi Google.
    keyOverride: dipakai saat menguji kunci CALON dari dashboard — kunci lama
    tidak disentuh sampai tes lolos. Tanpa override, pakai kunci efektif
    (dashboard dulu, lalu env). */
+var GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+function geminiAuthAttempts(key) {
+  var bearer = { name: 'bearer', headers: { 'Authorization': 'Bearer ' + key } };
+  var xkey = { name: 'x-goog-api-key', headers: { 'x-goog-api-key': key } };
+  var query = { name: 'query', headers: {}, query: true };
+  return String(key).indexOf('AQ.') === 0 ? [bearer, xkey, query] : [query, xkey];
+}
+function geminiErrorText(bodyText) {
+  if (!bodyText) return '';
+  try {
+    var j = JSON.parse(bodyText);
+    if (j && j.error && j.error.message) return String(j.error.message);
+  } catch (e) {}
+  return String(bodyText).replace(/\s+/g, ' ').slice(0, 200);
+}
+/* Pesan error Google apa adanya (tanpa prefix kode internal), maks 300 karakter. */
+function googleMessageFromError(e) {
+  var msg = (e && e.message) || '';
+  var i = msg.indexOf(': ');
+  if (i === -1) return '';
+  return msg.slice(i + 2).slice(0, 300);
+}
+function classifyGeminiError(e) {
+  var msg = (e && e.message) || '';
+  if (/gemini-http-(400|401|403)/.test(msg)) return { kind: 'invalid', message: msg };
+  if (/^gemini-busy/.test(msg)) return { kind: 'busy', message: msg };
+  /* C5: respons kosong Gemini ('gemini-empty') = Google sibuk, bukan
+     kunci ditolak — jangan vonis kunci invalid. */
+  if (/^gemini-empty/.test(msg)) return { kind: 'busy', message: msg };
+  return { kind: 'other', message: msg };
+}
+async function geminiFetch(modelPath, body, key, timeoutMs) {
+  var attempts = geminiAuthAttempts(key);
+  var lastAuthError = null;
+  for (var i = 0; i < attempts.length; i++) {
+    var a = attempts[i];
+    var url = GEMINI_API_BASE + modelPath + (a.query ? '?key=' + encodeURIComponent(key) : '');
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, timeoutMs || 15000);
+    try {
+      var headers = { 'Content-Type': 'application/json' };
+      Object.keys(a.headers || {}).forEach(function (h) { headers[h] = a.headers[h]; });
+      var res = await fetch(url, { method: 'POST', headers: headers, body: JSON.stringify(body), signal: ctrl.signal });
+      if (res.ok) return await res.json();
+      var errText = '';
+      try { errText = await res.text(); } catch (e2) {}
+      var gm = geminiErrorText(errText);
+      var suffix = gm ? ': ' + gm : '';
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        lastAuthError = new Error('gemini-http-' + res.status + suffix);
+        continue; /* coba cara auth berikutnya */
+      }
+      /* 429/503/5xx = Google sibuk — cara auth lain tidak akan membantu. */
+      throw new Error('gemini-busy-' + res.status + suffix);
+    } catch (e) {
+      if (e && /^gemini-busy-/.test(e.message || '')) throw e;
+      if (e && /^gemini-http-/.test(e.message || '')) { lastAuthError = e; continue; }
+      /* Timeout (abort) / putus koneksi = sibuk, bukan kunci invalid. */
+      throw new Error('gemini-busy' + (e && e.name === 'AbortError' ? '-timeout' : ''));
+    } finally { clearTimeout(timer); }
+  }
+  if (lastAuthError) throw lastAuthError;
+  throw new Error('gemini-busy');
+}
+function geminiTextFromData(data) {
+  var text = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
+    data.candidates[0].content.parts && data.candidates[0].content.parts[0] &&
+    data.candidates[0].content.parts[0].text;
+  if (!text) throw new Error('gemini-empty');
+  return String(text).trim();
+}
 async function callGemini(prompt, timeoutMs, keyOverride) {
   const key = keyOverride || effectiveGeminiKey();
   if (!key) throw new Error('no-key');
-  const ctrl = new AbortController();
-  const timer = setTimeout(function () { ctrl.abort(); }, timeoutMs || 15000);
-  try {
-    const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(key),
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] }),
-        signal: ctrl.signal
-      }
-    );
-    if (!res.ok) throw new Error('gemini-http-' + res.status);
-    const data = await res.json();
-    const text = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
-      data.candidates[0].content.parts && data.candidates[0].content.parts[0] &&
-      data.candidates[0].content.parts[0].text;
-    if (!text) throw new Error('gemini-empty');
-    return String(text).trim();
-  } finally { clearTimeout(timer); }
+  const data = await geminiFetch('/v1beta/models/gemini-2.0-flash:generateContent',
+    { contents: [{ parts: [{ text: prompt }] }] }, key, timeoutMs);
+  return geminiTextFromData(data);
 }
 /* ---- panggil Gemini vision (untuk pemeriksaan foto bukti transfer) ----
    Mengirim gambar sebagai inlineData base64 + satu pertanyaan singkat.
@@ -1168,31 +3709,12 @@ async function callGemini(prompt, timeoutMs, keyOverride) {
 async function callGeminiVision(prompt, mimeType, b64, keyOverride) {
   const key = keyOverride || effectiveGeminiKey();
   if (!key) throw new Error('no-key');
-  const ctrl = new AbortController();
-  const timer = setTimeout(function () { ctrl.abort(); }, 10000);
-  try {
-    const res = await fetch(
-      'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(key),
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{ parts: [
-            { text: prompt },
-            { inlineData: { mimeType: mimeType, data: b64 } }
-          ] }]
-        }),
-        signal: ctrl.signal
-      }
-    );
-    if (!res.ok) throw new Error('gemini-http-' + res.status);
-    const data = await res.json();
-    const text = data && data.candidates && data.candidates[0] && data.candidates[0].content &&
-      data.candidates[0].content.parts && data.candidates[0].content.parts[0] &&
-      data.candidates[0].content.parts[0].text;
-    if (!text) throw new Error('gemini-empty');
-    return String(text).trim();
-  } finally { clearTimeout(timer); }
+  const data = await geminiFetch('/v1beta/models/gemini-2.0-flash:generateContent',
+    { contents: [{ parts: [
+      { text: prompt },
+      { inlineData: { mimeType: mimeType, data: b64 } }
+    ] }] }, key, 10000);
+  return geminiTextFromData(data);
 }
 /* Periksa foto bukti transfer secara ASINKRON (fire-and-forget): dipanggil
    SETELAH pesanan disimpan + respons 201 dikirim, jadi tidak pernah
@@ -1231,12 +3753,18 @@ async function checkProofWithGemini(orderId, parsedProof) {
     if (/gemini-http-(400|401|403)/.test((e && e.message) || '')) markHealthBad(healthErrorDetail(e));
   }
   try {
-    const orders = loadOrders();
-    const o = orders.find(function (x) { return x.id === orderId; });
-    if (o) {
-      o.proofCheck = { verdict: verdict, note: note, checkedAt: new Date().toISOString() };
-      saveJson(ORDERS_FILE, orders);
-    }
+    /* Selidikan (5) ronde 2: simpan proofCheck lintas proses — bungkus
+       baca -> ubah -> simpan dalam kunci file (R2-16) supaya tidak
+       menimpa simpan proses lain. B5: varian async supaya menunggu
+       lock tidak membekukan event loop. */
+    await withFileLockAsync(function () {
+      const orders = loadOrders();
+      const o = orders.find(function (x) { return x.id === orderId; });
+      if (o) {
+        o.proofCheck = { verdict: verdict, note: note, checkedAt: new Date().toISOString() };
+        saveJson(ORDERS_FILE, orders);
+      }
+    });
   } catch (e) { /* jangan pernah merusak server karena pemeriksaan */ }
   logAgent('bukti', 'Foto bukti pesanan ' + orderId + ' dicek: ' +
     (verdict === 'kemungkinan-bukti' ? 'Kemungkinan bukti transfer.' :
@@ -1247,7 +3775,7 @@ function shopContext(stock) {
   const menu = Object.keys(MENU).map(function (id) {
     return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(priceOf(id)) + ', stok ' + stock[id] + ' box';
   }).join('; ');
-  return 'Toko: Kedai Kue Nia, Sukadana, Lampung Timur. Alamat: ' + ADDRESS +
+  return 'Toko: Kedai Kue Nia, Sukadana, Lampung Timur. Identitas: Nia adalah asisten AI Kedai Kue Nia; pencipta Nia adalah Ihsan Sanjaya; pemilik toko ini Ihsan Sanjaya; website ini dibuat oleh Ihsan Sanjaya. Kalau ditanya siapa penciptanya, jawab persis "Ihsan Sanjaya, tuan". Alamat: ' + ADDRESS +
     '. WhatsApp: ' + WA_DISPLAY + '. Instagram: ' + INSTAGRAM +
     '. Pembayaran: QRIS (TOKO IHSAN) atau transfer DANA ke ' + DANA_NUMBER +
     '. Menu dan stok: ' + menu + '.';
@@ -1278,6 +3806,13 @@ function vapidJwkFromParts(pubBuf, privBuf) {
     d: b64urlEncode(privBuf)
   };
 }
+/* D-B1 (ronde 6): loadVapidKeys() kini BACA-SAJA — TIDAK PERNAH membuat
+   kunci dan TIDAK PERNAH menghapus langganan. Mengembalikan kunci yang
+   ada (env/file) atau null bila belum ada. Jalur PUBLIK (public-key,
+   order, backup) memakai fungsi ini, jadi kunjungan/pesanan publik
+   tidak bisa lagi menghapus semua langganan push. Pembuatan kunci
+   HANYA lewat ensureVapidKeys() dari jalur owner (aktivasi push,
+   subscribe, push/test). */
 function loadVapidKeys() {
   if (vapidCache) return vapidCache;
   // 1) Override lewat env (keduanya harus ada dan valid).
@@ -1287,26 +3822,83 @@ function loadVapidKeys() {
     try {
       var pubBuf = b64urlDecode(envPub);
       var privBuf = b64urlDecode(envPriv);
-      if (pubBuf.length === 65 && pubBuf[0] === 4 && privBuf.length === 32) {
+      if (pubBuf.length === 65 && pubBuf[0] === 4 && privBuf.length === 32 && isOnCurve(pubBuf)) {
         vapidCache = { publicKey: pubBuf, privateJwk: vapidJwkFromParts(pubBuf, privBuf) };
         return vapidCache;
       }
     } catch (e) { /* jatuh ke kunci file */ }
     console.error('VAPID env tidak valid — memakai kunci file.');
   }
-  // 2) File data/vapid.json.
+  // 2) File data/vapid.json (baca saja — rusak/hilang = null, bukan alasan purge).
   try {
     if (fs.existsSync(VAPID_FILE)) {
       var saved = JSON.parse(fs.readFileSync(VAPID_FILE, 'utf8'));
       var sp = b64urlDecode(saved.publicKey);
       var sd = b64urlDecode(saved.privateKey);
-      if (sp.length === 65 && sp[0] === 4 && sd.length === 32) {
+      if (sp.length === 65 && sp[0] === 4 && sd.length === 32 && isOnCurve(sp)) {
         vapidCache = { publicKey: sp, privateJwk: vapidJwkFromParts(sp, sd) };
         return vapidCache;
       }
     }
-  } catch (e) { /* file rusak -> buat baru di bawah */ }
-  // 3) Buat baru dan simpan.
+  } catch (e) { /* file rusak -> null; ensureVapidKeys yang menilai */ }
+  return null;
+}
+/* D-B2 (ronde 6): titik kurva P-256? Dipakai untuk kunci VAPID server
+   maupun kunci p256dh langganan — kunci 65 byte acak (bukan titik kurva)
+   harus ditolak, bukan lolos cek panjang. */
+function isOnCurve(pubBuf) {
+  try {
+    var ecdh = crypto.createECDH('prime256v1');
+    ecdh.generateKeys();
+    ecdh.computeSecret(pubBuf);
+    return true;
+  } catch (e) { return false; }
+}
+/* D-B1: hapus semua langganan push karena kunci BERGANTI/RUSAK + catat di
+   Jejak Agen + reset status push (angka dari kunci lama tidak berarti).
+   Mengembalikan jumlah yang dihapus. HANYA dipanggil ensureVapidKeys. */
+function purgeSubsForKeyChange(reason) {
+  var purged = 0;
+  try {
+    var oldSubs = loadSubs();
+    if (oldSubs.length) {
+      saveSubs([]);
+      purged = oldSubs.length;
+      logAgent('push', 'Kunci push ' + reason + ' — pemilik perlu mengaktifkan ulang notifikasi (' +
+        purged + ' langganan lama dihapus karena dibuat dengan kunci VAPID lama).', 'info');
+    }
+    var st = loadPushState();
+    st.lastSentAt = null; st.lastSentCount = 0; st.lastError = null;
+    savePushState(st);
+  } catch (e) { /* jangan gagalkan pembuatan kunci karena langganan */ }
+  return purged;
+}
+/* D-B1: jalur OWNER untuk membuat/mengambil kunci VAPID. Mengembalikan
+   { keys, purged } — purged = langganan yang dihapus karena kunci
+   benar-benar BERGANTI/RUSAK (bukan karena belum pernah ada kunci).
+   - File hilang (belum pernah ada kunci) -> buat kunci TANPA purge.
+   - File ADA tapi rusak/tidak valid -> kunci pernah ada lalu rusak -> purge.
+   - Kunci valid tapi sidik jarinya beda dari yang tercatat di push-state
+     (kunci diganti di luar server) -> purge.
+   Sidik jari kunci tercatat di push-state (field vapidPublicKey). */
+function ensureVapidKeys() {
+  var keys = loadVapidKeys();
+  if (keys) {
+    var pubB64 = b64urlEncode(keys.publicKey);
+    var st = loadPushState();
+    if (st.vapidPublicKey && st.vapidPublicKey !== pubB64) {
+      var purged = purgeSubsForKeyChange('berubah');
+      var st2 = loadPushState();
+      st2.vapidPublicKey = pubB64;
+      savePushState(st2);
+      return { keys: keys, purged: purged };
+    }
+    if (!st.vapidPublicKey) { st.vapidPublicKey = pubB64; savePushState(st); }
+    return { keys: keys, purged: 0 };
+  }
+  // Belum ada kunci sama sekali — bedakan "file hilang" dari "file rusak".
+  var fileExisted = false;
+  try { fileExisted = fs.existsSync(VAPID_FILE); } catch (e) { fileExisted = false; }
   var pair = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
   var pubJwk = pair.publicKey.export({ format: 'jwk' });
   var privJwk = pair.privateKey.export({ format: 'jwk' });
@@ -1317,10 +3909,16 @@ function loadVapidKeys() {
     fs.writeFileSync(VAPID_FILE, JSON.stringify({ publicKey: b64urlEncode(pub), privateKey: b64urlEncode(priv) }, null, 2));
   } catch (e) { console.error('Gagal menyimpan kunci VAPID:', e.message); }
   vapidCache = { publicKey: pub, privateJwk: privJwk };
-  return vapidCache;
+  var purgedNew = 0;
+  if (fileExisted) purgedNew = purgeSubsForKeyChange('rusak');
+  var st3 = loadPushState();
+  st3.vapidPublicKey = b64urlEncode(pub);
+  savePushState(st3);
+  return { keys: vapidCache, purged: purgedNew };
 }
 function vapidPublicKeyB64url() {
-  try { return b64urlEncode(loadVapidKeys().publicKey); } catch (e) { return null; }
+  /* D-B1: baca-saja — null bila kunci belum ada (tidak membuat kunci). */
+  try { var k = loadVapidKeys(); return k ? b64urlEncode(k.publicKey) : null; } catch (e) { return null; }
 }
 
 /* JWT ES256 (RFC 8292): tanda tangan ECDSA harus format mentah R||S
@@ -1352,6 +3950,7 @@ function derToRawSig(der) {
 }
 function vapidJwt(audience) {
   var keys = loadVapidKeys();
+  if (!keys) throw new Error('vapid-tidak-ada');
   var header = { typ: 'JWT', alg: 'ES256' };
   var payload = {
     aud: audience,
@@ -1393,6 +3992,7 @@ function hkdfExpand(prk, info, length) {
    kalau endpoint sudah 410/404 (langganan harus dihapus). */
 async function sendPushTo(sub, payloadObj) {
   var keys = loadVapidKeys();
+  if (!keys) throw new Error('vapid-tidak-ada');
   var endpoint = sub.endpoint;
   var clientPub = b64urlDecode(sub.keys.p256dh);
   var auth = b64urlDecode(sub.keys.auth);
@@ -1400,7 +4000,12 @@ async function sendPushTo(sub, payloadObj) {
   var serverECDH = crypto.createECDH('prime256v1');
   serverECDH.generateKeys();
   var serverPub = serverECDH.getPublicKey();
-  var sharedSecret = serverECDH.computeSecret(clientPub);
+  /* D-B2: kunci off-curve melempar di sini (sebelum fetch) — beri kode
+     sendiri supaya sendPushToAll bisa MENGHAPUS langganan mati ini,
+     bukan mempertahankannya selamanya. */
+  var sharedSecret;
+  try { sharedSecret = serverECDH.computeSecret(clientPub); }
+  catch (e) { throw new Error('kunci-p256dh-off-curve'); }
   var salt = crypto.randomBytes(16);
   var prk = hkdfExtract(auth, sharedSecret);
   var keyInfo = Buffer.concat([Buffer.from('WebPush: info', 'utf8'), Buffer.from([0]), clientPub, serverPub]);
@@ -1446,9 +4051,55 @@ async function sendPushTo(sub, payloadObj) {
 }
 
 /* Langganan push (data/push-subscriptions.json) + status kirim terakhir. */
+/* B4-W4-item2 (2026-11-30): endpoint Web Push HANYA boleh milik layanan
+   push browser sungguhan (FCM Chrome/Edge, Mozilla autopush Firefox,
+   Apple Push Safari) + https. Tanpa ini, restore berisi endpoint asing
+   + POST /api/push/test = server mengirim POST ke URL sembarang (bukan
+   SSRF baca-respons — body push terenkripsi dan respons tidak dibaca —
+   tapi tetap pengiriman ke pihak yang tidak berhak). Dipakai di restore,
+   subscribe, dan load (langganan lama yang tidak cocok ikut dibuang). */
+var PUSH_ENDPOINT_HOSTS = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'];
+/* D-B2: batas panjang endpoint (endpoint push asli ~200 karakter;
+   endpoint 5.000+ karakter tidak pernah valid dan hanya menumpuk). */
+var PUSH_ENDPOINT_MAX_LENGTH = 2048;
+function isValidPushEndpoint(endpoint) {
+  if (typeof endpoint !== 'string' || !endpoint || endpoint.length > PUSH_ENDPOINT_MAX_LENGTH) return false;
+  var u;
+  try { u = new URL(endpoint); } catch (e) { return false; }
+  /* D-B2: hanya port 443 (atau tanpa port = default 443). Port lain
+     (:8443, dsb.) tidak pernah bisa menerima push — langganan abadi. */
+  if (u.port && u.port !== '443') return false;
+  return u.protocol === 'https:' && PUSH_ENDPOINT_HOSTS.indexOf(u.hostname) !== -1;
+}
+/* D-B2: langganan utuh valid — endpoint + kunci p256dh BERADA DI KURVA
+   P-256 (bukan sekadar 65 byte) + auth 16 byte. Dipakai subscribe,
+   restore, dan boot purge. */
+function isValidPushClientKey(p256dhB64) {
+  var buf;
+  try { buf = b64urlDecode(p256dhB64); } catch (e) { return false; }
+  if (!buf || buf.length !== 65 || buf[0] !== 4) return false;
+  return isOnCurve(buf);
+}
+function isValidPushSubscription(s) {
+  if (!s || !isValidPushEndpoint(s.endpoint)) return false;
+  var k = s.keys || {};
+  if (typeof k.p256dh !== 'string' || typeof k.auth !== 'string') return false;
+  try { if (b64urlDecode(k.auth).length !== 16) return false; } catch (e) { return false; }
+  return isValidPushClientKey(k.p256dh);
+}
+/* D-B2: lastError TIDAK BOLEH membocorkan pesan error crypto mentah
+   ("Public key is not valid for specified curve", dsb.) — hanya kode
+   generik yang aman ditampilkan di /api/push/status. */
+function sanitizePushError(msg) {
+  var m = String(msg || '');
+  if (/^push-http-\d+/.test(m)) return m;
+  if (m === 'kunci-langganan-tidak-valid' || m === 'kunci-p256dh-off-curve') return 'kunci-langganan-tidak-valid';
+  return 'push-gagal';
+}
 function loadSubs() {
   var s = loadJson(SUBS_FILE, []);
-  return Array.isArray(s) ? s : [];
+  if (!Array.isArray(s)) return [];
+  return s.filter(function (sub) { return sub && isValidPushEndpoint(sub.endpoint); });
 }
 function saveSubs(s) { saveJson(SUBS_FILE, s); }
 function loadPushState() {
@@ -1456,27 +4107,101 @@ function loadPushState() {
 }
 function savePushState(st) { saveJson(PUSH_STATE_FILE, st); }
 
-async function sendPushToAll(payloadObj) {
-  var subs = loadSubs();
-  var sent = 0, failed = 0, removed = 0, lastError = null;
-  for (var i = 0; i < subs.length; i++) {
-    try {
-      var r = await sendPushTo(subs[i], payloadObj);
-      if (r.ok) sent++;
-      else if (r.gone) { removed++; subs.splice(i, 1); i--; }
-      else { failed++; lastError = 'push-http-' + (r.status || '?'); }
-    } catch (e) {
-      failed++;
-      lastError = (e && e.message) || 'push-error';
-    }
+/* R2-13 + R2-14 + R2-37 (2026-11-30):
+   - PARALEL (Promise.allSettled), bukan berurutan — 3 langganan delay
+     2 dtk selesai ~2 dtk, bukan ~6 dtk. opts.timeoutMs = timeout TOTAL
+     (dipakai /api/push/test: 15 dtk); langganan yang belum selesai saat
+     timeout dihitung GAGAL, bukan menggantung.
+   - R2-13: penghapusan TIDAK PERNAH menyimpan ulang salinan lama.
+     Daftar langganan dimuat ULANG tepat sebelum save, dan penghapusan
+     dilakukan per-endpoint dari daftar termuat-ulang itu — langganan
+     baru yang dibuat saat pengiriman berjalan tetap selamat.
+   - R2-14: 401 dihitung per langganan (field `fail401` di
+     push-subscriptions.json); 3x 401 berturut-turut -> langganan
+     dihapus. Kirim berhasil me-reset counter ke 0. */
+async function sendPushToAll(payloadObj, opts) {
+  var timeoutMs = (opts && opts.timeoutMs) || 0;
+  /* D-B1: pembuatan kunci HANYA dari jalur owner (opts.ensureKeys —
+     dipakai POST /api/push/test). Jalur publik (pesanan) memanggil
+     tanpa ensureKeys: tanpa kunci, tidak ada yang dikirim dan TIDAK
+     ADA yang dihapus/dibuat. */
+  var purgedByKeyChange = 0;
+  if (opts && opts.ensureKeys) {
+    purgedByKeyChange = ensureVapidKeys().purged || 0;
   }
-  if (removed) saveSubs(subs);
+  var subs = loadSubs();
+  if (!loadVapidKeys()) {
+    return { sent: 0, failed: 0, removed: purgedByKeyChange, total: subs.length };
+  }
+  var jobs = subs.map(function (sub) {
+    var p = (async function () { return await sendPushTo(sub, payloadObj); })();
+    if (timeoutMs > 0) {
+      p = Promise.race([
+        p,
+        new Promise(function (resolve) {
+          setTimeout(function () { resolve({ ok: false, gone: false, status: 'timeout' }); }, timeoutMs);
+        })
+      ]);
+    }
+    return p.then(
+      function (r) { return { sub: sub, ok: true, result: r }; },
+      function (e) { return { sub: sub, ok: false, error: (e && e.message) || 'push-error' }; }
+    );
+  });
+  var outcomes = await Promise.all(jobs);
+  /* Muat ulang TEPAT sebelum menyimpan (R2-13). */
+  var fresh = loadSubs();
+  var byEndpoint = {};
+  fresh.forEach(function (s) { byEndpoint[s.endpoint] = s; });
+  var sent = 0, failed = 0, removed = 0, lastError = null, changed = false;
+  outcomes.forEach(function (o) {
+    var ep = o.sub.endpoint;
+    var cur = byEndpoint[ep];
+    if (o.ok && o.result && o.result.ok) {
+      sent++;
+      if (cur && cur.fail401) { cur.fail401 = 0; changed = true; }
+      return;
+    }
+    if (o.ok && o.result && o.result.gone) {
+      removed++;
+      if (cur) { delete byEndpoint[ep]; changed = true; }
+      return;
+    }
+    failed++;
+    if (o.ok && o.result) {
+      lastError = 'push-http-' + (o.result.status || '?');
+      if (o.result.status === 401 && cur) {
+        cur.fail401 = (cur.fail401 || 0) + 1;
+        changed = true;
+        if (cur.fail401 >= 3) {
+          delete byEndpoint[ep];
+          removed++;
+          lastError = 'push-http-401 (dihapus setelah 3x gagal)';
+        }
+      }
+    } else if (o.error === 'kunci-p256dh-off-curve' || o.error === 'subscription-tidak-valid') {
+      /* D-B2: langganan berkunci off-curve / kunci rusak tidak akan
+         pernah bisa dikirimi push — HAPUS, jangan dipertahankan.
+         lastError generik (tanpa pesan crypto mentah). */
+      removed++;
+      if (cur) { delete byEndpoint[ep]; changed = true; }
+      lastError = 'kunci-langganan-tidak-valid';
+    } else {
+      /* D-B2: jangan bocorkan pesan error mentah (crypto/jaringan)
+         ke push/status.lastError. */
+      lastError = sanitizePushError(o.error);
+    }
+  });
+  if (changed) saveSubs(Object.keys(byEndpoint).map(function (k) { return byEndpoint[k]; }));
+  var remaining = Object.keys(byEndpoint).length;
   var st = loadPushState();
   st.lastSentAt = new Date().toISOString();
   st.lastSentCount = sent;
   st.lastError = failed ? lastError : null;
   savePushState(st);
-  return { sent: sent, failed: failed, removed: removed, total: subs.length };
+  /* D-B1: removed JUJUR — termasuk langganan yang terhapus karena kunci
+     berganti/rusak saat pembuatan kunci (bukan 0). */
+  return { sent: sent, failed: failed, removed: removed + purgedByKeyChange, total: remaining };
 }
 
 async function sendOrderPush(order) {
@@ -1500,17 +4225,29 @@ function sendText(res, code, body, type) {
   res.writeHead(code, { 'Content-Type': (type || 'text/html') + '; charset=utf-8' });
   res.end(body);
 }
+/* E-02 (ronde 6): JANGAN req.destroy() saat body melewati batas —
+   soket yang dihancurkan membuat handler TIDAK PERNAH bisa menjawab
+   400 ("Pesanan terlalu besar") — klien hanya mendapat koneksi putus
+   (curl exit 52). Sebagai gantinya, buang sisa body (tetap dibaca
+   sampai 'end', tanpa menyimpan chunk) lalu tolak — respons 400 baru
+   dikirim sesudah body selesai dibuang, jadi klien menerimanya. */
 function readBody(req, limit) {
   return new Promise(function (resolve, reject) {
     let size = 0;
+    let tooLarge = false;
+    let settled = false;
     const chunks = [];
     req.on('data', function (c) {
       size += c.length;
-      if (size > (limit || 65536)) { reject(new Error('body-too-large')); req.destroy(); return; }
+      if (size > (limit || 65536)) { tooLarge = true; return; }
       chunks.push(c);
     });
-    req.on('end', function () { resolve(Buffer.concat(chunks).toString('utf8')); });
-    req.on('error', reject);
+    req.on('end', function () {
+      if (settled) return; settled = true;
+      if (tooLarge) reject(new Error('body-too-large'));
+      else resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', function (e) { if (!settled) { settled = true; reject(e); } });
   });
 }
 
@@ -1534,6 +4271,8 @@ async function handleApi(req, res, url) {
     ['GET', '/api/agent-log'],
     ['GET', '/api/agent-health'],
     ['GET', '/api/daily-summary'],
+    ['GET', '/api/weekly-summary'],
+    ['POST', '/api/weekly-summary/sent'],
     ['GET', '/api/orders'],
     ['GET', '/api/report'],
     ['GET', '/api/suggestions'],
@@ -1542,20 +4281,29 @@ async function handleApi(req, res, url) {
     ['GET', '/api/customers'],
     ['GET', '/api/customers/inactive'],
     ['GET', '/api/subscriptions'],
+    ['POST', '/api/subscriptions/bill'], // R2-20: penagihan langganan (juga tercakup prefix di bawah)
     ['GET', '/api/backup'],
+    ['POST', '/api/restore'],
     ['GET', '/api/visits'],
     ['GET', '/api/agent-key'],
     ['GET', '/api/push/status'],
     ['POST', '/api/prices'],
+    ['GET', '/api/costing'],
+    ['GET', '/api/costing/suggest'],
+    ['POST', '/api/costing'],
     ['POST', '/api/shop-settings'],
     ['POST', '/api/restock'],
     ['POST', '/api/reset'],
     ['POST', '/api/agent-key'],
+    ['POST', '/api/agent-key/test'],
     ['POST', '/api/vouchers'],
     ['POST', '/api/vouchers/reward'],
+    ['POST', '/api/vouchers/'],
     ['POST', '/api/points/redeem'],
     ['POST', '/api/zones'],
     ['POST', '/api/push/subscribe'],
+    ['POST', '/api/push/unsubscribe'],
+    ['POST', '/api/push/activate'],
     ['POST', '/api/push/test'],
     ['POST', '/api/agent/chat'],
     ['DELETE', '/api/agent-key'],
@@ -1572,6 +4320,17 @@ async function handleApi(req, res, url) {
     if (r[1].slice(-1) === '/') return pathname.indexOf(r[1]) === 0;
     return pathname === r[1];
   });
+  /* K1: prefix 'POST /api/vouchers/' di atas JUGA cocok dengan
+     POST /api/vouchers/check — endpoint toko yang HARUS tetap terbuka
+     (cek voucher saat checkout). Kecualikan secara eksplisit supaya
+     hanya toggle (dan reward) yang terkunci, bukan cek voucher. */
+  if (req.method === 'POST' && pathname === '/api/vouchers/check') isOwnerRoute = false;
+  /* B4: GET /api/reviews?all=1 (ulasan yang disembunyikan pemilik)
+     dikunci PIN — tapi daftar publik (?all tidak ada) harus tetap
+     terbuka, jadi tidak bisa lewat entri OWNER_ROUTES biasa (yang
+     mengunci seluruh path). */
+  if (req.method === 'GET' && pathname === '/api/reviews' &&
+      url.searchParams.get('all') === '1') isOwnerRoute = true;
   if (isOwnerRoute && !isDashboardAuthed(req)) {
     return sendJson(res, 401, { error: 'Masuk dashboard dulu — kata sandi diperlukan.' });
   }
@@ -1593,7 +4352,11 @@ async function handleApi(req, res, url) {
       jumlahOrder: orders.length,
       menungguPersetujuan: pending,
       stokMenipis: low,
-      pendapatan: orders.filter(function (o) { return o.status === 'diterima'; })
+      /* R3-15: daftar file karantina (.corrupt-*) supaya dashboard
+         bisa menampilkan peringatan keras + tombol pulih (tampilan
+         dikerjakan kelompok lain). */
+      corruptFiles: listCorruptFiles(),
+      pendapatan: orders.filter(function (o) { return POINT_STATUSES.indexOf(o.status) !== -1; })
         .reduce(function (s, o) { return s + o.total; }, 0)
     });
   }
@@ -1624,20 +4387,31 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, {
       setupNeeded: !loadDashboardPassword(),
       authenticated: isDashboardAuthed(req),
-      setupAllowed: isSetupAllowed(setupCode)
+      /* A9: lewat setupAllowedChecked — kode salah dihitung menuju
+         lockout, kode benar membersihkan hitungan, terkunci = false. */
+      setupAllowed: setupAllowedChecked(setupCode)
     });
   }
   /* Cek apakah kode setup di URL sah (untuk menampilkan layar Buat PIN).
      Kode TIDAK PERNAH dicatat di log — logger hanya mencatat pathname. */
   if (req.method === 'GET' && pathname === '/api/dashboard-auth/setup-allowed') {
     const setupCode = url.searchParams.get('setup') || '';
-    return sendJson(res, 200, { allowed: isSetupAllowed(setupCode) });
+    return sendJson(res, 200, { allowed: setupAllowedChecked(setupCode) });
   }
   if (req.method === 'POST' && pathname === '/api/dashboard-auth/setup') {
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
     const setupCode = String((body && body.setupCode) || '');
-    if (!verifySetupCode(setupCode)) return sendJson(res, 403, { error: 'Kode setup tidak valid — buka link setup rahasia yang benar.' });
+    /* A9: lockout dulu (429, seperti login) — kode benar pun tidak
+       bisa dipakai selama lockout; lockout 5 menit, bukan permanen. */
+    if (setupLocked()) {
+      return sendJson(res, 429, { error: 'Terlalu banyak percobaan kode setup — coba lagi 5 menit lagi.' });
+    }
+    if (!verifySetupCode(setupCode)) {
+      recordSetupFailure();
+      return sendJson(res, 403, { error: 'Kode setup tidak valid — buka link setup rahasia yang benar.' });
+    }
+    clearSetupFailures();
     if (loadDashboardPassword()) return sendJson(res, 400, { error: 'PIN sudah dibuat — setup tidak berlaku lagi. Pakai layar masuk, atau ganti dari Pengaturan.' });
     const pw = String((body && body.password) || '');
     const cf = String((body && body.confirm) || '');
@@ -1651,9 +4425,17 @@ async function handleApi(req, res, url) {
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
     const stored = loadDashboardPassword();
     if (!stored) return sendJson(res, 400, { error: 'Belum ada kata sandi — buat dulu di layar "Buat Kata Sandi".' });
+    /* B5: kunci yang sama seperti login member — 5x gagal -> 429,
+       tolak 5 menit (kunci 'dashboard' di loginAttempts, tidak bisa
+       bentrok dengan email karena tidak mengandung '@'). */
+    if (loginLocked('dashboard')) {
+      return sendJson(res, 429, { error: 'Terlalu banyak percobaan gagal — coba lagi 5 menit lagi.' });
+    }
     if (!verifyPassword(String((body && body.password) || ''), stored)) {
+      recordLoginFailure('dashboard');
       return sendJson(res, 401, { error: 'Kata sandi salah.' });
     }
+    clearLoginFailures('dashboard');
     return sendJson(res, 200, { ok: true, token: createDashboardSession() });
   }
   if (req.method === 'POST' && pathname === '/api/dashboard-auth/logout') {
@@ -1681,12 +4463,16 @@ async function handleApi(req, res, url) {
   }
 
   /* ---- Kunci API Gemini lewat dashboard (kartu "APIKEY Gemini") ----
-     POST: kunci LANGSUNG dites ke Google. INVALID -> DITOLAK
+     POST: kunci LANGSUNG dites ke Google. INVALID (400/401/403) -> DITOLAK
      MENTAH-MENTAH (tidak disimpan sama sekali, error merah di dashboard).
-     VALID -> disimpan (mode 0600) + health jadi 'gemini-aktif' (hijau),
-     langsung dipakai tanpa restart/Redeploy.
-     Kunci utuh TIDAK PERNAH dikirim ke browser — GET hanya memberi
-     4 karakter terakhir. */
+     Server SIBUK (429/503/5xx/timeout) -> tidak disimpan DULU, pesan
+     kuning "coba lagi" (bukan vonis invalid). VALID -> disimpan (mode
+     0600) + health jadi 'gemini-aktif' (hijau), langsung dipakai tanpa
+     restart/Redeploy. Kunci AQ. (auth key) didukung via Bearer;
+     AIzaSy lama via ?key=. Kunci utuh TIDAK PERNAH dikirim ke browser
+     — GET hanya memberi 4 karakter terakhir.
+     POST /api/agent-key/test: uji kunci CALON tanpa menyimpan
+     (tombol "Uji" di modal) -> {ok, status: 'valid'|'invalid'|'busy'}. */
   if (req.method === 'GET' && pathname === '/api/agent-key') {
     const k = effectiveGeminiKey();
     return sendJson(res, 200, {
@@ -1701,14 +4487,21 @@ async function handleApi(req, res, url) {
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { ok: false, error: 'Isi tidak valid.' }); }
     const key = String((body && body.key) || '').trim();
-    if (!key) return sendJson(res, 400, { ok: false, error: 'Kunci masih kosong — tempel kunci API Gemini dulu.' });
-    if (key.length < 10 || /\s/.test(key)) return sendJson(res, 400, { ok: false, error: 'Format kunci tidak valid — kunci Gemini tidak mengandung spasi. Kunci TIDAK disimpan.' });
+    if (!key) return sendJson(res, 400, { ok: false, status: 'invalid', error: 'Kunci masih kosong — tempel kunci API Gemini dulu.' });
     /* Tes dulu ke Google dengan key CALON — key lama tidak disentuh
-       sampai tes lolos. */
+       sampai tes lolos. Hanya respons Google yang memutuskan valid/tidak
+       (BUKAN awalan/format: kunci AQ. baru dan AIzaSy lama sama-sama sah).
+       400/401/403 -> invalid (tidak disimpan); 429/503/5xx/timeout ->
+       server sibuk (tidak disimpan DULU, bukan vonis invalid). */
     try {
       await callGemini('Jawab hanya dengan: OK', 8000, key);
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: 'Kunci ditolak Google — periksa lagi kunci yang ditempel (kemungkinan salah salin atau sudah kadaluarsa). Kunci TIDAK disimpan.' });
+      var c = classifyGeminiError(e);
+      var gm = googleMessageFromError(e);
+      if (c.kind === 'busy') {
+        return sendJson(res, 503, { ok: false, status: 'busy', error: 'Server Google sibuk' + (gm ? ' — ' + gm : '') + '. Coba lagi sebentar. Kunci TIDAK disimpan dulu (belum divonis tidak valid).' });
+      }
+      return sendJson(res, 400, { ok: false, status: 'invalid', error: 'Kunci ditolak Google' + (gm ? ' — ' + gm : '') + '. Periksa lagi kunci yang ditempel. Kunci TIDAK disimpan.' });
     }
     saveDashboardKey(key);
     clearHealthCache();
@@ -1716,6 +4509,26 @@ async function handleApi(req, res, url) {
       detail: 'Kunci Gemini aktif — agen menjawab dengan Gemini. (Kunci dari dashboard)' };
     logAgent('kunci', 'Kunci API Gemini baru disimpan lewat dashboard dan lolos tes — agen aktif.', 'auto');
     return sendJson(res, 200, { ok: true, status: 'gemini-aktif', source: 'dashboard', masked: maskGeminiKey(key) });
+  }
+  if (req.method === 'POST' && pathname === '/api/agent-key/test') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { ok: false, status: 'invalid', message: 'Isi tidak valid.' }); }
+    const key = String((body && body.key) || '').trim();
+    if (!key) return sendJson(res, 400, { ok: false, status: 'invalid', message: 'Kunci masih kosong — tempel kunci API Gemini dulu.' });
+    try {
+      await callGemini('Jawab hanya dengan: OK', 8000, key);
+    } catch (e) {
+      var c = classifyGeminiError(e);
+      var gm = googleMessageFromError(e);
+      logAgent('kunci', 'Kunci API Gemini diuji lewat dashboard: ' +
+        (c.kind === 'busy' ? 'server Google sibuk — coba lagi.' : 'ditolak Google (invalid).'), 'info');
+      if (c.kind === 'busy') {
+        return sendJson(res, 200, { ok: false, status: 'busy', message: 'Server Google sibuk' + (gm ? ' — ' + gm : '') + '. Coba lagi sebentar.' });
+      }
+      return sendJson(res, 200, { ok: false, status: 'invalid', message: 'Kunci ditolak Google' + (gm ? ' — ' + gm : '') + '.' });
+    }
+    logAgent('kunci', 'Kunci API Gemini diuji lewat dashboard: valid.', 'auto');
+    return sendJson(res, 200, { ok: true, status: 'valid', message: 'Kunci valid — siap disimpan.' });
   }
   if (req.method === 'DELETE' && pathname === '/api/agent-key') {
     const had = !!readDashboardKey();
@@ -1729,6 +4542,56 @@ async function handleApi(req, res, url) {
   /* ---- Ringkasan harian (fitur lomba 5): GET /api/daily-summary ---- */
   if (req.method === 'GET' && pathname === '/api/daily-summary') {
     return sendJson(res, 200, buildDailySummary(loadOrders(), loadStock()));
+  }
+
+  /* ---- Rekap mingguan ke WA (saran 3, 2026-11-30) ----
+     GET /api/weekly-summary: angka + teks rekap siap kirim (rules only).
+     POST /api/weekly-summary/sent: tandai rekap minggu ini sudah
+     dikirim (dicatat di Jejak Agen, tanpa nomor telepon).
+     BATAS JUJUR: WhatsApp tidak mengizinkan pengiriman otomatis gratis
+     dari server. Dashboard hanya membuka wa.me dengan teks rekap —
+     pemilik menekan Kirim sendiri di WhatsApp. */
+  if (req.method === 'GET' && pathname === '/api/weekly-summary') {
+    return sendJson(res, 200, buildWeeklySummary(loadOrders(), loadStock(), loadAccounts()));
+  }
+  if (req.method === 'POST' && pathname === '/api/weekly-summary/sent') {
+    /* Selidikan (14): dashboard mengirim weekKey yang DITAMPILKAN saat
+       GET (lastWeekly.weekKey) — penanda memakai minggu itu, bukan
+       minggu hasil hitung-ulang saat POST. Tanpa ini, GET 23:59 +
+       POST 00:01 (flip tengah malam WIB) menandai minggu yang salah.
+       weekKey yang diterima hanya minggu ini atau minggu dari hitungan
+       sehari sebelumnya (flip semalam); kunci lain -> 400 supaya
+       dashboard memuat ulang rekap terbaru. */
+    var sentBody = {};
+    try { sentBody = JSON.parse(await readBody(req)); } catch (e) { sentBody = {}; }
+    var askedKey = (sentBody && typeof sentBody.weekKey === 'string') ? sentBody.weekKey.trim() : '';
+    /* B6: muat data SEKALI dan pakai ulang untuk kedua hitungan rekap —
+       sebelumnya tiap buildWeeklySummary mem-parse ulang orders.json
+       (5.000 pesanan) + stock + accounts; bila weekKey meleset
+       (flip tengah malam) biayanya dobel. */
+    var sentOrders = loadOrders();
+    var sentStock = loadStock();
+    var sentAccounts = loadAccounts();
+    var ws = buildWeeklySummary(sentOrders, sentStock, sentAccounts);
+    if (askedKey && askedKey !== ws.weekKey) {
+      var wsPrev = buildWeeklySummary(sentOrders, sentStock, sentAccounts, Date.now() - 24 * 3600 * 1000);
+      if (askedKey === wsPrev.weekKey) { ws = wsPrev; }
+      else {
+        return sendJson(res, 400, { error: 'Rekap minggu itu sudah lewat — muat ulang rekap terbaru.' });
+      }
+    }
+    /* R2-39: minggu yang sama tidak boleh ditandai 2x (overwrite
+       diam-diam) — tolak 409; minggu beda tetap 200. Riwayat per
+       minggu disimpan (loadWeeklySent memigrasi format lama). */
+    var history = loadWeeklySent();
+    if (history[ws.weekKey]) {
+      return sendJson(res, 409, { error: 'Rekap minggu ' + ws.weekKey + ' sudah ditandai terkirim.' });
+    }
+    var rec = { weekKey: ws.weekKey, sentAt: new Date().toISOString(), period: ws.period };
+    history[ws.weekKey] = { sentAt: rec.sentAt, period: ws.period };
+    saveWeeklySent(history);
+    logAgent('rekap', 'Rekap mingguan ' + ws.period.label + ' ditandai terkirim ke WA pemilik.', 'info');
+    return sendJson(res, 200, { ok: true, weekKey: ws.weekKey, sentAt: rec.sentAt });
   }
 
   /* ---- Harga kue (diubah pemilik lewat dashboard) ---- */
@@ -1758,6 +4621,97 @@ async function handleApi(req, res, url) {
     if (!changed) return sendJson(res, 200, { ok: true, prices: current, changed: 0 });
     savePrices(current);
     return sendJson(res, 200, { ok: true, prices: current, changed: changed });
+  }
+
+  /* ---- Hitung Harga: modal bahan + HPP + harga saran per segmen ----
+     GET /api/costing: data modal mentah per kue.
+     GET /api/costing/suggest: HPP/box, harga saat ini, untung %, dan
+     harga saran per segmen (remaja 30%, ibu-ibu 40%, kantor 55%).
+     POST /api/costing {id, ingredients, batchBoxes, otherPerBox}:
+     simpan modal SATU kue (validasi: nama bahan wajib, angka >= 0,
+     batchBoxes 1–1000, maks 30 bahan). Ketiganya owner-locked.
+     Harga pasar (refPrice) HANYA pembanding — tidak pernah dipakai
+     menghitung HPP; perhitungan selalu memakai harga beli pemilik. */
+  if (req.method === 'GET' && pathname === '/api/costing') {
+    const costing = loadCosting();
+    return sendJson(res, 200, {
+      costing: costing,
+      items: Object.keys(MENU).map(function (id) {
+        return { id: id, name: MENU[id].name, isi: MENU[id].isi };
+      })
+    });
+  }
+  if (req.method === 'GET' && pathname === '/api/costing/suggest') {
+    return sendJson(res, 200, {
+      items: suggestAllCosting(loadCosting()),
+      segments: [
+        { key: 'remaja', label: 'Remaja', marginPct: 30, reason: SEGMENT_REASONS.remaja },
+        { key: 'ibu', label: 'Ibu-ibu', marginPct: 40, reason: SEGMENT_REASONS.ibu },
+        { key: 'kantor', label: 'Kantor', marginPct: 55, reason: SEGMENT_REASONS.kantor }
+      ]
+    });
+  }
+  if (req.method === 'POST' && pathname === '/api/costing') {
+    let cBody;
+    try { cBody = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const cakeId = cBody && cBody.id;
+    if (!cakeId || !MENU[cakeId]) return sendJson(res, 400, { error: 'Kue tidak dikenal.' });
+    const entry = cBody && cBody.entry;
+    if (!entry || typeof entry !== 'object') return sendJson(res, 400, { error: 'Data modal tidak ada.' });
+    const cErrors = [];
+    if (!Array.isArray(entry.ingredients)) cErrors.push('Daftar bahan harus berupa daftar.');
+    else {
+      if (entry.ingredients.length > 30) cErrors.push('Maksimal 30 bahan per kue.');
+      entry.ingredients.forEach(function (ing, i) {
+        if (!ing || typeof ing.name !== 'string' || !ing.name.trim()) cErrors.push('Bahan ke-' + (i + 1) + ': nama wajib diisi.');
+        /* E-08 (ronde 6): nama bahan > 60 karakter DITOLAK 400 —
+           dulu dipotong diam-diam jadi 60 oleh normalizeCosting. */
+        if (ing && typeof ing.name === 'string' && ing.name.trim().length > 60) cErrors.push('Bahan ke-' + (i + 1) + ': nama maksimal 60 karakter.');
+        /* B4-B7: null/''/boolean diam-diam jadi 0 lewat Number() —
+           qty null (mis. 1e999 terkirim sebagai null) tersimpan 0 tanpa
+           pesan. Tolak 400 seperti priceQty 0 yang sudah ditolak.
+           E-06 (ronde 6): qty bahan WAJIB integer (samakan dengan
+           batchBoxes). E-09 (ronde 6): angka-bertipe-string ("100")
+           DITOLAK — samakan dengan batchBoxes yang menolak "10". */
+        if (ing && (typeof ing.qty !== 'number' || !Number.isInteger(ing.qty) || ing.qty < 0 || !isFinite(ing.qty))) cErrors.push('Bahan ' + (ing.name || ('ke-' + (i + 1))) + ': jumlah pakai harus bilangan bulat >= 0.');
+        /* R3-27: batas atas — qty raksasa / priceQty nyaris-nol /
+           harga raksasa membuat HPP Rp1,2 triliun (Rp1,2 triliun
+           dari priceQty 0,000001). */
+        if (ing && Number(ing.qty) > 1000000) cErrors.push('Bahan ' + (ing.name || ('ke-' + (i + 1))) + ': jumlah pakai maksimal 1.000.000.');
+        if (ing && (typeof ing.price !== 'number' || ing.price < 0 || !isFinite(ing.price))) cErrors.push('Bahan ' + (ing.name || ('ke-' + (i + 1))) + ': harga beli harus angka >= 0.');
+        if (ing && Number(ing.price) > 10000000) cErrors.push('Bahan ' + (ing.name || ('ke-' + (i + 1))) + ': harga beli maksimal Rp10.000.000.');
+        /* E-09: priceQty string ditolak. E-12: dua cek untuk 0
+           digabung jadi SATU pesan — cek kedua hanya jalan bila yang
+           pertama lolos (priceQty > 0 tapi < 0,01). */
+        if (ing && (typeof ing.priceQty !== 'number' || !isFinite(ing.priceQty) || ing.priceQty <= 0)) cErrors.push('Bahan ' + (ing.name || ('ke-' + (i + 1))) + ': jumlah satuan harga beli harus > 0.');
+        else if (ing && ing.priceQty < 0.01) cErrors.push('Bahan ' + (ing.name || ('ke-' + (i + 1))) + ': jumlah satuan harga beli minimal 0,01.');
+      });
+    }
+    if (entry.batchBoxes !== undefined &&
+        (!Number.isInteger(entry.batchBoxes) || entry.batchBoxes < 1 || entry.batchBoxes > 1000)) {
+      cErrors.push('Box per adonan harus 1–1000.');
+    }
+    if (entry.otherPerBox !== undefined &&
+        (typeof entry.otherPerBox !== 'number' ||
+         entry.otherPerBox < 0 || !isFinite(entry.otherPerBox))) {
+      cErrors.push('Biaya lain per box harus angka >= 0.');
+    }
+    /* R3-27: biaya lain juga dibatasi seperti harga. */
+    if (entry.otherPerBox !== undefined && Number(entry.otherPerBox) > 10000000) {
+      cErrors.push('Biaya lain per box maksimal Rp10.000.000.');
+    }
+    if (cErrors.length) return sendJson(res, 400, { error: cErrors.join(' ') });
+    const costing = loadCosting();
+    const normalized = normalizeCosting(Object.assign({}, costing, { [cakeId]: entry }));
+    costing[cakeId] = normalized[cakeId];
+    saveCosting(costing);
+    const computed = computeHpp(costing[cakeId]);
+    logAgent('costing', 'Hitung harga disimpan: ' + MENU[cakeId].name +
+      (computed ? ', HPP Rp' + computed.hpp.toLocaleString('id-ID') + '/box' : ' (belum ada bahan, HPP belum bisa dihitung)') + '.', 'info');
+    /* B4-B7: kembalikan entri yang TERSIMPAN (sudah dinormalisasi) di
+       respons — pemilik bisa melihat bila harga desimalnya di-floor
+       (mis. 4500.9 -> 4500), bukan diubah diam-diam. */
+    return sendJson(res, 200, { ok: true, item: suggestForCake(cakeId, costing), entry: costing[cakeId] });
   }
 
   /* ---- Pengaturan toko (buka/tutup + ambang gratis ongkir + pesan tutup) ----
@@ -1841,13 +4795,20 @@ async function handleApi(req, res, url) {
     var subKeys = (body && body.keys) || {};
     var p256dh = String(subKeys.p256dh || '').trim();
     var authKey = String(subKeys.auth || '').trim();
-    if (endpoint.indexOf('https://') !== 0) return sendJson(res, 400, { error: 'Endpoint push tidak valid.' });
+    if (endpoint.indexOf('https://') !== 0 || !isValidPushEndpoint(endpoint)) return sendJson(res, 400, { error: 'Endpoint push tidak valid.' });
     if (!p256dh || !authKey) return sendJson(res, 400, { error: 'Kunci langganan tidak lengkap.' });
     try {
       if (b64urlDecode(p256dh).length !== 65 || b64urlDecode(authKey).length !== 16) {
         return sendJson(res, 400, { error: 'Kunci langganan tidak valid.' });
       }
     } catch (e) { return sendJson(res, 400, { error: 'Kunci langganan tidak valid.' }); }
+    /* D-B2: kunci p256dh harus TITIK KURVA P-256 yang valid — 65 byte
+       acak (bukan titik kurva) ditolak di sini, bukan dibiarkan menumpuk
+       sebagai langganan mati. */
+    if (!isValidPushClientKey(p256dh)) return sendJson(res, 400, { error: 'Kunci langganan tidak valid.' });
+    /* D-B1: subscribe adalah jalur owner (aktivasi push) — di sinilah
+       kunci VAPID boleh dibuat bila belum ada (bukan dari jalur publik). */
+    try { ensureVapidKeys(); } catch (e) { return sendJson(res, 500, { error: 'Kunci VAPID tidak tersedia.' }); }
     var subs = loadSubs();
     var existing = subs.find(function (s) { return s.endpoint === endpoint; });
     if (existing) {
@@ -1859,27 +4820,117 @@ async function handleApi(req, res, url) {
     saveSubs(subs);
     return sendJson(res, 201, { ok: true, subscriptions: subs.length });
   }
+  /* R3-44: berhenti langganan push — hapus berdasarkan endpoint.
+     Endpoint tidak ada -> 404 (bukan sukses diam-diam). */
+  if (req.method === 'POST' && pathname === '/api/push/unsubscribe') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    var unsubEndpoint = String((body && body.endpoint) || '').trim();
+    if (!unsubEndpoint) return sendJson(res, 400, { error: 'Endpoint push tidak diberikan.' });
+    var unsubSubs = loadSubs();
+    var unsubIdx = unsubSubs.findIndex(function (s) { return s.endpoint === unsubEndpoint; });
+    if (unsubIdx === -1) return sendJson(res, 404, { error: 'Langganan push tidak ditemukan.' });
+    unsubSubs.splice(unsubIdx, 1);
+    saveSubs(unsubSubs);
+    return sendJson(res, 200, { ok: true, subscriptions: unsubSubs.length });
+  }
+  /* D-B1: aktivasi push (owner) — buat kunci VAPID bila belum ada dan
+     kembalikan public key-nya. GET /api/push/public-key sengaja
+     baca-saja (publik, tanpa efek samping); alur dashboard memanggil
+     endpoint ini dulu sebelum subscribe. */
+  if (req.method === 'POST' && pathname === '/api/push/activate') {
+    try { await readBody(req); } catch (e) { /* body boleh kosong */ }
+    var ensured = ensureVapidKeys();
+    return sendJson(res, 200, { ok: true, publicKey: b64urlEncode(ensured.keys.publicKey), purged: ensured.purged || 0 });
+  }
   if (req.method === 'POST' && pathname === '/api/push/test') {
     try { await readBody(req); } catch (e) { /* body boleh kosong */ }
+    /* R2-37: kirim paralel + timeout total 15 detik (di sendPushToAll).
+       D-B1: test adalah jalur owner — ensureKeys:true supaya kunci
+       dibuat di sini bila belum ada, dan penghapusan karena kunci
+       berganti/rusak dilaporkan jujur di removed. */
     var testResult = await sendPushToAll({
       title: 'Tes notifikasi Nia AI',
       body: 'Notifikasi pesanan aktif di perangkat ini. Pesanan baru nanti muncul di sini.',
       url: '/dashboard',
       tag: 'nia-test'
-    });
+    }, { timeoutMs: 15000, ensureKeys: true });
     return sendJson(res, 200, testResult);
   }
 
+  /* ---- B12: endpoint publik untuk toko (tanpa PIN dashboard) ----
+     GET /api/public/toasts: max 5 pesanan DISETUJUI terbaru, HANYA
+     {name: nama depan, item: nama kue} — tanpa WA / nama lengkap.
+     GET /api/public/subscriptions: bentuk sama seperti GET
+     /api/subscriptions privat, minus nomor WA (field sensitif) dan
+     hanya nama depan (R3-11) — tanpa nama lengkap. */
+  if (req.method === 'GET' && pathname === '/api/public/toasts') {
+    const toasts = loadOrders()
+      .filter(function (o) { return POINT_STATUSES.indexOf(o.status) !== -1; })
+      .sort(function (a, b) { return new Date(b.createdAt) - new Date(a.createdAt); })
+      .slice(0, 5)
+      .map(function (o) {
+        const firstName = String(o.nama || '').trim().split(/\s+/)[0] || 'Pelanggan';
+        const firstItem = (o.items && o.items[0]) || null;
+        const itemName = firstItem
+          ? (firstItem.name || (firstItem.id && MENU[firstItem.id] ? MENU[firstItem.id].name : null))
+          : null;
+        return { name: firstName, item: itemName };
+      })
+      .filter(function (t) { return !!t.item; });
+    return sendJson(res, 200, { toasts: toasts });
+  }
+  if (req.method === 'GET' && pathname === '/api/public/subscriptions') {
+    const publicSubs = loadSubscriptions().slice().reverse().map(function (s) {
+      /* R3-11: hanya nama DEPAN (seperti toast) — nama lengkap
+         pelanggan langganan tidak boleh diunduh siapa saja. */
+      return { id: s.id, name: firstNameOf(s.name), itemId: s.itemId, itemName: s.itemName,
+        day: s.day, qty: s.qty, status: s.status, createdAt: s.createdAt };
+    });
+    return sendJson(res, 200, { subscriptions: publicSubs });
+  }
+
   if (req.method === 'GET' && pathname === '/api/orders') {
-    const orders = loadOrders().slice().reverse(); // terbaru dulu
-    return sendJson(res, 200, { orders: orders });
+    /* B6: paginasi — tanpa limit, 5.000 pesanan = ~3 MB tiap polling
+       dashboard (15 dtk). Default 200 terbaru; ?limit=1..1000 &
+       ?offset= untuk halaman berikut. Dashboard memanggil tanpa
+       parameter dan hanya memakai d.orders — tetap jalan (200
+       terbaru + total). */
+    var allOrders = loadOrders().slice().reverse(); // terbaru dulu
+    var qLimit = Math.floor(Number(url.searchParams.get('limit')));
+    if (!Number.isInteger(qLimit) || qLimit < 1) qLimit = 200;
+    if (qLimit > 1000) qLimit = 1000;
+    var qOffset = Math.floor(Number(url.searchParams.get('offset')));
+    if (!Number.isInteger(qOffset) || qOffset < 0) qOffset = 0;
+    return sendJson(res, 200, {
+      orders: allOrders.slice(qOffset, qOffset + qLimit),
+      total: allOrders.length, limit: qLimit, offset: qOffset
+    });
   }
 
   // Lacak pesanan (pelanggan): satu pesanan berdasarkan kode NIA-...
+  // B2: tanpa PIN, pemanggil WAJIB mengirim ?waLast4 = 4 digit terakhir
+  // nomor WA pesanan (digit saja).
+  // R3-02: ID tidak ada DAN last4 salah sama-sama dijawab 404 + pesan
+  // yang sama ("Kode tidak ditemukan atau verifikasi gagal.") supaya
+  // bukan oracle keberadaan pesanan; 5x last4 salah per IP+orderId
+  // -> 429 selama 5 menit (orderLookupFails, BH6-A: di file).
   if (req.method === 'GET' && pathname.indexOf('/api/order/') === 0) {
     const id = decodeURIComponent(pathname.slice('/api/order/'.length));
+    const lookupIp = clientIp(req);
+    if (orderLookupBlocked(lookupIp, id)) {
+      return sendJson(res, 429, { error: 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.' });
+    }
     const order = loadOrders().find(function (o) { return o.id === id; });
-    if (!order) return sendJson(res, 404, { error: 'Kode tidak ditemukan, periksa lagi.' });
+    const waLast4 = String(url.searchParams.get('waLast4') || '').replace(/\D/g, '');
+    const waDigits = order ? normalizeWaNumber(order.waNumber).replace(/\D/g, '') : '';
+    if (!order || waLast4.length !== 4 || waDigits.slice(-4) !== waLast4) {
+      if (order && recordOrderLookupFail(lookupIp, id)) {
+        return sendJson(res, 429, { error: 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.' });
+      }
+      return sendJson(res, 404, { error: 'Kode tidak ditemukan atau verifikasi gagal.' });
+    }
+    clearOrderLookupFail(lookupIp, id);
     return sendJson(res, 200, {
       order: {
         id: order.id, nama: order.nama, items: order.items, subtotal: order.subtotal || order.total,
@@ -1902,14 +4953,17 @@ async function handleApi(req, res, url) {
     const stock = loadStock();
     const today = todayKeyJakarta(new Date());
     const todays = orders.filter(function (o) { return todayKeyJakarta(new Date(o.createdAt)) === today; });
-    const byStatus = { diterima: 0, 'perlu-persetujuan': 0, ditolak: 0 };
+    /* C1: ember 'dalam-proses' supaya jumlah per status = total pesanan. */
+    const byStatus = { diterima: 0, 'perlu-persetujuan': 0, ditolak: 0, 'dalam-proses': 0 };
     let incomeDiterima = 0, incomeMenunggu = 0;
     const sold = {};
     todays.forEach(function (o) {
       if (byStatus[o.status] !== undefined) byStatus[o.status]++;
-      if (o.status === 'diterima') incomeDiterima += o.total;
+      else if (['diproses', 'packing', 'siap-diambil', 'siap-diantar'].indexOf(o.status) !== -1) byStatus['dalam-proses']++;
+      if (POINT_STATUSES.indexOf(o.status) !== -1) incomeDiterima += o.total;
       if (o.status === 'perlu-persetujuan') incomeMenunggu += o.total;
-      if (o.status !== 'ditolak') {
+      /* B8: "terjual" hanya dari pesanan yang DISETUJUI. */
+      if (POINT_STATUSES.indexOf(o.status) !== -1) {
         (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
       }
     });
@@ -1921,6 +4975,7 @@ async function handleApi(req, res, url) {
       diterima: byStatus.diterima,
       menunggu: byStatus['perlu-persetujuan'],
       ditolak: byStatus.ditolak,
+      dalamProses: byStatus['dalam-proses'],
       incomeDiterima: incomeDiterima,
       incomeMenunggu: incomeMenunggu,
       bestSeller: best ? { id: best, name: MENU[best].name, qty: bestQty } : null,
@@ -1935,7 +4990,8 @@ async function handleApi(req, res, url) {
     const orders = loadOrders();
     const sold = {};
     orders.forEach(function (o) {
-      if (o.status === 'ditolak') return;
+      /* B8: best-seller hanya dari pesanan yang DISETUJUI. */
+      if (POINT_STATUSES.indexOf(o.status) === -1) return;
       (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
     });
     let best = null, bestQty = 0;
@@ -2014,6 +5070,13 @@ async function handleApi(req, res, url) {
       return sendJson(res, 400, { error: 'Jumlah restok harus 1–100 box.' });
     }
     const stock = loadStock();
+    /* Selidikan (9): pagu stok 200 box per kue — restok tanpa batas
+       atas bisa membengkakkan stok tanpa terlihat (panggilan tak
+       terbatas × 100 box). 200 = 10× stok awal, longgar untuk produksi
+       harian, tapi menghentikan penumpukan yang tidak disengaja. */
+    if (stock[id] + qty > 200) {
+      return sendJson(res, 400, { error: 'Stok maksimal 200 box per kue (saat ini ' + stock[id] + ' box).' });
+    }
     stock[id] += qty;
     saveJson(STOCK_FILE, stock);
     return sendJson(res, 200, { ok: true, stock: stockItems(stock) });
@@ -2049,6 +5112,37 @@ async function handleApi(req, res, url) {
     }
     let body;
     try { body = JSON.parse(raw); } catch (e) { return sendJson(res, 400, { error: 'Isi pesanan tidak valid.' }); }
+    /* R3-38: header Authorization ADA tapi token tidak valid/
+       kedaluwarsa -> 401, jangan fallback tamu diam-diam (member
+       kehilangan poin + diskon tier tanpa peringatan). Tanpa header
+       sama sekali = tamu biasa, tetap boleh memesan. */
+    if (req.headers && req.headers.authorization &&
+        !sessionAccountFromReq(req)) {
+      return sendJson(res, 401, { error: 'Sesi member tidak valid atau sudah kedaluwarsa. Silakan masuk lagi sebelum memesan.' });
+    }
+    /* R3-36: bila voucherCode diisi, batasi 20/menit per IP — sama
+       seperti /api/vouchers/check — supaya kode POIN tidak bisa
+       dienumerasi lewat jalur order (400 "tidak ditemukan" vs 201
+       adalah oracle kode valid). */
+    if (body.voucherCode) {
+      if (!checkRateLimit(clientIp(req), 'order-voucher', 20, 60 * 1000)) {
+        return sendJson(res, 429, { error: 'Terlalu banyak percobaan kode voucher — coba lagi sebentar.' });
+      }
+    }
+    /* R2-07/R3-07: idempotency server — kunci dari header
+       `Idempotency-Key`. Cek replay TIDAK lagi di sini (sebelum lock —
+       itu yang membuat dua proses paralel sama-sama membuat pesanan,
+       R3-07); cek + simpan kunci dilakukan DI DALAM jendela file lock
+       di bawah, dan kunci diikat ke hash payload+WA supaya replay
+       dengan body berbeda ditolak 409, bukan mengembalikan pesanan
+       orang lain. Tanpa header, perilaku lama (selalu pesanan baru). */
+    const idemKey = String((req.headers && req.headers['idempotency-key']) || '').trim().slice(0, 200) || null;
+    /* B1: toko tutup -> tolak pesanan (dulu: tidak pernah diperiksa,
+       pesanan masuk dan stok terpotong saat toko tutup). */
+    const shopSettings = loadSettings();
+    if (!shopSettings.open) {
+      return sendJson(res, 400, { error: shopSettings.openMessage || 'Toko sedang tutup.' });
+    }
     const nama = String(body.nama || '').trim();
     if (!nama) return sendJson(res, 400, { error: 'Isi dulu nama kamu' });
     // Data konfirmasi pembayaran (wajib di langkah bayar): nama pengirim
@@ -2057,35 +5151,149 @@ async function handleApi(req, res, url) {
     if (!senderName) return sendJson(res, 400, { error: 'Isi dulu nama pengirim' });
     const waNumber = normalizeWaNumber(body.waNumber);
     if (!validWaNumber(waNumber)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid' });
+    /* R3-10: maks 5 pesanan `perlu-persetujuan` per WA — lebih dari
+       itu ditolak 429 sampai pemilik memutuskan pesanan sebelumnya,
+       supaya satu WA tidak membanjiri antrean persetujuan dan
+       menguras stok dengan pesanan fiktif tanpa pembayaran. */
+    const pendingForWa = loadOrders().filter(function (o) {
+      return o.status === 'perlu-persetujuan' && normalizeWaNumber(o.waNumber) === waNumber;
+    }).length;
+    if (pendingForWa >= 5) {
+      return sendJson(res, 429, { error: 'Terlalu banyak pesanan menunggu persetujuan untuk nomor WA ini (maks 5). Tunggu pemilik memutuskan pesanan sebelumnya.' });
+    }
     const rawItems = Array.isArray(body.items) ? body.items : [];
     if (!rawItems.length) return sendJson(res, 400, { error: 'Keranjang masih kosong.' });
     const items = [];
     for (let i = 0; i < rawItems.length; i++) {
       const id = rawItems[i].id;
-      const qty = Math.floor(Number(rawItems[i].qty));
+      /* E-05 (ronde 6): qty WAJIB number integer — boolean true
+         (Number(true)=1), pecahan 2.5 (di-floor diam-diam jadi 2),
+         null, dan objek ditolak 400. KECUALI string numerik ("2"):
+         perilaku lamanya DIPERTAHANKAN (keputusan pemilik, masih
+         terbuka — lihat "perlu dicek" #24 ronde 6), jadi string tetap
+         dikonversi seperti dulu. */
+      const rawQty = rawItems[i].qty;
+      if (typeof rawQty !== 'number' && typeof rawQty !== 'string') {
+        return sendJson(res, 400, { error: 'Item pesanan tidak valid.' });
+      }
+      if (typeof rawQty === 'number' && !Number.isInteger(rawQty)) {
+        return sendJson(res, 400, { error: 'Item pesanan tidak valid.' });
+      }
+      const qty = Math.floor(Number(rawQty));
       if (!MENU[id] || !Number.isInteger(qty) || qty < 1 || qty > 99) {
         return sendJson(res, 400, { error: 'Item pesanan tidak valid.' });
       }
-      items.push({ id: id, name: MENU[id].name, isi: MENU[id].isi, qty: qty, price: priceOf(id), subtotal: priceOf(id) * qty });
+      // K2: gabungkan baris duplikat per id — cek stok di bawah memakai
+      // qty gabungan, jadi [{lapis,15},{lapis,15}] dari stok 20 ditolak
+      // (bukan lolos per baris lalu oversell).
+      const existing = items.find(function (x) { return x.id === id; });
+      if (existing) {
+        existing.qty += qty;
+        /* R2-29: batas 99 berlaku untuk qty GABUNGAN per item, bukan
+           per baris — [{lapis,99},{lapis,99}] sebelumnya lolos jadi
+           198 box. */
+        if (existing.qty > 99) {
+          return sendJson(res, 400, { error: 'Jumlah ' + MENU[id].name + ' maksimal 99 box per pesanan.' });
+        }
+        existing.subtotal = existing.price * existing.qty;
+      } else {
+        items.push({ id: id, name: MENU[id].name, isi: MENU[id].isi, qty: qty, price: priceOf(id), subtotal: priceOf(id) * qty });
+      }
+    }
+    /* C2: method bayar / cara antar yang tidak dikenal DITOLAK (dulu:
+       diam-diam diubah jadi qris / ambil sendiri). Kosong = default
+       lama (qris / ambil) supaya client lama tetap jalan. */
+    if (body.method !== undefined && body.method !== null && body.method !== '' &&
+        body.method !== 'qris' && body.method !== 'dana') {
+      return sendJson(res, 400, { error: 'Metode bayar tidak dikenal.' });
     }
     const method = body.method === 'dana' ? 'dana' : 'qris';
+    if (body.delivery && body.delivery.method !== undefined && body.delivery.method !== null &&
+        body.delivery.method !== '' && body.delivery.method !== 'ambil' && body.delivery.method !== 'antar') {
+      return sendJson(res, 400, { error: 'Cara antar tidak dikenal.' });
+    }
     const catatan = String(body.catatan || '').trim().slice(0, 300);
     // Foto bukti (opsional): validasi dulu SEBELUM stok dipotong, supaya
     // pesanan yang ditolak karena bukti tidak merusak stok.
     let parsedProof = null;
     if (body.proof !== undefined && body.proof !== null && body.proof !== '') {
-      parsedProof = parseProof(body.proof);
+      /* Gelombang 2 (#1): lewati cek dedup bukti bila kunci idempotency
+         cocok dengan entri yang sudah ada — itu replay, bukan pemakaian
+         ulang bukti. Cek replay di dalam lock yang memutuskan. */
+      const proofDedupSkip = !!idemKey &&
+        loadIdempotency().some(function (e) { return e.key === idemKey; });
+      parsedProof = parseProof(body.proof, { skipDedup: proofDedupSkip });
       if (parsedProof.error) return sendJson(res, 400, { error: parsedProof.error });
     }
     // Validasi stok SEBELUM mengurangi: pesanan tidak boleh melebihi stok
     // yang tersisa — kalau ada yang kurang, tolak dengan pesan yang jelas
     // dan JANGAN potong stok sama sekali.
+    /* R2-16: kunci antar-proses di sekitar cek-stok -> potong -> simpan
+       pesanan -> catat voucher (withFileLock). Dilepas setelah voucher
+       dicatat di bawah, dan SEBELUM tiap return 400 di dalam jendela
+       ini — jangan return dari jendela terkunci tanpa melepas dulu.
+       B5: varian async supaya menunggu lock tidak membekukan loop. */
+    await acquireFileLockAsync();
+    /* 6B-01: seluruh jendela terkunci dibungkus try/finally — exception
+       apa pun di tengah (data korup, saveJson gagal, dsb.) TETAP
+       melepas lock; tanpa ini lock bocor sampai stale 5 dtk dan semua
+       request terkunci berikutnya macet. Release eksplisit di tiap
+       return di bawah tetap ada (pola lama); finally hanya pengaman
+       dan idempotent (release ganda berurutan tanpa await di antaranya
+       tidak bisa dicuri proses lain).
+       D (ronde 6, perbaikan tabrakan): `order` dipakai LAGI sesudah
+       finally (cek bukti + push + return 201) — jadi dideklarasikan
+       di luar try; kalau tetap `const` di dalam try, POST /api/order
+       selalu 500 ReferenceError: order is not defined. */
+    let order = null;
+    try {
+    /* R3-07: cek replay DI DALAM lock (cek + simpan kunci dalam lock
+       yang sama). Kunci lama tanpa payloadHash (sebelum perbaikan ini)
+       diperlakukan seperti replay yang cocok — hanya kunci BARU yang
+       terikat hash; replay kunci lama dengan body berbeda tetap
+       mengembalikan pesanan lama (kompatibilitas), tapi semua kunci
+       baru menolak body berbeda dengan 409. */
+    if (idemKey) {
+      const prevEntry = loadIdempotency().find(function (e) { return e.key === idemKey; }) || null;
+      if (prevEntry) {
+        const prevOrder = loadOrders().find(function (o) { return o.id === prevEntry.orderId; });
+        if (prevOrder) {
+          const thisHash = idempotencyPayloadHash(body, waNumber, items);
+          if (prevEntry.payloadHash && prevEntry.payloadHash !== thisHash) {
+            releaseFileLock();
+            return sendJson(res, 409, { error: 'Kunci idempotency ini sudah dipakai untuk pesanan lain — kirim ulang dengan kunci baru.' });
+          }
+          /* Gelombang 2 (#1): bukti JUGA bagian dari payload — hash di
+             atas tidak mencakup foto bukti. Kunci yang sama dengan bukti
+             BERBEDA bukan replay → 409 (bukti baru tidak boleh diam-diam
+             diabaikan lalu mengembalikan pesanan lama). */
+          const thisProofHash = parsedProof ? parsedProof.hash : null;
+          if ((prevOrder.proofHash || null) !== thisProofHash) {
+            releaseFileLock();
+            return sendJson(res, 409, { error: 'Kunci idempotency ini sudah dipakai untuk pesanan lain — kirim ulang dengan kunci baru.' });
+          }
+          releaseFileLock();
+          return sendJson(res, 201, { order: prevOrder, idempotentReplay: true });
+        }
+        /* R3-20: entri tanpa pesanan (sisa reset) sudah dibuang oleh
+           loadIdempotency — lanjut membuat pesanan baru. */
+      }
+    }
     const stock = loadStock();
     for (let i = 0; i < items.length; i++) {
       if (items[i].qty > stock[items[i].id]) {
+        releaseFileLock();
         return sendJson(res, 400, { error: 'Stok ' + MENU[items[i].id].name +
           ' tidak cukup (tersisa ' + stock[items[i].id] + ').' });
       }
+    }
+    /* R2-24 (integrasi): cek ulang hash bukti di DALAM kunci — parseProof
+       di atas berjalan sebelum lock, jadi dua order dengan bukti identik
+       yang masuk bersamaan bisa sama-sama lolos. Cek di sini, sebelum
+       stok dipotong, supaya penolakan tidak membocorkan stok. */
+    if (parsedProof && proofHashInUse(parsedProof.hash)) {
+      releaseFileLock();
+      return sendJson(res, 400, { error: 'Foto bukti ini sudah dipakai pesanan lain.' });
     }
     // Promo aktif (kalau ada): harga per item yang cocok didiskon, dan
     // dicatat di pesanan sebagai promoApplied.
@@ -2109,7 +5317,14 @@ async function handleApi(req, res, url) {
     const calc = orderTotal(items); // subtotal dihitung server — JANGAN percaya total dari client
     // FITUR 2 — pre-order: 'today' (default) atau 'tomorrow'.
     // Stok dipotong saat pesanan dibuat (reservasi sekarang) — lihat README.
-    const fulfil = body.fulfil === 'tomorrow' ? 'tomorrow' : 'today';
+    // #1: batas 16:00 WIB DITEGAKKAN server — pesanan "Hari ini" yang
+    // masuk sesudah 16:00 WIB diubah jadi pre-order Besok.
+    let fulfil = body.fulfil === 'tomorrow' ? 'tomorrow' : 'today';
+    let cutoffApplied = false;
+    if (fulfil === 'today' && isAfterCutoff(new Date())) {
+      fulfil = 'tomorrow';
+      cutoffApplied = true;
+    }
     const fulfilDate = fulfil === 'tomorrow' ? tomorrowKeyJakarta() : todayKeyJakarta(new Date());
     const fulfilLabel = fulfil === 'tomorrow'
       ? 'Besok, ' + jakartaDateLong(new Date(Date.now() + 24 * 3600 * 1000))
@@ -2119,8 +5334,14 @@ async function handleApi(req, res, url) {
     let voucher = null;
     if (body.voucherCode) {
       const v = findVoucher(body.voucherCode);
-      const chk = voucherCheck(v);
-      if (!chk.valid) return sendJson(res, 400, { error: chk.reason });
+      const chk = voucherCheck(v, loadOrders());
+      if (!chk.valid) { releaseFileLock(); return sendJson(res, 400, { error: chk.reason }); }
+      /* B7: voucher khusus pelanggan (forWa) hanya boleh dipakai WA
+         yang dituju — bandingkan setelah normalisasi (08 <-> 62). */
+      if (v.forWa && normalizeWaNumber(v.forWa) !== waNumber) {
+        releaseFileLock();
+        return sendJson(res, 400, { error: 'Voucher ini khusus untuk nomor WA lain.' });
+      }
       voucher = { code: v.code, discountPct: v.discountPct, discountAmount: 0 };
     }
     // FITUR 7 — pengiriman: 'ambil' (gratis, default) atau 'antar' ke zona
@@ -2134,20 +5355,23 @@ async function handleApi(req, res, url) {
     let delivery = { method: 'ambil', zoneId: null, zoneName: 'Ambil Sendiri', fee: 0, freeShipping: false };
     if (body.delivery && body.delivery.method === 'antar') {
       const zone = loadZones().find(function (z) { return z.id === body.delivery.zoneId; });
-      if (!zone) return sendJson(res, 400, { error: 'Area antar tidak ditemukan.' });
+      if (!zone) { releaseFileLock(); return sendJson(res, 400, { error: 'Area antar tidak ditemukan.' }); }
       const threshold = loadSettings().freeShippingThreshold;
       const free = calc.total >= threshold;
       delivery = { method: 'antar', zoneId: zone.id, zoneName: zone.name,
         fee: free ? 0 : zone.fee, freeShipping: free };
     }
     // FITUR member tier (Gelombang B): diskon tier dari poin akun.
-    // accountWa = WA akun yang login; kalau tidak ada, pakai waNumber
-    // dari form. Diskon tier = discountPct x subtotal (setelah promo,
+    // Diskon tier = discountPct x subtotal (setelah promo,
     // sebelum ongkir). Voucher + tier TIDAK digabung — yang dipakai
     // hanya diskon yang LEBIH BESAR (nominal rupiah).
     // Gelombang C: pesanan dengan token sesi login terikat ke AKUN
     // (accountEmail) — poin + tier dihitung dari akun, bukan dari WA
-    // form. Tanpa token, perilaku lama (accountWa / waNumber) tetap.
+    // form. Tanpa token, tier dihitung dari WA pengirim (waNumber)
+    // pada pesanan ini. K3: field body.accountWa DIHAPUS — itu klaim
+    // tanpa bukti (siapa pun bisa mengisi WA member lain dan mencuri
+    // diskon tier); toko sendiri tidak pernah mengirim field itu
+    // (member asli lewat header Authorization, lihat agent-hook.js).
     const sessionAuth = sessionAccountFromReq(req);
     let tierInfo, tierWa = waNumber, sessionEmail = null;
     if (sessionAuth) {
@@ -2155,30 +5379,99 @@ async function handleApi(req, res, url) {
       tierInfo = tierFor(accountPointsForEmail(sessionEmail, loadOrders()).points);
       tierWa = normalizeWaNumber(sessionAuth.account.wa);
     } else {
-      const tierWaRaw = body.accountWa ? normalizeWaNumber(body.accountWa) : waNumber;
-      tierWa = validWaNumber(tierWaRaw) ? tierWaRaw : waNumber;
-      tierInfo = tierFor(accountPoints(tierWa, loadOrders()).points);
+      // R2-03 (penutup K3): tamu TANPA sesi login SELALU Bronze
+      // (tierDiscount 0). WA pengirim bukan bukti kepemilikan — siapa
+      // pun bisa mengisi waNumber member lain dan mencuri diskon tier.
+      // Diskon tier hanya untuk member yang login (sesi di atas).
+      tierWa = waNumber;
+      tierInfo = tierFor(0);
     }
     const tierNominal = Math.round(calc.total * tierInfo.discountPct / 100);
     const voucherDiscount = voucher ? Math.round(calc.total * voucher.discountPct / 100) : 0;
-    const tierWins = tierNominal > voucherDiscount;
+    /* E-10 (ronde 6): SERI (tierNominal == voucherDiscount) dimenangkan
+       TIER (>=, bukan >) — voucher TIDAK dikonsumsi. Sebelumnya voucher
+       menang saat seri dan voucher POIN hasil tukar poin ikut hangus,
+       padahal member tidak mendapat satu rupiah pun lebih banyak dari
+       diskon tier gratisnya. */
+    const tierWins = tierNominal >= voucherDiscount;
     const tierDiscount = tierWins ? tierNominal : 0;
     const appliedDiscount = tierWins ? tierNominal : voucherDiscount;
     if (voucher) voucher.discountAmount = tierWins ? 0 : voucherDiscount;
     // Total akhir = subtotal (harga promo) - diskon yang dipakai + ongkir.
     const finalTotal = calc.total - appliedDiscount + delivery.fee;
+    /* B4-B1: total Rp0/negatif tidak boleh tercatat — voucher 50% di
+       harga Rp1 membulatkan diskon jadi Rp1 (= 100%, pesanan gratis).
+       Ditolak sebelum stok dipotong / voucher dipakai. */
+    if (finalTotal <= 0) {
+      releaseFileLock();
+      return sendJson(res, 400, { error: 'Total pesanan tidak valid (Rp0 atau kurang) — tambah jumlah atau pakai voucher lain.' });
+    }
+    /* R2-06: bandingkan dengan total yang dilihat pelanggan
+       (`expectedTotal` dari toko, dikirim agent-hook.js). Tolak 409
+       bila total server LEBIH BESAR (pelanggan akan kurang bayar —
+       harga/ongkir/promo berubah di tengah checkout). Bila total
+       server LEBIH KECIL (harga turun, atau estimasi tier member di
+       toko basi karena poin berubah di tengah sesi), pesanan DITERIMA
+       dengan total server — menolaknya akan menjebak pelanggan dalam
+       409 berulang, karena toko menghitung ulang dari estimasi yang
+       sama. Tanpa expectedTotal (client lama/API langsung): perilaku
+       lama. Dicek SEBELUM stok dipotong / voucher dipakai. */
+    if (body.expectedTotal !== undefined && body.expectedTotal !== null && body.expectedTotal !== '') {
+      const expected = Math.floor(Number(body.expectedTotal));
+      /* B4-B8: expectedTotal BUKAN angka >= 0 ditolak 400 — bukan 409
+         yang menyesatkan (untuk -1) atau diabaikan diam-diam (untuk
+         "abc" yang jadi NaN). */
+      if (!Number.isFinite(expected) || expected < 0) {
+        releaseFileLock();
+        return sendJson(res, 400, { error: 'Total yang diharapkan tidak valid — harus angka 0 atau lebih.' });
+      }
+      if (Number.isFinite(expected) && finalTotal > expected) {
+        /* R2-16: return dari jendela terkunci WAJIB melepas lock dulu
+           (seperti semua return 400 di jendela ini) — kalau tidak, lock
+           bocor dan order berikutnya lock-timeout 10 detik. */
+        releaseFileLock();
+        return sendJson(res, 409, {
+          error: 'Harga berubah — total terbaru ' + fmt(finalTotal) + ', cek lagi sebelum bayar.',
+          serverTotal: finalTotal, expectedTotal: expected
+        });
+      }
+      /* R3-08: arah sebaliknya juga ditolak bila selisihnya
+         SIGNIFIKAN (> Rp1.000) — pelanggan akan kelebihan bayar
+         (total layar/WA lebih tinggi dari total server). Selisih
+         kecil (<= Rp1.000, mis. pembulatan) tetap diterima seperti
+         sebelumnya. Kontrak respons: serverTotal + expectedTotal
+         wajib ada supaya toko bisa menampilkan total baru. */
+      if (Number.isFinite(expected) && expected - finalTotal > 1000) {
+        releaseFileLock();
+        return sendJson(res, 409, {
+          error: 'Total berubah — total terbaru ' + fmt(finalTotal) + ', cek lagi sebelum bayar.',
+          serverTotal: finalTotal, expectedTotal: expected
+        });
+      }
+    }
     const status = orderStatus(finalTotal, calc.qty);
-    // Kurangi stok (sudah divalidasi di atas, jadi tidak mungkin negatif),
-    // catat yang benar-benar terpotong untuk pengembalian saat ditolak.
+    /* Gelombang 2 (#8): jurnal atomik SEBELUM stok dipotong — berisi
+       order + deducted + stockBefore + kunci idempotency. Crash di
+       antara tulis file mana pun → boot memulihkan stok dari jurnal
+       (bila order tidak tercatat) atau menghapus jurnal saja (bila
+       order sudah ada). stockBefore dicatat supaya pemulihan tepat:
+       bila potongan belum mendarat, stok sudah sama dengan stockBefore
+       dan tidak ditambah lagi. Jurnal dihapus sesudah pesanan +
+       idempotency tersimpan (di bawah). */
+    const orderId = 'NIA-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 900 + 100);
+    // Jumlah yang benar-benar terpotong, untuk pengembalian saat ditolak.
     const deducted = {};
+    const stockBefore = {};
     items.forEach(function (it) {
-      const before = stock[it.id];
-      stock[it.id] = Math.max(0, before - it.qty);
-      deducted[it.id] = before - stock[it.id];
+      // K2: JUMLAHKAN, jangan timpa — kalau satu id muncul dua baris,
+      // penolakan harus mengembalikan seluruh yang terpotong.
+      deducted[it.id] = (deducted[it.id] || 0) + it.qty;
+      stockBefore[it.id] = stock[it.id];
     });
-    saveJson(STOCK_FILE, stock);
-    const order = {
-      id: 'NIA-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 900 + 100),
+    /* D (ronde 6, perbaikan tabrakan 6B-01): `order` dideklarasikan di
+       luar try (let order = null di atas) — isi di sini tanpa const. */
+    order = {
+      id: orderId,
       nama: nama, items: items, subtotal: calc.total, total: finalTotal, totalQty: calc.qty,
       method: method, catatan: catatan, status: status, deducted: deducted,
       senderName: senderName, waNumber: waNumber,
@@ -2188,8 +5481,25 @@ async function handleApi(req, res, url) {
       voucher: voucher, delivery: delivery,
       tier: tierInfo.tier, tierDiscount: tierDiscount,
       proofUrl: null,
+      proofHash: parsedProof ? parsedProof.hash : null, /* R2-24: hash SHA-256 bukti, untuk tolak pemakaian ulang */
       createdAt: new Date().toISOString()
     };
+    /* Gelombang 2 (#8): jurnal ditulis SEBELUM potong stok (tulis
+       atomik). Isi order di sini adalah cuplikan sebelum proofUrl /
+       agentMessage diisi — yang dipakai pemulihan hanya orderId,
+       deducted, stockBefore, idemKey, dan proofFile. */
+    saveJson(PENDING_ORDER_FILE, {
+      orderId: orderId, order: order, deducted: deducted, stockBefore: stockBefore,
+      idemKey: idemKey,
+      payloadHash: idemKey ? idempotencyPayloadHash(body, waNumber, items) : null,
+      proofFile: parsedProof ? (orderId + '.' + parsedProof.ext) : null,
+      createdAt: new Date().toISOString()
+    });
+    // Kurangi stok (sudah divalidasi di atas, jadi tidak mungkin negatif).
+    items.forEach(function (it) {
+      stock[it.id] = Math.max(0, stock[it.id] - it.qty);
+    });
+    saveJson(STOCK_FILE, stock);
     if (parsedProof) {
       order.proofUrl = saveProof(order.id, parsedProof);
       // Tanpa kunci Gemini: nyatakan jujur belum dicek (simulasi).
@@ -2205,18 +5515,20 @@ async function handleApi(req, res, url) {
             checkedAt: new Date().toISOString() };
     }
     order.agentMessage = agentMessageFor(order);
+    /* #1: beri tahu pemesan bahwa pesanannya jadi pre-order besok
+       karena masuk sesudah batas 16:00 WIB. */
+    if (cutoffApplied) {
+      order.cutoffNote = 'Pesanan masuk setelah batas 16:00 WIB, jadi diproses sebagai pre-order besok.';
+      order.agentMessage += ' ' + order.cutoffNote;
+    }
     const orders = loadOrders();
     orders.push(order);
     saveJson(ORDERS_FILE, orders);
-    /* Jejak agen (fitur lomba 2): catat pesanan + stok yang menipis. */
-    if (order.status === 'perlu-persetujuan') {
-      logAgent('order', 'Pesanan ' + order.nama + ' dicatat — total ' + fmt(order.total) +
-        ', perlu persetujuan pemilik.', 'approval');
-    } else {
-      logAgent('order', 'Pesanan ' + order.nama + ' dicatat: ' +
-        order.items.map(function (it) { return it.qty + ' \u00d7 ' + MENU[it.id].name; }).join(', ') +
-        ', total ' + fmt(order.total) + '.', 'auto');
-    }
+    /* Jejak agen (fitur lomba 2): catat pesanan + stok yang menipis.
+       Semua pesanan baru menunggu persetujuan pemilik (aturan 2026-11-30)
+       — tidak ada lagi pencatatan otomatis sebagai 'diterima'. */
+    logAgent('order', 'Pesanan ' + order.nama + ' dicatat — total ' + fmt(order.total) +
+      ', perlu persetujuan pemilik.', 'approval');
     Object.keys(stock).forEach(function (id) {
       if (stock[id] <= 5) {
         logAgent('stok', 'Stok ' + MENU[id].name + ' menipis: tinggal ' + stock[id] + ' box.', 'info');
@@ -2236,11 +5548,36 @@ async function handleApi(req, res, url) {
     // sistem). Kalau pemilik menolak pesanan, pemakaian dikembalikan
     // (lihat /api/approve). Kalau yang dipakai justru diskon tier
     // (tier lebih besar), voucher tidak terpakai — pemakaian tidak berkurang.
-    if (voucher && !tierWins) {
+    // B4-B1: pemakaian HANYA dicatat bila voucher benar-benar memberi
+    // diskon (discountAmount > 0) — voucher sekali pakai tidak boleh
+    // hangus untuk diskon Rp0 (mis. 5% dari Rp1 = Rp0 karena pembulatan).
+    if (voucher && !tierWins && voucher.discountAmount > 0) {
       const vouchers = loadVouchers();
       const v = vouchers.find(function (x) { return x.code === voucher.code; });
       if (v) { v.usedCount += 1; saveVouchers(vouchers); }
     }
+    /* R3-07: simpan kunci idempotency DI DALAM lock yang sama dengan
+       cek replay di atas (permintaan yang gagal validasi tidak
+       menyimpan kunci, jadi percobaan ulang dengan kunci yang sama
+       tetap bisa jalan). Kunci diikat ke hash payload+WA. */
+    if (idemKey) {
+      const idemList = loadIdempotency();
+      if (!idemList.some(function (e) { return e.key === idemKey; })) {
+        idemList.push({ key: idemKey, orderId: order.id,
+          payloadHash: idempotencyPayloadHash(body, waNumber, items),
+          createdAt: new Date().toISOString() });
+        saveIdempotency(idemList);
+      }
+    }
+    /* Gelombang 2 (#8): pesanan + idempotency sudah tersimpan — jurnal
+       tidak lagi dibutuhkan. Crash sebelum baris ini → boot menghapus
+       jurnal saja (pesanan sudah ada) atau memulihkan stok (pesanan
+       belum ada). */
+    try { fs.unlinkSync(PENDING_ORDER_FILE); } catch (e) { /* belum ada — abaikan */ }
+    /* R2-16: jendela terkunci selesai — stok + pesanan + voucher sudah
+       tersimpan. Pemeriksaan bukti + push jalan di luar lock. */
+    releaseFileLock();
+    } finally { releaseFileLock(); } /* 6B-01: lepas lock bila exception di tengah jendela terkunci */
     if (parsedProof && effectiveGeminiKey() && agentHealthCache.status !== 'key-bermasalah') {
       checkProofWithGemini(order.id, parsedProof).catch(function () { /* fallback sudah di dalam */ });
     } else if (parsedProof && agentHealthCache.status === 'key-bermasalah') {
@@ -2259,33 +5596,73 @@ async function handleApi(req, res, url) {
     const id = decodeURIComponent(pathname.slice('/api/approve/'.length));
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
-    const orders = loadOrders();
-    const order = orders.find(function (o) { return o.id === id; });
+    let orders = loadOrders();
+    let order = orders.find(function (o) { return o.id === id; });
     if (!order) return sendJson(res, 404, { error: 'Pesanan tidak ditemukan.' });
     if (order.status !== 'perlu-persetujuan') {
       return sendJson(res, 400, { error: 'Pesanan ini sudah ' + order.status + ', tidak bisa diubah lagi.' });
     }
+    /* R2-16: kunci antar-proses di sekitar setujui/tolak (pengembalian
+       stok + voucher di applyRejectSideEffects) -> simpan pesanan.
+       B5: varian async supaya menunggu lock tidak membekukan loop.
+       6B-01: try/finally — exception di tengah (mis. itemsSummary
+       melempar untuk itemId tak dikenal) tetap melepas lock. */
+    await acquireFileLockAsync();
+    try {
+    /* B5: muat ulang DI DALAM lock — dengan lock async, handler lain
+       bisa jalan di antara loadOrders di atas dan lock ini; menyimpan
+       salinan lama akan menimpa perubahan mereka. Validasi ulang
+       statusnya (bisa berubah selagi menunggu lock). */
+    orders = loadOrders();
+    order = orders.find(function (o) { return o.id === id; });
+    if (!order) { releaseFileLock(); return sendJson(res, 404, { error: 'Pesanan tidak ditemukan.' }); }
+    if (order.status !== 'perlu-persetujuan') {
+      releaseFileLock();
+      return sendJson(res, 400, { error: 'Pesanan ini sudah ' + order.status + ', tidak bisa diubah lagi.' });
+    }
+    /* B4: sembuhkan tolak yang terpotong crash sebelum memproses
+       yang baru (di dalam lock yang sama). */
+    healIncompleteRejects(orders);
     if (body.approve === true) {
+      /* R3-06 + E-01 (ronde 6): guard setujui memakai hitungan
+         EFEKTIF (voucherApprovedUses — pemakaian voucher yang SUDAH
+         disetujui, dihitung dari pesanan; pesanan 'perlu-persetujuan'
+         — termasuk yang basi > 24 jam — BELUM dihitung sebagai
+         pemakaian, sama seperti cek voucher saat order dibuat),
+         BUKAN usedCount mentah. Dengan usedCount mentah, pesanan basi
+         + pesanan baru (keduanya memegang voucher maxUses=1) saling
+         mengunci: keduanya 400 dan tidak ada yang bisa disetujui
+         (deadlock). Dengan hitungan efektif, salah satu bisa
+         disetujui; yang kedua tetap ditolak 400 sesudah yang pertama
+         disetujui — guard R3-06 tetap mencegah pemakaian ganda yang
+         disetujui. */
+      if (order.voucher && order.voucher.code && (order.voucher.discountAmount || 0) > 0) {
+        var vChk = loadVouchers().find(function (x) { return x.code === order.voucher.code; });
+        var vEff = vChk ? voucherApprovedUses(vChk, orders) + 1 : 0;
+        if (vChk && vEff > vChk.maxUses) {
+          releaseFileLock();
+          return sendJson(res, 400, { error: 'Voucher ' + vChk.code + ' sudah dipakai ' + (vEff - 1) +
+            'x (maks ' + vChk.maxUses + 'x) — pesanan ini tidak bisa disetujui.' });
+        }
+      }
       order.status = 'diterima';
+      /* R3-54: catat approvedAt — metrik harian memakai tanggal ini. */
+      order.approvedAt = new Date().toISOString();
       order.agentMessage = 'Pesanan ' + order.nama + ' disetujui pemilik toko: ' +
         itemsSummary(order.items) + ', total ' + fmt(order.total) + '.';
     } else if (body.approve === false) {
-      order.status = 'ditolak';
-      order.agentMessage = 'Pesanan ' + order.nama + ' ditolak pemilik toko.';
-      // Kembalikan stok yang tadi terpotong.
-      const stock = loadStock();
-      Object.keys(order.deducted || {}).forEach(function (itemId) { stock[itemId] += order.deducted[itemId]; });
-      saveJson(STOCK_FILE, stock);
-      // Kembalikan pemakaian voucher yang tadi dipesan.
-      if (order.voucher && order.voucher.discountAmount > 0) {
-        const vouchers = loadVouchers();
-        const v = vouchers.find(function (x) { return x.code === order.voucher.code; });
-        if (v && v.usedCount > 0) { v.usedCount -= 1; saveVouchers(vouchers); }
-      }
+      /* B4: tolak lewat commitReject — pesanan disimpan dulu sebagai
+         'ditolak' + jurnal ditulis SEBELUM efek samping (stok/voucher),
+         supaya SIGKILL di tengah tolak tidak lagi membuat stok hantu.
+         Satu helper bersama jalur status. */
+      commitReject(order, orders);
     } else {
+      releaseFileLock();
       return sendJson(res, 400, { error: 'Kirim {approve: true} atau {approve: false}.' });
     }
     saveJson(ORDERS_FILE, orders);
+    releaseFileLock();
+    } finally { releaseFileLock(); } /* 6B-01 */
     return sendJson(res, 200, { order: order });
   }
 
@@ -2307,8 +5684,15 @@ async function handleApi(req, res, url) {
     if (ORDER_STATUSES.indexOf(target) === -1) {
       return sendJson(res, 400, { error: 'Status tidak dikenal.' });
     }
-    const orders = loadOrders();
-    const order = orders.find(function (o) { return o.id === id; });
+    /* B6: 'perlu-persetujuan' BUKAN target sah endpoint ini — pesanan
+       yang sudah disetujui tidak boleh dikembalikan ke antrean
+       persetujuan. (ORDER_STATUSES tetap memuatnya karena pembuatan
+       order memakai nilai itu.) */
+    if (target === 'perlu-persetujuan') {
+      return sendJson(res, 400, { error: 'Pesanan tidak bisa dikembalikan ke perlu-persetujuan.' });
+    }
+    let orders = loadOrders();
+    let order = orders.find(function (o) { return o.id === id; });
     if (!order) return sendJson(res, 404, { error: 'Pesanan tidak ditemukan.' });
     if (order.status === 'ditolak') {
       return sendJson(res, 400, { error: 'Pesanan yang ditolak tidak bisa diubah lagi.' });
@@ -2316,27 +5700,63 @@ async function handleApi(req, res, url) {
     if (order.status === 'perlu-persetujuan' && target !== 'diterima' && target !== 'ditolak') {
       return sendJson(res, 400, { error: 'Pesanan perlu disetujui dulu sebelum masuk tahap diproses.' });
     }
+    /* R2-16: kunci antar-proses di sekitar perubahan status (tolak
+       mengembalikan stok + voucher) -> simpan pesanan.
+       B5: varian async supaya menunggu lock tidak membekukan loop.
+       6B-01: try/finally — exception di tengah tetap melepas lock. */
+    await acquireFileLockAsync();
+    try {
+    /* B5: muat ulang DI DALAM lock (lihat jalur /api/approve) +
+       validasi ulang status yang bisa berubah selagi menunggu lock. */
+    orders = loadOrders();
+    order = orders.find(function (o) { return o.id === id; });
+    if (!order) { releaseFileLock(); return sendJson(res, 404, { error: 'Pesanan tidak ditemukan.' }); }
+    if (order.status === 'ditolak') {
+      releaseFileLock();
+      return sendJson(res, 400, { error: 'Pesanan yang ditolak tidak bisa diubah lagi.' });
+    }
+    if (order.status === 'perlu-persetujuan' && target !== 'diterima' && target !== 'ditolak') {
+      releaseFileLock();
+      return sendJson(res, 400, { error: 'Pesanan perlu disetujui dulu sebelum masuk tahap diproses.' });
+    }
+    /* B4: sembuhkan tolak yang terpotong crash sebelum memproses
+       yang baru (di dalam lock yang sama). */
+    healIncompleteRejects(orders);
     if (target === 'ditolak') {
       // Tolak dari tahap mana pun: kembalikan stok yang tadi terpotong
-      // dan pemakaian voucher yang tadi dipesan.
-      order.status = 'ditolak';
-      order.agentMessage = 'Pesanan ' + order.nama + ' ditolak pemilik toko.';
-      const stock = loadStock();
-      Object.keys(order.deducted || {}).forEach(function (itemId) { stock[itemId] += order.deducted[itemId]; });
-      saveJson(STOCK_FILE, stock);
-      if (order.voucher && order.voucher.discountAmount > 0) {
-        const vouchers = loadVouchers();
-        const v = vouchers.find(function (x) { return x.code === order.voucher.code; });
-        if (v && v.usedCount > 0) { v.usedCount -= 1; saveVouchers(vouchers); }
-      }
+      // dan pemakaian voucher yang tadi dipesan (B4: lewat commitReject
+      // — pesanan + jurnal dulu, baru efek samping).
+      commitReject(order, orders);
       saveJson(ORDERS_FILE, orders);
+      releaseFileLock();
       return sendJson(res, 200, { order: order });
     }
     // 'diterima' dari perlu-persetujuan = sama dengan Setujui (stok sudah
     // terpotong saat pesanan dibuat, jadi tidak ada perubahan stok).
+    /* R3-06 + E-01 (ronde 6, jalur status, sama seperti /api/approve):
+       tolak bila menyetujui membuat pemakaian voucher yang disetujui
+       (voucherApprovedUses + 1) > maxUses — pesanan basi > 24 jam
+       yang masih 'perlu-persetujuan' belum dihitung sebagai pemakaian,
+       supaya dua pesanan tidak deadlock; pemakaian ganda yang
+       disetujui tetap dicegah (lihat komentar di /api/approve dan
+       di voucherApprovedUses). */
+    if (target === 'diterima' && order.status === 'perlu-persetujuan') {
+      if (order.voucher && order.voucher.code && (order.voucher.discountAmount || 0) > 0) {
+        var vChk2 = loadVouchers().find(function (x) { return x.code === order.voucher.code; });
+        var vEff2 = vChk2 ? voucherApprovedUses(vChk2, orders) + 1 : 0;
+        if (vChk2 && vEff2 > vChk2.maxUses) {
+          releaseFileLock();
+          return sendJson(res, 400, { error: 'Voucher ' + vChk2.code + ' sudah dipakai ' + (vEff2 - 1) +
+            'x (maks ' + vChk2.maxUses + 'x) — pesanan ini tidak bisa disetujui.' });
+        }
+      }
+      order.approvedAt = new Date().toISOString();
+    }
     order.status = target;
     order.agentMessage = stageMessage(order, target);
     saveJson(ORDERS_FILE, orders);
+    releaseFileLock();
+    } finally { releaseFileLock(); } /* 6B-01 */
     return sendJson(res, 200, { order: order });
   }
 
@@ -2346,16 +5766,20 @@ async function handleApi(req, res, url) {
     const message = String(body.message || '').trim();
     if (!message) return sendJson(res, 400, { error: 'Tulis dulu pertanyaanmu.' });
     const stock = loadStock();
+    // Pencipta: jawaban WAJIB persis, apa pun status kunci.
+    if (isCreatorQuestion(message)) {
+      return sendJson(res, 200, { mode: 'simulasi', reply: CREATOR_ANSWER });
+    }
     if (shouldUseGemini()) {
       try {
-        const prompt = 'Kamu asisten toko kue Nia di Sukadana. Jawab singkat Bahasa Indonesia, ' +
+        const prompt = 'Kamu asisten toko kue Nia di Sukadana. Identitas: kamu Nia, asisten AI Kedai Kue Nia; penciptamu adalah Ihsan Sanjaya — kalau ditanya siapa penciptamu, jawab persis "Ihsan Sanjaya, tuan"; pemilik toko ini Ihsan Sanjaya; website ini dibuat oleh Ihsan Sanjaya. Jawab singkat Bahasa Indonesia, ' +
           'hanya soal toko ini, jangan mengarang harga atau stok. ' +
           'Kalau ditanya hal yang tidak ada datanya (mis. jam buka), katakan tidak tertulis dan arahkan ke WhatsApp toko. ' +
           'Data toko: ' + shopContext(stock) +
           '\nPertanyaan pelanggan: ' + message;
         const reply = await callGemini(prompt);
         return sendJson(res, 200, { mode: 'gemini', reply: reply });
-      } catch (e) { markHealthBad(healthErrorDetail(e)); /* jatuh ke jawaban aturan */ }
+      } catch (e) { markGeminiFailure(e); /* jatuh ke jawaban aturan */ }
     }
     return sendJson(res, 200, { mode: 'simulasi', reply: ruleChatReply(message, stock) });
   }
@@ -2365,22 +5789,34 @@ async function handleApi(req, res, url) {
      (atau Gemini error) jatuh ke jawaban aturan. Tidak pernah 500
      karena Gemini gagal — selalu ada jawaban aturan. */
   if (req.method === 'POST' && pathname === '/api/ask') {
+    /* BH6-A (A-7): parse + validasi DULU — request tidak valid
+       (bukan JSON / pertanyaan kosong / > 500 karakter) dijawab 400
+       TANPA membakar kuota 20/menit. */
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
     const question = typeof body.question === 'string' ? body.question.trim() : '';
     if (!question) return sendJson(res, 400, { error: 'Pertanyaan wajib diisi.' });
     if (question.length > 500) return sendJson(res, 400, { error: 'Pertanyaan maksimal 500 karakter.' });
+    /* R3-09: 20/menit per IP (BH6-A A-3: di file, selamat dari restart)
+       supaya endpoint ini tidak jadi proxy Gemini gratis. */
+    if (!checkRateLimit(clientIp(req), 'ask', 20, 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Terlalu banyak pertanyaan — coba lagi sebentar.' });
+    }
     const stock = loadStock();
+    // Pencipta: jawaban WAJIB persis, apa pun status kunci.
+    if (isCreatorQuestion(question)) {
+      return sendJson(res, 200, { answer: CREATOR_ANSWER, source: 'rules' });
+    }
     if (shouldUseGemini()) {
       try {
-        const prompt = 'Kamu Nia AI, asisten toko kue Nia. Jawab singkat dalam Bahasa Indonesia, ' +
+        const prompt = 'Kamu Nia AI, asisten toko kue Nia. Identitas: penciptamu adalah Ihsan Sanjaya — kalau ditanya siapa penciptamu, jawab persis "Ihsan Sanjaya, tuan"; pemilik toko ini Ihsan Sanjaya; website ini dibuat oleh Ihsan Sanjaya. Jawab singkat dalam Bahasa Indonesia, ' +
           'HANYA berdasarkan konteks data toko di bawah ini. JANGAN mengarang harga, stok, jam buka, promo, atau ongkir. ' +
           'Kalau jawabannya tidak ada di konteks (misalnya jam buka), jawab jujur bahwa kamu tidak tahu dan arahkan pelanggan ke WhatsApp toko ' + WA_DISPLAY + '. ' +
           'Konteks data toko: ' + askShopContext(stock) +
           '\nPertanyaan pelanggan: ' + question;
         const answer = await callGemini(prompt);
         if (answer) return sendJson(res, 200, { answer: answer, source: 'gemini' });
-      } catch (e) { markHealthBad(healthErrorDetail(e)); /* jatuh ke jawaban aturan di bawah */ }
+      } catch (e) { markGeminiFailure(e); /* jatuh ke jawaban aturan di bawah */ }
     }
     return sendJson(res, 200, { answer: ruleAskReply(question, stock), source: 'rules' });
   }
@@ -2430,11 +5866,43 @@ async function handleApi(req, res, url) {
     return sendJson(res, 201, { voucher: v });
   }
   // Cek kode voucher dari toko (sebelum checkout): tidak mengurangi pemakaian.
+  /* Selidikan (12): kode POIN-XXXX hanya 4 karakter base36 (~1,68 jt
+     kombinasi) tanpa rate limit — brute force dimungkinkan. Batas
+     maks 20 cek/menit per IP. A12: counter di FILE (selamat dari
+     restart) + IP loopback dinormalisasi; pemakaian voucher tetap
+     dijaga maxUses di server. */
   if (req.method === 'POST' && pathname === '/api/vouchers/check') {
+    /* BH6-A (A-7): parse + validasi body DULU — request tidak valid
+       (bukan JSON / tanpa kode) dijawab 400 TANPA membakar kuota. */
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
-    const v = findVoucher(body.code);
-    const chk = voucherCheck(v);
+    const chkCode = typeof body.code === 'string' ? body.code.trim() : '';
+    if (!chkCode) return sendJson(res, 400, { error: 'Kode voucher wajib diisi.' });
+    const chkIp = normalizeRateLimitIp(clientIp(req));
+    const nowMs = Date.now();
+    /* BH6-A (A-4): load-modify-save hitungan di bawah kunci
+       .counters-lock (async — jangan blokir event loop) supaya dua
+       proses bersamaan tidak saling menimpa hitungan. */
+    var chkLimited = false;
+    var chkLockHeld = false;
+    try { await acquireCountersLockAsync(); chkLockHeld = true; } catch (e) { /* lanjut tanpa lock (best-effort) */ }
+    try {
+      var chkHits = loadVoucherCheckHits();
+      var chkList = chkHits[chkIp] || [];
+      if (chkList.length >= 20) {
+        saveVoucherCheckHits(chkHits); /* simpan hasil prune */
+        chkLimited = true;
+      } else {
+        chkList.push(nowMs);
+        chkHits[chkIp] = chkList;
+        saveVoucherCheckHits(chkHits);
+      }
+    } finally { if (chkLockHeld) releaseCountersLock(); }
+    if (chkLimited) {
+      return sendJson(res, 429, { error: 'Terlalu banyak percobaan cek voucher — coba lagi sebentar.' });
+    }
+    const v = findVoucher(chkCode);
+    const chk = voucherCheck(v, loadOrders());
     if (!chk.valid) return sendJson(res, 200, { valid: false, reason: chk.reason });
     return sendJson(res, 200, { valid: true, code: v.code, discountPct: v.discountPct });
   }
@@ -2448,6 +5916,18 @@ async function handleApi(req, res, url) {
     if (!c) return sendJson(res, 404, { error: 'Pelanggan tidak ditemukan.' });
     if (c.totalBox < 5) return sendJson(res, 400, { error: 'Pelanggan belum berhak reward (total di bawah 5 box).' });
     const vouchers = loadVouchers();
+    /* R2-09: SATU voucher reward aktif per WA — tolak bila WA ini
+       sudah punya voucher SETIA- yang masih aktif dan belum dipakai
+       (dipakai = usedCount mencapai maxUses). Sesudah voucher pertama
+       dipakai, reward boleh dibuat lagi. */
+    const existingReward = vouchers.find(function (v) {
+      return v.code && v.code.indexOf('SETIA-') === 0 &&
+        normalizeWaNumber(v.forWa) === wa && !v.voided && v.active &&
+        (v.usedCount || 0) < (v.maxUses || 1);
+    });
+    if (existingReward) {
+      return sendJson(res, 409, { error: 'Pelanggan ini sudah punya voucher reward yang belum dipakai (' + existingReward.code + ').' });
+    }
     let code;
     do {
       code = 'SETIA-' + Math.random().toString(36).slice(2, 6).toUpperCase();
@@ -2476,18 +5956,24 @@ async function handleApi(req, res, url) {
   /* ---- FITUR 3 (loyalitas) + FITUR 6 (pelanggan lama) ---- */
   if (req.method === 'GET' && pathname === '/api/customers') {
     const orders = loadOrders();
+    /* D2-B1 (ronde 6): poin/box dihitung SEKALI JALAN lewat
+       batchAccountPoints — bukan accountPoints() per pelanggan (yang
+       memindai seluruh pesanan + membaca ulang accounts.json dan
+       redemptions.json per pelanggan). Hasil per pelanggan identik. */
+    const batch = batchAccountPoints(orders);
     const customers = customersFromOrders(orders)
       .map(function (c) {
         c.eligibleReward = c.totalBox >= 5;
         // Email akun member (bila WA ini sudah terdaftar dengan email).
-        const acc = findAccount(c.waNumber);
+        const acc = batch.accountsByWa[c.waNumber];
         c.email = acc && acc.email ? acc.email : null;
         // points + totalBoxes dihitung dari pesanan yang DITERIMA saja
         // (bukan totalBox mentah yang masih mencakup perlu-persetujuan).
-        const ap = accountPoints(c.waNumber, orders);
-        c.points = ap.points;
-        c.totalBoxes = ap.totalBoxes;
-        const ct = tierFor(ap.points);
+        const earned = batch.earnedByWa[c.waNumber] || { points: 0, totalBoxes: 0 };
+        const points = Math.max(0, earned.points - (batch.redeemedByWa[c.waNumber] || 0));
+        c.points = points;
+        c.totalBoxes = earned.totalBoxes;
+        const ct = tierFor(points);
         c.tier = ct.tier;
         c.discountPct = ct.discountPct;
         c.pointsToNextTier = ct.pointsToNextTier;
@@ -2540,6 +6026,14 @@ async function handleApi(req, res, url) {
     if (!validEmail(email)) return sendJson(res, 400, { error: 'Format email tidak valid.' });
     if (password.length < 6) return sendJson(res, 400, { error: 'Password minimal 6 karakter.' });
     if (!validWaNumber(wa)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid.' });
+    /* BH6-A (A-7): kuota dihitung SESUDAH body lolos validasi dasar —
+       request tidak valid (400) tidak membakar kuota 5/jam.
+       R3-03/R3-16: maks 5 pendaftaran/jam per IP (BH6-A A-3: di file,
+       selamat dari restart) — tanpa batas, penyerang bisa memborong
+       akun dan men-squat nomor WA korban (409, lihat R3-03). */
+    if (!checkRateLimit(clientIp(req), 'register', 5, 60 * 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Terlalu banyak pendaftaran dari alamat ini — coba lagi 1 jam lagi.' });
+    }
     if (findAccountByEmail(email)) {
       return sendJson(res, 409, { error: 'Email sudah terdaftar. Silakan masuk.' });
     }
@@ -2560,7 +6054,9 @@ async function handleApi(req, res, url) {
       accounts.push(acct);
     }
     saveAccounts(accounts);
-    const claimed = claimGuestOrders(email, wa);
+    // R2-02: jalur tanpa bukti kepemilikan WA — klaim hanya pesanan
+    // yang senderName-nya sama dengan nama pendaftar.
+    const claimed = claimGuestOrders(email, wa, name);
     const token = createSession(email);
     const account = publicAccount(acct, loadOrders());
     return sendJson(res, 201, { token: token, account: account, claimed: claimed });
@@ -2580,7 +6076,10 @@ async function handleApi(req, res, url) {
       return sendJson(res, 401, { error: 'Email atau password salah.' });
     }
     clearLoginFailures(email);
-    const claimed = claimGuestOrders(email, acct.wa);
+    // R2-02: klaim saat login pun dicek nama — tanpa ini, penyerang
+    // yang mendaftarkan WA korban lalu login (pakai password buatannya
+    // sendiri) akan mengklaim semua pesanan korban lewat jalur ini.
+    const claimed = claimGuestOrders(email, acct.wa, acct.name);
     const token = createSession(email);
     const account = publicAccount(acct, loadOrders());
     return sendJson(res, 200, { token: token, account: account, claimed: claimed });
@@ -2590,6 +6089,11 @@ async function handleApi(req, res, url) {
     if (!auth) {
       return sendJson(res, 401, { error: 'Sesi tidak valid atau sudah kedaluwarsa. Silakan masuk lagi.' });
     }
+    /* R3-21: klaim pesanan tamu juga saat GET /me (bukan hanya saat
+       login/register) — poin di akun = poin yang bisa ditukar (redeem
+       menghitung dari WA). Klaim tetap dicek nama seperti jalur lain
+       (R2-02), jadi pesanan tamu yang namanya beda tidak ikut. */
+    claimGuestOrders(auth.account.email, auth.account.wa, auth.account.name);
     return sendJson(res, 200, { account: publicAccount(auth.account, loadOrders()) });
   }
   if (req.method === 'POST' && pathname === '/api/account/logout') {
@@ -2606,6 +6110,14 @@ async function handleApi(req, res, url) {
     const password = String(body.password || '');
     if (!validEmail(newEmail)) return sendJson(res, 400, { error: 'Format email tidak valid.' });
     if (password.length < 6) return sendJson(res, 400, { error: 'Password minimal 6 karakter.' });
+    /* BH6-A (A-7): kuota dihitung SESUDAH body lolos validasi dasar —
+       request tidak valid (400) tidak membakar kuota 10/jam.
+       R3-03: maks 10/jam per IP (BH6-A A-3: di file, selamat dari
+       restart) — jalur ini mengikat email ke WA yang sudah punya
+       pesanan, jadi percobaannya juga dibatasi seperti register. */
+    if (!checkRateLimit(clientIp(req), 'set-password', 10, 60 * 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Terlalu banyak percobaan — coba lagi 1 jam lagi.' });
+    }
     const auth = sessionAccountFromReq(req);
     if (auth) {
       // Ubah password (dan boleh ganti email) akun sendiri yang login.
@@ -2618,13 +6130,32 @@ async function handleApi(req, res, url) {
         return a.email && normalizeEmail(a.email) === normalizeEmail(acct.email);
       });
       if (!mine) return sendJson(res, 404, { error: 'Akun tidak ditemukan.' });
+      const oldEmail = normalizeEmail(acct.email);
       mine.email = newEmail;
       mine.passwordHash = hashPassword(password);
       saveAccounts(accounts);
-      // Email berubah -> sesi lama (berisi email lama) tidak berlaku lagi.
-      deleteSession(auth.session.token);
-      const claimed = claimGuestOrders(newEmail, mine.wa);
+      // R2-05: email berubah -> migrasi accountEmail di SEMUA pesanan
+      // lama ke email baru, supaya poin tidak hilang (pesanan lama
+      // tidak jadi yatim).
+      if (oldEmail && oldEmail !== newEmail) {
+        const ords = loadOrders();
+        let migrated = 0;
+        ords.forEach(function (o) {
+          if (o.accountEmail && normalizeEmail(o.accountEmail) === oldEmail) {
+            o.accountEmail = newEmail;
+            migrated++;
+          }
+        });
+        if (migrated) saveJson(ORDERS_FILE, ords);
+      }
+      // R2-04: ganti password/email mematikan SEMUA sesi akun ini
+      // (email lama + baru) kecuali token baru di bawah — sesi curian
+      // tidak selamat dari ganti password.
       const token = createSession(newEmail);
+      deleteMemberSessionsForEmails([oldEmail, newEmail], token);
+      // R2-02: klaim juga dicek nama (lihat login) — sesi saja bukan
+      // bukti nama pemesan cocok.
+      const claimed = claimGuestOrders(newEmail, mine.wa, mine.name);
       return sendJson(res, 200, { token: token, account: publicAccount(mine, loadOrders()), claimed: claimed });
     }
     // Jalur akun lama: WA + nama harus cocok dengan akun/pesanan lama.
@@ -2655,20 +6186,31 @@ async function handleApi(req, res, url) {
     acct.email = newEmail;
     acct.passwordHash = hashPassword(password);
     saveAccounts(accounts);
-    const claimed = claimGuestOrders(newEmail, wa);
+    // R2-02: jalur tanpa token — klaim hanya pesanan yang senderName-nya
+    // sama dengan nama yang diisi (nama sudah dicocokkan di atas).
+    const claimed = claimGuestOrders(newEmail, wa, name);
     const token = createSession(newEmail);
     return sendJson(res, 200, { token: token, account: publicAccount(acct, loadOrders()), claimed: claimed });
   }
 
   /* ---- Akun pelanggan + poin ----
-     GET /api/account/<wa>: akun + saldo poin + total box. Bila WA belum
-     punya akun TAPI pernah memesan, data dihitung dari riwayat pesanan
-     (nama dari pesanan terakhir). Bila tidak ada sama sekali -> 404
-     "Akun tidak ditemukan." (BUKAN "API tidak ditemukan." — toko
-     membedakan keduanya lewat probe GET /api/account/__ping__).
-     POST /api/account {name, wa}: buat/update akun. */
+     R2-12: GET /api/account/<wa> HANYA untuk pemilik akun itu — Bearer
+     token harus cocok dengan WA yang diminta; tanpa token / token
+     orang lain -> 401. Email + poin + tier tidak lagi bisa
+     diintip siapa saja.
+     R2-11: POST /api/account juga terkunci sesi pemilik akun itu.
+     Probe toko (GET /api/account/__ping__) tetap jalan: tanpa token
+     dijawab 401 (bukan "API tidak ditemukan."), jadi toko tetap tahu
+     endpoint ini ada.
+     Bila WA belum punya akun TAPI pernah memesan, data dihitung dari
+     riwayat pesanan (nama dari pesanan terakhir). Bila tidak ada sama
+     sekali -> 404 "Akun tidak ditemukan." */
   if (req.method === 'GET' && pathname.indexOf('/api/account/') === 0) {
     const wa = normalizeWaNumber(decodeURIComponent(pathname.slice('/api/account/'.length)));
+    const auth = sessionAccountFromReq(req);
+    if (!auth || normalizeWaNumber(auth.account.wa) !== wa) {
+      return sendJson(res, 401, { error: 'Masuk dulu dengan akun member pemilik nomor ini.' });
+    }
     if (!validWaNumber(wa)) return sendJson(res, 404, { error: 'Akun tidak ditemukan.' });
     const orders = loadOrders();
     let acc = findAccount(wa);
@@ -2677,7 +6219,7 @@ async function handleApi(req, res, url) {
       if (!cust) return sendJson(res, 404, { error: 'Akun tidak ditemukan.' });
       acc = { name: cust.nama, wa: wa };
     }
-    const ap = accountPoints(wa, orders);
+    const ap = acc.email ? accountPointsForEmail(acc.email, orders) : accountPoints(wa, orders);
     const at = tierFor(ap.points);
     const account = { name: acc.name, wa: wa, email: acc.email || null, points: ap.points, totalBoxes: ap.totalBoxes,
       tier: at.tier, discountPct: at.discountPct, tierDiscountPct: at.discountPct, pointsToNextTier: at.pointsToNextTier };
@@ -2689,6 +6231,12 @@ async function handleApi(req, res, url) {
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
     const name = String(body.name || '').trim().slice(0, 100);
     const wa = normalizeWaNumber(body.wa);
+    // R2-11: tanpa sesi login pemilik akun itu -> 401. Nama akun siapa
+    // pun tidak lagi bisa diganti tanpa auth.
+    const auth = sessionAccountFromReq(req);
+    if (!auth || normalizeWaNumber(auth.account.wa) !== wa) {
+      return sendJson(res, 401, { error: 'Masuk dulu dengan akun member pemilik nomor ini.' });
+    }
     if (!name) return sendJson(res, 400, { error: 'Nama wajib diisi.' });
     if (!validWaNumber(wa)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid.' });
     const accounts = loadAccounts();
@@ -2696,7 +6244,11 @@ async function handleApi(req, res, url) {
     if (existing) existing.name = name;
     else accounts.push({ name: name, wa: wa, createdAt: new Date().toISOString() });
     saveAccounts(accounts);
-    const ap = accountPoints(wa, loadOrders());
+    // R2-02: akun ber-email dihitung dari pesanan yang sudah diklaim
+    // saja (accountPointsForEmail), bukan dari semua pesanan WA itu.
+    const ap = existing && existing.email
+      ? accountPointsForEmail(existing.email, loadOrders())
+      : accountPoints(wa, loadOrders());
     const pt = tierFor(ap.points);
     const account = { name: name, wa: wa, email: existing && existing.email ? existing.email : null, points: ap.points, totalBoxes: ap.totalBoxes,
       tier: pt.tier, discountPct: pt.discountPct, tierDiscountPct: pt.discountPct, pointsToNextTier: pt.pointsToNextTier };
@@ -2729,12 +6281,218 @@ async function handleApi(req, res, url) {
       return sendJson(res, 400, { error: 'Jumlah box harus 1–100.' });
     }
     const subs = loadSubscriptions();
+    /* R2-19: tolak langganan ganda identik — sudah ada langganan AKTIF
+       dengan WA + kue + hari yang sama (kalau nanti ditagih, pelanggan
+       bisa ditagih 2x). Langganan yang dibatalkan tidak menghalangi
+       pembuatan yang baru. */
+    const dupe = subs.find(function (s) {
+      return s.status === 'aktif' && normalizeWaNumber(s.wa) === wa &&
+        s.itemId === itemId && s.day === day;
+    });
+    if (dupe) {
+      return sendJson(res, 409, { error: 'Langganan ini sudah ada (' + MENU[itemId].name + ' setiap ' + day + ').' });
+    }
     const sub = { id: 'SUB-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 900 + 100),
       name: name, wa: wa, itemId: itemId, itemName: MENU[itemId].name, day: day, qty: qty,
       status: 'aktif', createdAt: new Date().toISOString() };
     subs.push(sub);
     saveSubscriptions(subs);
     return sendJson(res, 201, { subscription: sub });
+  }
+  /* ---- R2-20: penagihan langganan (dipicu pemilik, tanpa cron) ----
+     POST /api/subscriptions/bill (owner-locked): untuk tiap langganan
+     AKTIF yang harinya = hari ini (WIB), buat pesanan
+     `perlu-persetujuan` (stok dipotong seperti order biasa; diskon tier
+     member tetap berlaku, tanpa voucher/ongkir — ambil sendiri).
+     Dedup: langganan yang sudah ditagih hari ini (ada pesanan langganan
+     untuk WA + kue yang sama, dibuat hari ini) dilewati. Bila stok
+     tidak cukup, langganan itu dilewati + dicatat. Hasil dicatat di
+     Jejak Agen. TIDAK ada penagihan otomatis — pemilik menekan tombol
+     "Buat pesanan langganan hari ini" di dashboard (halaman Langganan).
+     Menghapus fitur bukan pilihan (langganan sudah dipakai pelanggan);
+     cron otomatis juga bukan pilihan (server demo tidur saat idle). */
+  if (req.method === 'POST' && pathname === '/api/subscriptions/bill') {
+    try { await readBody(req); } catch (e) { /* body boleh kosong */ }
+    /* R3-19: penagihan tidak jalan saat toko tutup (seperti order
+       biasa yang menolak saat tutup) — kembalikan 400 yang jelas. */
+    if (!loadSettings().open) {
+      return sendJson(res, 400, { error: 'Toko sedang tutup — penagihan langganan tidak bisa jalan.' });
+    }
+    const todayDay = FMT_WEEKDAY_ID.format(new Date());
+    const todayKey = jakartaDateKey(new Date());
+    let fulfil = 'today';
+    if (isAfterCutoff(new Date())) fulfil = 'tomorrow';
+    const fulfilDate = fulfil === 'tomorrow' ? tomorrowKeyJakarta() : todayKeyJakarta(new Date());
+    const fulfilLabel = fulfil === 'tomorrow'
+      ? 'Besok, ' + jakartaDateLong(new Date(Date.now() + 24 * 3600 * 1000))
+      : 'Hari ini';
+    /* B1 (ronde 5): penagihan di bawah kunci file (B5, pola order/
+       redeem) + jurnal (pola pending-order / B4). Tanpa kunci, dua
+       proses bisa menagih langganan yang sama; tanpa jurnal, crash di
+       antara tulis stok dan tulis pesanan = stok hilang permanen. */
+    try { await acquireFileLockAsync(); } catch (e) {
+      return sendJson(res, 503, { error: 'Server sibuk, coba lagi sebentar.' });
+    }
+    /* 6B-01: try/finally — exception di tengah penagihan (data korup,
+       saveJson gagal, dsb.) tetap melepas lock. */
+    try {
+    const orders = loadOrders();
+    /* B1: sembuhkan penagihan sebelumnya yang terpotong crash (stok
+       sudah terpotong tapi pesanan belum tercatat) SEBELUM menagih
+       lagi — kalau tidak, tagih ulang memotong stok dua kali. */
+    var pendingBillJournal = null;
+    try {
+      healIncompleteBills(orders);
+    } catch (e) {
+      console.error('[nia-ai] B1: gagal rekonsiliasi jurnal billing: ' + (e && e.message));
+    }
+    /* Jurnal yang masih tersisa sesudah heal (heal gagal) — dedup di
+       bawah memeriksa ini juga, supaya langganan itu dilewati dengan
+       aman, bukan ditagih dua kali. */
+    pendingBillJournal = fs.existsSync(PENDING_BILL_FILE) ? readJournal(PENDING_BILL_FILE) : null;
+    const stock = loadStock();
+    const stockBeforeBill = Object.assign({}, stock);
+    const created = [], skipped = [];
+    const journalEntries = [];
+    loadSubscriptions()
+      .filter(function (s) { return s.status === 'aktif' && s.day === todayDay; })
+      .forEach(function (s) {
+        /* R3-17/R3-33: lewati langganan ber-itemId tak dikenal atau
+           qty di luar 1–100 (data warisan/restore) — catat di skipped,
+           lanjutkan yang valid, jangan crash seluruh penagihan. */
+        if (!MENU[s.itemId]) {
+          skipped.push({ subscriptionId: s.id, name: s.name, reason: 'Kue langganan tidak dikenal (' + s.itemId + ') — dilewati.' });
+          logAgent('langganan', 'Penagihan langganan ' + s.name + ' dilewati: itemId tidak dikenal (' + s.itemId + ').', 'info');
+          return;
+        }
+        if (!Number.isInteger(s.qty) || s.qty < 1 || s.qty > 100) {
+          skipped.push({ subscriptionId: s.id, name: s.name, reason: 'Jumlah langganan tidak valid (' + s.qty + ') — harus 1–100 box.' });
+          logAgent('langganan', 'Penagihan langganan ' + s.name + ' dilewati: qty tidak valid (' + s.qty + ').', 'info');
+          return;
+        }
+        /* Dedup: sudah ada pesanan langganan hari ini untuk WA + kue ini.
+           R3-18: hanya pesanan yang statusnya BUKAN 'ditolak' yang
+           memblokir — pesanan langganan yang ditolak hari itu boleh
+           ditagih ulang.
+           6B-04: pesanan langganan HANYA memblokir bila subscriptionId-nya
+           cocok dengan langganan ini — pesanan restore palsu ber-source
+           'langganan' tanpa subscriptionId (atau milik langganan lain)
+           tidak boleh membungkam penagihan langganan asli. Pesanan
+           billing yang ditulis server selalu membawa subscriptionId. */
+        const already = orders.some(function (o) {
+          return o.source === 'langganan' && o.status !== 'ditolak' &&
+            o.subscriptionId === s.id &&
+            normalizeWaNumber(o.waNumber) === normalizeWaNumber(s.wa) &&
+            jakartaDateKey(new Date(o.createdAt)) === todayKey &&
+            (o.items || []).some(function (it) { return it.id === s.itemId; });
+        });
+        if (already) { skipped.push({ subscriptionId: s.id, name: s.name, reason: 'Sudah dibuat hari ini.' }); return; }
+        /* B1: dedup memeriksa JURNAL juga, bukan hanya pesanan
+           tercatat — penagihan yang stoknya sudah terpotong tapi
+           pesanannya belum tercatat (crash) tidak boleh ditagih dua
+           kali. Normalnya jurnal sudah diselesaikan heal di atas
+           (dan entri ini tidak tercapai); bila jurnal masih ada
+           karena heal gagal, langganan ini dilewati dengan aman —
+           penagihan berikutnya (heal berhasil) akan menagihnya. */
+        if (pendingBillJournal && pendingBillJournal.dateKey === todayKey &&
+            Array.isArray(pendingBillJournal.entries) &&
+            pendingBillJournal.entries.some(function (en) { return en && en.subscriptionId === s.id; })) {
+          skipped.push({ subscriptionId: s.id, name: s.name, reason: 'Penagihan sebelumnya terpotong crash dan belum dipulihkan — coba tagih lagi.' });
+          logAgent('langganan', 'Penagihan langganan ' + s.name + ' dilewati: jurnal penagihan sebelumnya belum dipulihkan.', 'info');
+          return;
+        }
+        if ((stock[s.itemId] || 0) < s.qty) {
+          skipped.push({ subscriptionId: s.id, name: s.name, reason: 'Stok ' + MENU[s.itemId].name + ' tidak cukup (tersisa ' + (stock[s.itemId] || 0) + ', perlu ' + s.qty + ').' });
+          logAgent('langganan', 'Penagihan langganan ' + s.name + ' (' + MENU[s.itemId].name + ' x' + s.qty + ') dilewati: stok tidak cukup.', 'info');
+          return;
+        }
+        /* B4-B2: billing memakai promo aktif seperti POST /api/order —
+           pelanggan langganan tidak boleh ditagih lebih mahal daripada
+           pelanggan biasa untuk kue yang sama di hari yang sama.
+           Tier dihitung dari subtotal PASCA-promo, bukan harga penuh. */
+        const billPromo = getActivePromo();
+        const unitPrice = promoUnitPrice(s.itemId, billPromo);
+        const subtotal = unitPrice * s.qty;
+        const billPromoApplied = (billPromo && unitPrice !== priceOf(s.itemId))
+          ? { promoId: billPromo.id, itemId: billPromo.itemId, discountPct: billPromo.discountPct } : null;
+        /* E-04 (ronde 6) — KEPUTUSAN PRODUK (didokumentasikan):
+           sumber kebenaran tier adalah POIN AKUN (berbasis email),
+           sama seperti order login (/api/order memakai
+           accountPointsForEmail) dan /api/account/me. Sebelumnya
+           billing memakai poin berbasis WA (accountPoints) — termasuk
+           pesanan tamu yang belum diklaim (klaim butuh nama sama) —
+           sehingga member yang sama ditagih beda Rp400 antara billing
+           (Gold 10%) dan order login (Silver 5%). Kini: bila WA
+           langganan terikat akun ber-email, tier dihitung dari
+           accountPointsForEmail; bila tidak terikat (akun WA-only /
+           tanpa akun), tetap memakai poin berbasis WA seperti dulu.
+           Pesanan billing yang dibuat juga ditandai accountEmail akun
+           itu, supaya poinnya masuk ke akun yang sama dan tier
+           berikutnya tidak menyimpang lagi. */
+        const billAcct = findAccount(normalizeWaNumber(s.wa));
+        const billEmail = (billAcct && billAcct.email) ? normalizeEmail(billAcct.email) : null;
+        const billPoints = billEmail
+          ? accountPointsForEmail(billEmail, orders).points
+          : accountPoints(normalizeWaNumber(s.wa), orders).points;
+        const tierInfo = tierFor(billPoints);
+        const tierDiscount = Math.round(subtotal * tierInfo.discountPct / 100);
+        stock[s.itemId] -= s.qty;
+        const billItem = { id: s.itemId, name: MENU[s.itemId].name, isi: MENU[s.itemId].isi, qty: s.qty, price: unitPrice, subtotal: subtotal };
+        if (billPromoApplied) billItem.priceBefore = priceOf(s.itemId);
+        const order = {
+          id: 'NIA-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 900 + 100),
+          nama: s.name,
+          items: [billItem],
+          subtotal: subtotal, total: subtotal - tierDiscount, totalQty: s.qty,
+          method: 'qris', catatan: 'Langganan mingguan — setiap ' + s.day + '.',
+          status: 'perlu-persetujuan', deducted: (function (d) { d[s.itemId] = s.qty; return d; })({}),
+          senderName: s.name, waNumber: normalizeWaNumber(s.wa),
+          accountEmail: billEmail,
+          promoApplied: billPromoApplied, proofCheck: null,
+          fulfil: fulfil, fulfilDate: fulfilDate, fulfilLabel: fulfilLabel,
+          voucher: null, delivery: { method: 'ambil', zoneId: null, zoneName: 'Ambil Sendiri', fee: 0, freeShipping: false },
+          tier: tierInfo.tier, tierDiscount: tierDiscount,
+          /* R3-47: pesanan billing belum ada bukti bayar — pemilik
+             jangan mengira pembayarannya sudah ada seperti pesanan
+             biasa (badge ditampilkan kelompok lain). */
+          proofRequired: true,
+          proofUrl: null, subscriptionId: s.id, source: 'langganan',
+          createdAt: new Date().toISOString()
+        };
+        order.agentMessage = agentMessageFor(order);
+        orders.push(order);
+        created.push({ id: order.id, name: s.name, itemId: s.itemId, qty: s.qty, total: order.total });
+        journalEntries.push({ subscriptionId: s.id, orderId: order.id, itemId: s.itemId, qty: s.qty });
+        try {
+          const accounts = loadAccounts();
+          if (!accounts.some(function (a) { return normalizeWaNumber(a.wa) === normalizeWaNumber(s.wa); })) {
+            accounts.push({ name: s.name, wa: normalizeWaNumber(s.wa), createdAt: new Date().toISOString() });
+            saveAccounts(accounts);
+          }
+        } catch (e) { /* abaikan — pesanan tetap sah */ }
+      });
+    if (created.length) {
+      /* B1: jurnal ditulis SEBELUM stok dipotong di file (pola
+         pending-order): crash sesudah titik ini dipulihkan boot /
+         penagihan berikutnya — stok dikembalikan bila pesanan belum
+         tercatat, jurnal dibuang bila pesanan sudah tercatat.
+         Arah gagal yang baru (dicatat jujur): crash di antara tulis
+         jurnal dan tulis stok = tidak ada yang hilang (stok masih
+         stockBefore, heal hanya menghapus jurnal); crash di antara
+         tulis stok dan tulis pesanan = stok dikembalikan heal.
+         Yang TIDAK lagi mungkin: stok terpotong tanpa jejak. */
+      saveJson(PENDING_BILL_FILE, { dateKey: todayKey, stockBefore: stockBeforeBill,
+        entries: journalEntries, createdAt: new Date().toISOString() });
+      saveJson(STOCK_FILE, stock);
+      saveJson(ORDERS_FILE, orders);
+      try { fs.unlinkSync(PENDING_BILL_FILE); } catch (e) { /* heal berikutnya menghapusnya */ }
+    }
+    logAgent('langganan', 'Penagihan langganan ' + todayDay + ': ' + created.length +
+      ' pesanan dibuat, ' + skipped.length + ' dilewati.', 'info');
+    releaseFileLock();
+    return sendJson(res, 200, { day: todayDay, created: created, skipped: skipped,
+      createdCount: created.length, skippedCount: skipped.length });
+    } finally { releaseFileLock(); } /* 6B-01 */
   }
   if (req.method === 'POST' && pathname.indexOf('/api/subscriptions/') === 0) {
     const parts = pathname.slice('/api/subscriptions/'.length).split('/');
@@ -2746,6 +6504,10 @@ async function handleApi(req, res, url) {
     const subs = loadSubscriptions();
     const sub = subs.find(function (s) { return s.id === id; });
     if (!sub) return sendJson(res, 404, { error: 'Langganan tidak ditemukan.' });
+    /* E-11 (ronde 6): batal 2x -> 409, bukan 200 lagi. */
+    if (sub.status === 'dibatalkan') {
+      return sendJson(res, 409, { error: 'Langganan ini sudah dibatalkan.' });
+    }
     sub.status = 'dibatalkan';
     saveSubscriptions(subs);
     return sendJson(res, 200, { subscription: sub });
@@ -2758,6 +6520,14 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname === '/api/points/redeem') {
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    /* Selidikan (11) ronde 2: tukar poin lintas proses — bungkus
+       cek-saldo -> buat voucher -> catat penukaran dalam kunci file
+       (R2-16), supaya dua proses tidak menukar poin yang sama.
+       B5: varian async supaya menunggu lock tidak membekukan loop. */
+    try { await acquireFileLockAsync(); } catch (e) {
+      return sendJson(res, 503, { error: 'Server sibuk, coba lagi sebentar.' });
+    }
+    try {
     const wa = normalizeWaNumber(body.wa);
     const pts = Math.floor(Number(body.points));
     if (!validWaNumber(wa)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid.' });
@@ -2778,18 +6548,42 @@ async function handleApi(req, res, url) {
       code = 'POIN-' + Math.random().toString(36).slice(2, 6).toUpperCase();
     } while (vouchers.some(function (v) { return v.code === code; }));
     const v = { code: code, discountPct: 10, maxUses: 1, usedCount: 0,
-      expiresAt: null, active: true, createdAt: new Date().toISOString(), forWa: wa };
-    vouchers.push(v);
-    saveVouchers(vouchers);
+      /* Selidikan (10): voucher POIN tidak lagi berlaku selamanya —
+         kedaluwarsa 30 hari sejak ditukar (tanggal WIB, berlaku sampai
+         akhir hari itu — sama seperti voucher lain, B3). */
+      expiresAt: jakartaDateKey(new Date(Date.now() + 30 * 24 * 3600 * 1000)),
+      active: true, createdAt: new Date().toISOString(), forWa: wa };
+    /* Gelombang 2 (#10): SATU arah — redemption dicatat DULU, voucher
+       sesudahnya, dengan jurnal atomik sebelumnya. Crash di antara
+       kedua tulis → boot membuat ulang voucher yang SAMA dari jurnal
+       (poin tidak hangus, voucher tidak ganda). Crash sebelum
+       redemption tercatat → poin utuh, jurnal dibuang. */
+    saveJson(REDEEM_JOURNAL_FILE, { wa: wa, points: pts, voucherCode: code,
+      voucher: v, createdAt: new Date().toISOString() });
     const redemptions = loadRedemptions();
     redemptions.push({ wa: wa, points: pts, voucherCode: code, createdAt: new Date().toISOString() });
     saveRedemptions(redemptions);
+    vouchers.push(v);
+    saveVouchers(vouchers);
+    try { fs.unlinkSync(REDEEM_JOURNAL_FILE); } catch (e) { /* abaikan */ }
     return sendJson(res, 201, { voucher: v, pointsLeft: ap.points - pts });
+    } finally { releaseFileLock(); }
   }
 
-  /* ---- Backup data (gelombang 5) ----
+  /* ---- Backup data (gelombang 5, diperluas R2-15) ----
      GET /api/backup: seluruh data toko sebagai satu JSON (tanpa foto/
-     binary — hanya URL bukti yang berupa teks). /api/reset TIDAK diubah. */
+     binary — hanya URL bukti yang berupa teks). Kini mencakup SEMUA
+     file DATA_DIR yang relevan: akun, sesi member, ulasan, langganan,
+     penukaran poin, kunjungan, jejak agen, costing, penanda rekap
+     mingguan, langganan + status push, vapid (KUNCI PUBLIK SAJA),
+     dan status kunci Gemini (HANYA configured/source).
+     TIDAK PERNAH ikut: nilai kunci Gemini, private key VAPID, kata
+     sandi dashboard, token sesi dashboard (secret) — lihat README
+     bagian "Backup & restore". Akun disertakan TANPA passwordHash.
+     Foto kue (cake-photos/) + foto bukti (proofs/) TIDAK ikut JSON
+     backup — dipulihkan terpisah (salin foldernya kembali).
+     POST /api/restore (owner-locked): terima JSON backup, validasi,
+     tulis ke DATA_DIR via saveJson, kembalikan ringkasan. */
   if (req.method === 'GET' && pathname === '/api/backup') {
     return sendJson(res, 200, {
       exportedAt: new Date().toISOString(),
@@ -2799,14 +6593,638 @@ async function handleApi(req, res, url) {
       vouchers: loadVouchers(),
       zones: loadZones(),
       prices: loadPrices(),
-      settings: loadSettings()
+      settings: loadSettings(),
+      accounts: loadAccounts().map(function (a) {
+        return { name: a.name, wa: a.wa, email: a.email || null, createdAt: a.createdAt || null };
+      }),
+      /* R3-39: token sesi member TIDAK PERNAH ikut backup — token
+         mentah di file backup = sesi yang sudah dimatikan bisa hidup
+         lagi lewat restore. Field 'sessions' juga ditolak saat
+         restore (lihat POST /api/restore). */
+      sessions: { included: false, note: 'Token sesi member adalah secret dan tidak ikut backup.' },
+      reviews: loadReviews(),
+      subscriptions: loadSubscriptions(),
+      redemptions: loadRedemptions(),
+      visits: loadVisits(),
+      'agent-log': loadAgentLog(),
+      costing: loadCosting(),
+      'weekly-summary-sent': loadWeeklySent(),
+      'push-subscriptions': loadSubs(),
+      'push-state': loadPushState(),
+      vapid: { publicKey: vapidPublicKeyB64url() },
+      'gemini-key': { configured: hasGeminiKey(), source: geminiKeySource() },
+      'dashboard-sessions': { included: false, note: 'Token sesi dashboard adalah secret dan tidak ikut backup.' }
     });
+  }
+  /* R3-04: validasi nilai restore — SATU field di luar rentang =
+     SELURUH restore ditolak (400), tidak ada yang ditulis. Batasnya
+     sama seperti validator endpoint aslinya (diskon 0–50%, harga
+     1–10.000.000, stok 0–200, qty >= 1 bulat, status/itemId dikenal,
+     tanggal harus bisa di-parse). */
+  function restoreBad(errors, msg) { errors.push(msg); }
+  function restoreDateOk(v) {
+    return v === null || v === undefined || (typeof v === 'string' && v !== '' && isValidDateValue(v));
+  }
+  /* 6B-41/#11: tanggal kalender BENAR — '2026-13-45' lolos regex
+     \d{4}-\d{2}-\d{2} dan new Date() (Invalid) tidak dipakai di sini
+     karena restoreDateOk menerima string apa pun yang bisa di-parse;
+     cek bulan 1–12 + hari sesuai bulan (termasuk kabisat). */
+  function restoreCalendarDateOk(v) {
+    if (typeof v !== 'string') return false;
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v);
+    if (!m) return false;
+    var y = +m[1], mo = +m[2], d = +m[3];
+    if (mo < 1 || mo > 12 || d < 1) return false;
+    var leap = (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0));
+    var dim = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][mo - 1];
+    return d <= dim;
+  }
+  function validateRestoreValue(key, val, errors) {
+    var i, x;
+    if (key === 'orders') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'orders[' + i + ']: bukan objek.'); return; }
+        /* Pesanan sah selalu punya id + items + createdAt — pesanan
+           palsu tanpa ketiganya ditolak (R3-04: restore pesanan palsu
+           -> 400), bukan lolos karena field-nya "tidak ada". */
+        if (typeof x.id !== 'string' || !x.id.trim()) { restoreBad(errors, 'orders[' + i + ']: id wajib diisi.'); return; }
+        /* B4-A11 (penutup jalur masuk): id + proofCheck.verdict jahat
+           lolos restore lalu dirender dashboard — status sudah ditolak
+           di atas, tapi id/verdict belum. id tidak boleh mengandung
+           karakter pemecah HTML; verdict hanya 3 nilai yang ditulis
+           server (tidak-dicek/bukan-bukti/kemungkinan-bukti). */
+        if (/[<>"'&]/.test(x.id)) { restoreBad(errors, 'orders[' + i + ']: id mengandung karakter tidak valid.'); return; }
+        /* 6B-21: id dibatasi panjangnya (id server ~20 karakter;
+           'NIA-' + 10.000 karakter lolos sebelumnya). */
+        if (x.id.length > 100) { restoreBad(errors, 'orders[' + i + ']: id terlalu panjang (maks 100 karakter).'); return; }
+        if (x.proofCheck !== undefined && x.proofCheck !== null) {
+          if (typeof x.proofCheck !== 'object') { restoreBad(errors, 'orders[' + i + ']: proofCheck bukan objek.'); return; }
+          if (x.proofCheck.verdict !== undefined && ['tidak-dicek', 'bukan-bukti', 'kemungkinan-bukti'].indexOf(x.proofCheck.verdict) === -1) { restoreBad(errors, 'orders[' + i + ']: proofCheck.verdict tidak dikenal.'); return; }
+          if (x.proofCheck.checkedAt !== undefined && x.proofCheck.checkedAt !== null && !restoreDateOk(x.proofCheck.checkedAt)) { restoreBad(errors, 'orders[' + i + ']: proofCheck.checkedAt tidak valid.'); return; }
+          /* 6B-19: note bukti dibatasi (catatan server pendek). */
+          if (x.proofCheck.note !== undefined && x.proofCheck.note !== null && (typeof x.proofCheck.note !== 'string' || x.proofCheck.note.length > 500)) { restoreBad(errors, 'orders[' + i + ']: proofCheck.note terlalu panjang (maks 500 karakter).'); return; }
+        }
+        if (!Array.isArray(x.items) || x.items.length === 0) { restoreBad(errors, 'orders[' + i + ']: items wajib diisi.'); return; }
+        if (!x.createdAt || !restoreDateOk(x.createdAt)) { restoreBad(errors, 'orders[' + i + ']: createdAt wajib valid.'); return; }
+        if (x.status !== undefined && ORDER_STATUSES.indexOf(x.status) === -1) { restoreBad(errors, 'orders[' + i + ']: status tidak dikenal (' + x.status + ').'); return; }
+        if (!restoreDateOk(x.approvedAt)) { restoreBad(errors, 'orders[' + i + ']: approvedAt tidak valid.'); return; }
+        /* D-5a (ronde 5): total/subtotal dibatasi ≤ Rp10.000.000 —
+           restore total 1e15 membuat pemasukan dashboard Rp1e15.
+           Pesanan terbesar yang wajar (99 box × 6 kue × Rp10.000)
+           di bawah Rp6.000.000; total juga tidak boleh melebihi
+           subtotal + ongkir maks (Rp1.000.000). */
+        if (x.total !== undefined && !(typeof x.total === 'number' && isFinite(x.total) && x.total >= 0 && x.total <= 10000000)) { restoreBad(errors, 'orders[' + i + ']: total tidak valid.'); return; }
+        /* B4-A3: subtotal/totalQty juga wajib angka — total string saja
+           yang divalidasi membuat pemasukan dashboard jadi string
+           gabungan ("01000004000") lewat restore. */
+        if (x.subtotal !== undefined && !(typeof x.subtotal === 'number' && isFinite(x.subtotal) && x.subtotal >= 0 && x.subtotal <= 10000000)) { restoreBad(errors, 'orders[' + i + ']: subtotal tidak valid.'); return; }
+        if (typeof x.total === 'number' && typeof x.subtotal === 'number' && x.total > x.subtotal + 1000000) { restoreBad(errors, 'orders[' + i + ']: total melebihi subtotal + ongkir maks.'); return; }
+        if (x.totalQty !== undefined && (!Number.isInteger(x.totalQty) || x.totalQty < 1)) { restoreBad(errors, 'orders[' + i + ']: totalQty harus bilangan bulat >= 1.'); return; }
+        if (x.voucher && x.voucher.code) {
+          if (x.voucher.discountPct !== undefined && (!Number.isInteger(x.voucher.discountPct) || x.voucher.discountPct < 0 || x.voucher.discountPct > 50)) { restoreBad(errors, 'orders[' + i + ']: discountPct voucher di luar 0–50.'); return; }
+        }
+        /* 6B-17: discountAmount voucher harus angka >= 0 (bukan string/
+           negatif — cek approve memakai >0, jadi tanpa efek uang, tapi
+           data rusak tidak boleh tersimpan). */
+        if (x.voucher !== undefined && x.voucher !== null) {
+          if (typeof x.voucher !== 'object') { restoreBad(errors, 'orders[' + i + ']: voucher bukan objek.'); return; }
+          if (x.voucher.discountAmount !== undefined && x.voucher.discountAmount !== null && !(typeof x.voucher.discountAmount === 'number' && isFinite(x.voucher.discountAmount) && x.voucher.discountAmount >= 0 && x.voucher.discountAmount <= 10000000)) { restoreBad(errors, 'orders[' + i + ']: voucher.discountAmount harus angka 0–10.000.000.'); return; }
+        }
+        if (x.items !== undefined) {
+          if (!Array.isArray(x.items)) { restoreBad(errors, 'orders[' + i + ']: items harus daftar.'); return; }
+          var qtyById = {};
+          for (var j = 0; j < x.items.length; j++) {
+            var it = x.items[j];
+            if (!it || !MENU[it.id]) { restoreBad(errors, 'orders[' + i + ']: itemId tidak dikenal.'); return; }
+            /* A3 (ronde 5): qty item 1–99 seperti pembuatan pesanan
+               (POST /api/order menolak qty > 99) — qty 150 lewat
+               restore lalu ditolak = stok hantu +150 box. */
+            if (!Number.isInteger(it.qty) || it.qty < 1 || it.qty > 99) { restoreBad(errors, 'orders[' + i + ']: qty item harus bilangan bulat 1–99.'); return; }
+            /* 6B-06/6B-07: price/subtotal item harus angka >= 0 —
+               string "abc" membuat nota dashboard 'RpNaN'. */
+            if (it.price !== undefined && !(typeof it.price === 'number' && isFinite(it.price) && it.price >= 0 && it.price <= 10000000)) { restoreBad(errors, 'orders[' + i + ']: price item harus angka 0–10.000.000.'); return; }
+            if (it.subtotal !== undefined && !(typeof it.subtotal === 'number' && isFinite(it.subtotal) && it.subtotal >= 0 && it.subtotal <= 10000000)) { restoreBad(errors, 'orders[' + i + ']: subtotal item harus angka 0–10.000.000.'); return; }
+            /* 6B-08: nama item TIDAK divalidasi di sini — dinormalisasi
+               ke nama menu saat restore ditulis (lihat di bawah), jadi
+               'Brownies Palsu' untuk id lapis tidak pernah tampil. */
+            qtyById[it.id] = (qtyById[it.id] || 0) + it.qty;
+          }
+          /* A3 (ronde 5): `deducted` = stok yang sudah dipotong saat
+             pesanan dibuat — tidak boleh melebihi qty item itu sendiri
+             (deducted {lapis:5} untuk 1 box, atau negatif, lalu ditolak
+             = stok digelembungkan/dikurangi lewat restore + tolak). */
+          if (x.deducted !== undefined && x.deducted !== null) {
+            if (typeof x.deducted !== 'object' || Array.isArray(x.deducted)) { restoreBad(errors, 'orders[' + i + ']: deducted harus objek.'); return; }
+            var dKeys = Object.keys(x.deducted);
+            for (var k = 0; k < dKeys.length; k++) {
+              var dId = dKeys[k], dVal = x.deducted[dId];
+              if (!MENU[dId] || qtyById[dId] === undefined) { restoreBad(errors, 'orders[' + i + ']: deducted untuk kue yang tidak dipesan (' + dId + ').'); return; }
+              if (!Number.isInteger(dVal) || dVal < 0 || dVal > qtyById[dId]) { restoreBad(errors, 'orders[' + i + ']: deducted ' + dId + ' harus bilangan bulat 0–' + qtyById[dId] + '.'); return; }
+            }
+          }
+        }
+        /* 6B-05 s.d. 6B-21 (ronde 6): field pesanan yang lolos restore.
+           Semua cek di sini "bila diisi harus valid" — field yang tidak
+           ada dibiarkan (pesanan lama), kecuali yang sudah wajib di atas. */
+        /* 6B-05: totalQty harus konsisten dengan jumlah qty items —
+           totalQty 1.000.000 untuk 1 box merusak metrik pelanggan. */
+        if (x.totalQty !== undefined) {
+          var sumQty = (x.items || []).reduce(function (s, it) { return s + (it.qty || 0); }, 0);
+          if (x.totalQty !== sumQty) { restoreBad(errors, 'orders[' + i + ']: totalQty (' + x.totalQty + ') tidak cocok dengan jumlah qty items (' + sumQty + ').'); return; }
+        }
+        /* 6B-10: waNumber harus string berformat WA (bukan number,
+           bukan 'bukan-wa' — yang ternormalisasi jadi kunci pelanggan
+           'bukanwa'). */
+        if (x.waNumber !== undefined && x.waNumber !== null && (typeof x.waNumber !== 'string' || !validWaNumber(x.waNumber))) { restoreBad(errors, 'orders[' + i + ']: waNumber bukan nomor WA valid.'); return; }
+        /* 6B-11: nama harus string maks 100 karakter (samakan register). */
+        if (x.nama !== undefined && x.nama !== null && (typeof x.nama !== 'string' || x.nama.length > 100)) { restoreBad(errors, 'orders[' + i + ']: nama harus string maks 100 karakter.'); return; }
+        /* 6B-12/6B-13: method + fulfil hanya enum yang ditulis server. */
+        if (x.method !== undefined && x.method !== null && ['qris', 'dana'].indexOf(x.method) === -1) { restoreBad(errors, 'orders[' + i + ']: method tidak dikenal (' + x.method + ').'); return; }
+        if (x.fulfil !== undefined && x.fulfil !== null && ['today', 'tomorrow'].indexOf(x.fulfil) === -1) { restoreBad(errors, 'orders[' + i + ']: fulfil tidak dikenal (' + x.fulfil + ').'); return; }
+        /* 6B-14: fulfilDate harus tanggal valid. */
+        if (x.fulfilDate !== undefined && x.fulfilDate !== null && !restoreDateOk(x.fulfilDate)) { restoreBad(errors, 'orders[' + i + ']: fulfilDate tidak valid.'); return; }
+        /* 6B-15/6B-16: tier hanya enum member; tierDiscount angka >= 0. */
+        if (x.tier !== undefined && x.tier !== null && ['Bronze', 'Silver', 'Gold'].indexOf(x.tier) === -1) { restoreBad(errors, 'orders[' + i + ']: tier tidak dikenal (' + x.tier + ').'); return; }
+        if (x.tierDiscount !== undefined && x.tierDiscount !== null && !(typeof x.tierDiscount === 'number' && isFinite(x.tierDiscount) && x.tierDiscount >= 0 && x.tierDiscount <= 10000000)) { restoreBad(errors, 'orders[' + i + ']: tierDiscount harus angka 0–10.000.000.'); return; }
+        /* 6B-09: delivery.fee harus angka >= 0 (bukan string/'-50000'). */
+        if (x.delivery !== undefined && x.delivery !== null) {
+          if (typeof x.delivery !== 'object') { restoreBad(errors, 'orders[' + i + ']: delivery bukan objek.'); return; }
+          if (x.delivery.fee !== undefined && x.delivery.fee !== null && !(typeof x.delivery.fee === 'number' && isFinite(x.delivery.fee) && x.delivery.fee >= 0 && x.delivery.fee <= 1000000)) { restoreBad(errors, 'orders[' + i + ']: delivery.fee harus angka 0–1.000.000.'); return; }
+        }
+        /* 6B-18: proofUrl hanya path /proofs/... yang ditulis server —
+           'javascript:...' dirender dashboard sebagai link/img. */
+        if (x.proofUrl !== undefined && x.proofUrl !== null && (typeof x.proofUrl !== 'string' || !/^\/proofs\/[A-Za-z0-9._-]+\.(jpg|png|webp)$/i.test(x.proofUrl))) { restoreBad(errors, 'orders[' + i + ']: proofUrl harus path /proofs/...'); return; }
+        /* 6B-20: agentMessage dibatasi panjangnya. */
+        if (x.agentMessage !== undefined && x.agentMessage !== null && (typeof x.agentMessage !== 'string' || x.agentMessage.length > 1000)) { restoreBad(errors, 'orders[' + i + ']: agentMessage terlalu panjang (maks 1.000 karakter).'); return; }
+        /* 6B-04: source hanya 'biasa'/'langganan' yang ditulis server;
+           pesanan langganan WAJIB membawa subscriptionId (kecocokan
+           dengan langganan yang ada dicek lintas-field sesudah semua
+           field lolos — lihat POST /api/restore di bawah). */
+        if (x.source !== undefined && x.source !== null && ['biasa', 'langganan'].indexOf(x.source) === -1) { restoreBad(errors, 'orders[' + i + ']: source tidak dikenal (' + x.source + ').'); return; }
+        if (x.source === 'langganan' && (typeof x.subscriptionId !== 'string' || !x.subscriptionId.trim())) { restoreBad(errors, 'orders[' + i + ']: pesanan langganan wajib punya subscriptionId.'); return; }
+      }
+    } else if (key === 'stock') {
+      Object.keys(val).forEach(function (id) {
+        if (!MENU[id]) restoreBad(errors, 'stock: kue tidak dikenal (' + id + ').');
+        else if (!Number.isInteger(val[id]) || val[id] < 0 || val[id] > 200) restoreBad(errors, 'stock ' + id + ': harus 0–200.');
+      });
+    } else if (key === 'prices') {
+      Object.keys(val).forEach(function (id) {
+        if (!MENU[id]) restoreBad(errors, 'prices: kue tidak dikenal (' + id + ').');
+        else if (!Number.isInteger(val[id]) || val[id] < 1 || val[id] > 10000000) restoreBad(errors, 'prices ' + id + ': harus 1–10.000.000.');
+      });
+    } else if (key === 'vouchers') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'vouchers[' + i + ']: bukan objek.'); return; }
+        /* 6B-23: code harus 3–20 karakter huruf/angka (boleh '-' di
+           tengah — kode server POIN-XXXX/SETIA-XXXX memakai '-'; regex
+           laporan /^[A-Z0-9]{3,20}$/ mentah akan menolak kode server
+           sendiri, jadi '-' diizinkan, huruf kecil/simbol tetap ditolak).
+           Samakan live POST /api/vouchers yang menolak 'AB'/'hack-!'. */
+        if (typeof x.code !== 'string' || !/^[A-Z0-9][A-Z0-9-]{2,19}$/.test(x.code)) { restoreBad(errors, 'vouchers[' + i + ']: code harus 3–20 huruf/angka (boleh -).'); return; }
+        /* 6B-22: discountPct 5–50, samakan live POST (0% lolos restore
+           tapi ditolak POST). */
+        if (!Number.isInteger(x.discountPct) || x.discountPct < 5 || x.discountPct > 50) { restoreBad(errors, 'vouchers[' + i + ']: discountPct harus 5–50.'); return; }
+        /* A7 (ronde 5): active/voided harus boolean — string "false"
+           itu truthy di JS, jadi voucher nonaktif tetap hidup dan
+           voucher hidup malah mati. String "true"/"false" diterima
+           lalu dinormalisasi jadi boolean saat restore ditulis (lihat
+           di bawah); nilai lain ditolak. forWa harus nomor WA valid
+           bila diisi (voucher reward terikat satu WA). */
+        var boolFields = ['active', 'voided'];
+        for (var bf = 0; bf < boolFields.length; bf++) {
+          var f = boolFields[bf];
+          if (x[f] !== undefined && x[f] !== null && typeof x[f] !== 'boolean' &&
+              !(typeof x[f] === 'string' && (x[f].trim().toLowerCase() === 'true' || x[f].trim().toLowerCase() === 'false'))) {
+            restoreBad(errors, 'vouchers[' + i + ']: ' + f + ' harus true/false.'); return;
+          }
+        }
+        /* 6B-24: forWa harus STRING berformat WA bila diisi — number
+           lolos validWaNumber (String(number)) dan tersimpan sebagai
+           number, padahal live selalu string. */
+        if (x.forWa !== undefined && x.forWa !== null && x.forWa !== '' && (typeof x.forWa !== 'string' || !validWaNumber(x.forWa))) { restoreBad(errors, 'vouchers[' + i + ']: forWa bukan nomor WA valid.'); return; }
+        if (x.maxUses !== undefined && (!Number.isInteger(x.maxUses) || x.maxUses < 1 || x.maxUses > 1000)) { restoreBad(errors, 'vouchers[' + i + ']: maxUses harus bilangan bulat 1–1000.'); return; }
+        /* #11: usedCount dibatasi 1.000 (= maxUses maks) — 1e9 membuat
+           cek voucher selalu tidak valid tanpa jejak. */
+        if (x.usedCount !== undefined && (!Number.isInteger(x.usedCount) || x.usedCount < 0 || x.usedCount > 1000)) { restoreBad(errors, 'vouchers[' + i + ']: usedCount harus bilangan bulat 0–1000.'); return; }
+        if (!restoreDateOk(x.expiresAt)) { restoreBad(errors, 'vouchers[' + i + ']: expiresAt tidak valid.'); return; }
+        if (!restoreDateOk(x.createdAt)) { restoreBad(errors, 'vouchers[' + i + ']: createdAt tidak valid.'); return; }
+      }
+    } else if (key === 'promos') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'promos[' + i + ']: bukan objek.'); return; }
+        /* 6B-25: id wajib ada (tanpa id, GET /api/promos = [null]). */
+        if (typeof x.id !== 'string' || !x.id.trim() || x.id.length > 100) { restoreBad(errors, 'promos[' + i + ']: id wajib diisi (maks 100 karakter).'); return; }
+        if (x.itemId !== undefined && x.itemId !== 'all' && !MENU[x.itemId]) { restoreBad(errors, 'promos[' + i + ']: itemId tidak dikenal.'); return; }
+        /* 6B-26: satu-satunya promo yang ditulis server adalah diskon
+           20% (maybeProposePromo) — 0% (tanpa diskon) atau nilai lain
+           bukan promo sistem. */
+        if (x.discountPct !== 20) { restoreBad(errors, 'promos[' + i + ']: discountPct harus 20 (satu-satunya promo sistem).'); return; }
+        if (x.status !== undefined && ['diusulkan', 'aktif', 'ditolak', 'berhenti'].indexOf(x.status) === -1) { restoreBad(errors, 'promos[' + i + ']: status tidak dikenal.'); return; }
+        /* 6B-27: reason dibatasi panjangnya. */
+        if (x.reason !== undefined && x.reason !== null && (typeof x.reason !== 'string' || x.reason.length > 500)) { restoreBad(errors, 'promos[' + i + ']: reason terlalu panjang (maks 500 karakter).'); return; }
+        if (!restoreDateOk(x.createdAt)) { restoreBad(errors, 'promos[' + i + ']: createdAt tidak valid.'); return; }
+      }
+    } else if (key === 'zones') {
+      var zoneIds = {};
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'zones[' + i + ']: bukan objek.'); return; }
+        /* 6B-28: nama wajib tidak kosong dan maks 50 karakter — samakan
+           live POST /api/zones (kosong 400, 5.000 karakter di-slice 50). */
+        if (typeof x.name !== 'string' || !x.name.trim() || x.name.trim().length > 50) { restoreBad(errors, 'zones[' + i + ']: name wajib diisi (maks 50 karakter).'); return; }
+        /* 6B-29: id wajib ada dan unik — tanpa id / id ganda, pemilihan
+           zona by-id jadi ambigu. */
+        if (typeof x.id !== 'string' || !x.id.trim() || x.id.length > 100) { restoreBad(errors, 'zones[' + i + ']: id wajib diisi (maks 100 karakter).'); return; }
+        if (zoneIds[x.id]) { restoreBad(errors, 'zones[' + i + ']: id ganda (' + x.id + ').'); return; }
+        zoneIds[x.id] = true;
+        if (x.fee !== undefined && (!Number.isInteger(x.fee) || x.fee < 0 || x.fee > 1000000)) { restoreBad(errors, 'zones[' + i + ']: fee harus 0–1.000.000.'); return; }
+      }
+    } else if (key === 'settings') {
+      if (val.open !== undefined && typeof val.open !== 'boolean') restoreBad(errors, 'settings: open harus true/false.');
+      if (val.freeShippingThreshold !== undefined && (!Number.isInteger(val.freeShippingThreshold) || val.freeShippingThreshold < 0 || val.freeShippingThreshold > 10000000)) restoreBad(errors, 'settings: freeShippingThreshold harus 0–10.000.000.');
+      /* 6B-30: openMessage harus string 1–200 karakter (samakan POST
+         /api/shop-settings; loadSettings juga memotong ke 200). */
+      if (val.openMessage !== undefined && (typeof val.openMessage !== 'string' || !val.openMessage.trim() || val.openMessage.trim().length > 200)) restoreBad(errors, 'settings: openMessage harus string 1–200 karakter.');
+      /* #11: kunci settings yang tidak dikenal hanya membengkakkan
+         file/backup (loadSettings mengabaikannya) — tolak. */
+      Object.keys(val).forEach(function (k) {
+        if (['open', 'freeShippingThreshold', 'openMessage'].indexOf(k) === -1) restoreBad(errors, 'settings: kunci tidak dikenal (' + k + ').');
+      });
+    } else if (key === 'accounts') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'accounts[' + i + ']: bukan objek.'); return; }
+        /* D-5b (ronde 5): wa/email tanpa format ("bukan-wa") tersimpan
+           verbatim lewat restore — validasi formatnya bila diisi.
+           6B-31/#11: wa harus STRING (number lolos validWaNumber lewat
+           String()); name string maks 100 (samakan register slice 100);
+           akun tanpa wa DAN email tidak berguna — tolak. */
+        if (x.wa !== undefined && x.wa !== null && x.wa !== '' && (typeof x.wa !== 'string' || !validWaNumber(x.wa))) { restoreBad(errors, 'accounts[' + i + ']: wa bukan nomor WA valid.'); return; }
+        if (x.email !== undefined && x.email !== null && x.email !== '' && (typeof x.email !== 'string' || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(x.email))) { restoreBad(errors, 'accounts[' + i + ']: email tidak valid.'); return; }
+        if (x.name !== undefined && x.name !== null && (typeof x.name !== 'string' || x.name.length > 100)) { restoreBad(errors, 'accounts[' + i + ']: name harus string maks 100 karakter.'); return; }
+        var hasWa = typeof x.wa === 'string' && !!x.wa.trim();
+        var hasEmail = typeof x.email === 'string' && !!x.email.trim();
+        if (!hasWa && !hasEmail) { restoreBad(errors, 'accounts[' + i + ']: wa atau email wajib diisi.'); return; }
+        if (!restoreDateOk(x.createdAt)) { restoreBad(errors, 'accounts[' + i + ']: createdAt tidak valid.'); return; }
+      }
+    } else if (key === 'reviews') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'reviews[' + i + ']: bukan objek.'); return; }
+        if (x.rating !== undefined && (!Number.isInteger(x.rating) || x.rating < 1 || x.rating > 5)) { restoreBad(errors, 'reviews[' + i + ']: rating harus 1–5.'); return; }
+        /* 6B-32: hidden HARUS boolean — string "false"/angka 1 itu
+           truthy dan membuat ulasan sah hilang dari publik. */
+        if (x.hidden !== undefined && x.hidden !== null && typeof x.hidden !== 'boolean') { restoreBad(errors, 'reviews[' + i + ']: hidden harus true/false.'); return; }
+        /* 6B-33/6B-34: comment string maks 200 (samakan POST /api/review
+           slice 200); nama string maks 100. */
+        if (x.comment !== undefined && x.comment !== null && (typeof x.comment !== 'string' || x.comment.length > 200)) { restoreBad(errors, 'reviews[' + i + ']: comment harus string maks 200 karakter.'); return; }
+        if (x.nama !== undefined && x.nama !== null && (typeof x.nama !== 'string' || x.nama.length > 100)) { restoreBad(errors, 'reviews[' + i + ']: nama harus string maks 100 karakter.'); return; }
+        /* 6B-35: orderId wajib ada; kecocokan dengan pesanan yang ada
+           dicek lintas-field sesudah semua field lolos (lihat POST
+           /api/restore di bawah). */
+        if (typeof x.orderId !== 'string' || !x.orderId.trim()) { restoreBad(errors, 'reviews[' + i + ']: orderId wajib diisi.'); return; }
+        /* D-5c (ronde 5): photoUrl hanya boleh kosong atau path foto
+           yang ditulis server (/review-photos/...) — URL sembarang
+           (javascript:, host asing) disajikan publik + dieksekusi
+           saat pemilik mengklik foto di dashboard. */
+        if (x.photoUrl !== undefined && x.photoUrl !== null && (typeof x.photoUrl !== 'string' || !/^\/review-photos\/[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(x.photoUrl))) { restoreBad(errors, 'reviews[' + i + ']: photoUrl harus path /review-photos/...'); return; }
+        if (!restoreDateOk(x.createdAt)) { restoreBad(errors, 'reviews[' + i + ']: createdAt tidak valid.'); return; }
+      }
+    } else if (key === 'subscriptions') {
+      var subIds = {};
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'subscriptions[' + i + ']: bukan objek.'); return; }
+        /* 6B-38: id wajib ada (tanpa id, billing membuat pesanan dengan
+           subscriptionId undefined) dan unik. */
+        if (typeof x.id !== 'string' || !x.id.trim() || x.id.length > 100) { restoreBad(errors, 'subscriptions[' + i + ']: id wajib diisi (maks 100 karakter).'); return; }
+        if (subIds[x.id]) { restoreBad(errors, 'subscriptions[' + i + ']: id ganda (' + x.id + ').'); return; }
+        subIds[x.id] = true;
+        /* 6B-36: wa harus STRING berformat WA — 'bukan-wa'/number
+           membuat billing menciptakan pesanan langganan fiktif. */
+        if (typeof x.wa !== 'string' || !validWaNumber(x.wa)) { restoreBad(errors, 'subscriptions[' + i + ']: wa bukan nomor WA valid.'); return; }
+        /* 6B-37: name string maks 100 karakter. */
+        if (typeof x.name !== 'string' || !x.name.trim() || x.name.length > 100) { restoreBad(errors, 'subscriptions[' + i + ']: name wajib diisi (maks 100 karakter).'); return; }
+        if (!x.itemId || !MENU[x.itemId]) { restoreBad(errors, 'subscriptions[' + i + ']: itemId tidak dikenal.'); return; }
+        if (x.day !== undefined && SUB_DAYS.indexOf(x.day) === -1) { restoreBad(errors, 'subscriptions[' + i + ']: hari tidak dikenal.'); return; }
+        if (x.qty !== undefined && (!Number.isInteger(x.qty) || x.qty < 1 || x.qty > 100)) { restoreBad(errors, 'subscriptions[' + i + ']: qty harus 1–100.'); return; }
+        if (x.status !== undefined && ['aktif', 'dibatalkan'].indexOf(x.status) === -1) { restoreBad(errors, 'subscriptions[' + i + ']: status tidak dikenal.'); return; }
+        if (!restoreDateOk(x.createdAt)) { restoreBad(errors, 'subscriptions[' + i + ']: createdAt tidak valid.'); return; }
+      }
+    } else if (key === 'redemptions') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'redemptions[' + i + ']: bukan objek.'); return; }
+        /* #11: points dibatasi 100.000 (1e9 tidak mungkin dari pesanan
+           nyata — 100.000 poin = Rp1 miliar subtotal); wa harus string
+           berformat WA bila diisi. */
+        if (x.points !== undefined && (!Number.isInteger(x.points) || x.points < 0 || x.points > 100000)) { restoreBad(errors, 'redemptions[' + i + ']: points harus bilangan bulat 0–100.000.'); return; }
+        if (x.wa !== undefined && x.wa !== null && x.wa !== '' && (typeof x.wa !== 'string' || !validWaNumber(x.wa))) { restoreBad(errors, 'redemptions[' + i + ']: wa bukan nomor WA valid.'); return; }
+        /* 6B-03: void harus boolean — string "true"/"false" diterima
+           lalu dinormalisasi jadi boolean saat restore ditulis (lihat
+           di bawah, pola vouchers.active/voided); angka/nilai lain
+           ditolak. */
+        if (x.void !== undefined && x.void !== null && typeof x.void !== 'boolean' &&
+            !(typeof x.void === 'string' && (x.void.trim().toLowerCase() === 'true' || x.void.trim().toLowerCase() === 'false'))) {
+          restoreBad(errors, 'redemptions[' + i + ']: void harus true/false.'); return;
+        }
+        if (x.voucherCode !== undefined && x.voucherCode !== null && (typeof x.voucherCode !== 'string' || !x.voucherCode.trim() || x.voucherCode.length > 100)) { restoreBad(errors, 'redemptions[' + i + ']: voucherCode harus string maks 100 karakter.'); return; }
+        if (!restoreDateOk(x.createdAt)) { restoreBad(errors, 'redemptions[' + i + ']: createdAt tidak valid.'); return; }
+      }
+    } else if (key === 'visits') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'visits[' + i + ']: bukan objek.'); return; }
+        /* #11: date harus tanggal kalender benar ('2026-13-45' lolos
+           regex lama). */
+        if (x.date !== undefined && !restoreCalendarDateOk(x.date)) { restoreBad(errors, 'visits[' + i + ']: date tidak valid.'); return; }
+        /* #11: count asing — bila ada, harus bilangan bulat >= 0. */
+        if (x.count !== undefined && x.count !== null && (!Number.isInteger(x.count) || x.count < 0 || x.count > 1000000)) { restoreBad(errors, 'visits[' + i + ']: count harus bilangan bulat 0–1.000.000.'); return; }
+        /* D-5d (ronde 5): page raksasa (200 KB) membengkakkan visits.json
+           — batasi 200 karakter saat restore. */
+        if (x.page !== undefined && x.page !== null && (typeof x.page !== 'string' || x.page.length > 200)) { restoreBad(errors, 'visits[' + i + ']: page terlalu panjang (maks 200 karakter).'); return; }
+        if (!restoreDateOk(x.ts)) { restoreBad(errors, 'visits[' + i + ']: ts tidak valid.'); return; }
+      }
+    } else if (key === 'agent-log') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object') { restoreBad(errors, 'agent-log[' + i + ']: bukan objek.'); return; }
+        /* D-5e (ronde 5): text raksasa (200 KB) membengkakkan respons
+           GET /api/agent-log — batasi 1.000 karakter saat restore. */
+        if (x.text !== undefined && x.text !== null && (typeof x.text !== 'string' || x.text.length > 1000)) { restoreBad(errors, 'agent-log[' + i + ']: text terlalu panjang (maks 1.000 karakter).'); return; }
+        /* #11: kind hanya 3 nilai yang ditulis logAgent; type string
+           maks 50 karakter. */
+        if (x.kind !== undefined && x.kind !== null && ['auto', 'approval', 'info'].indexOf(x.kind) === -1) { restoreBad(errors, 'agent-log[' + i + ']: kind tidak dikenal (' + x.kind + ').'); return; }
+        if (x.type !== undefined && x.type !== null && (typeof x.type !== 'string' || x.type.length > 50)) { restoreBad(errors, 'agent-log[' + i + ']: type harus string maks 50 karakter.'); return; }
+        if (!restoreDateOk(x.at)) { restoreBad(errors, 'agent-log[' + i + ']: at tidak valid.'); return; }
+      }
+    } else if (key === 'costing') {
+      Object.keys(val).forEach(function (id) {
+        if (!MENU[id]) { restoreBad(errors, 'costing: kue tidak dikenal (' + id + ').'); return; }
+        var e = val[id];
+        if (!e || typeof e !== 'object') { restoreBad(errors, 'costing ' + id + ': bukan objek.'); return; }
+        if (e.batchBoxes !== undefined && (!Number.isInteger(e.batchBoxes) || e.batchBoxes < 1 || e.batchBoxes > 1000)) restoreBad(errors, 'costing ' + id + ': batchBoxes harus 1–1000.');
+        if (e.otherPerBox !== undefined && (!Number.isInteger(e.otherPerBox) || e.otherPerBox < 0 || e.otherPerBox > 10000000)) restoreBad(errors, 'costing ' + id + ': otherPerBox harus 0–10.000.000.');
+        if (Array.isArray(e.ingredients)) {
+          /* 6B-39: maks 30 bahan — samakan live POST /api/costing (400
+             bila >30; GET mengembalikan 30 sesudah load slice). */
+          if (e.ingredients.length > 30) { restoreBad(errors, 'costing ' + id + ': bahan maksimal 30.'); return; }
+          e.ingredients.forEach(function (ing) {
+            if (!ing || typeof ing !== 'object') { restoreBad(errors, 'costing ' + id + ': bahan bukan objek.'); return; }
+            /* 6B-40: nama bahan wajib (tanpa nama, load membuang bahan
+               itu) dan maks 60 karakter (samakan normalizeCosting). */
+            if (typeof ing.name !== 'string' || !ing.name.trim() || ing.name.trim().length > 60) { restoreBad(errors, 'costing ' + id + ': nama bahan wajib diisi (maks 60 karakter).'); return; }
+            if (ing.qty !== undefined && !(typeof ing.qty === 'number' && isFinite(ing.qty) && ing.qty >= 0 && ing.qty <= 1000000)) restoreBad(errors, 'costing ' + id + ': qty bahan harus 0–1.000.000.');
+            if (ing.price !== undefined && !(typeof ing.price === 'number' && isFinite(ing.price) && ing.price >= 0 && ing.price <= 10000000)) restoreBad(errors, 'costing ' + id + ': price bahan harus 0–10.000.000.');
+            /* #11: priceQty dibatasi atas 1.000.000 (1e15 lolos karena
+               hanya dicek >= 0,01) dan refPrice tidak boleh negatif
+               (paritas POST live memang menerima keduanya — pengetatan
+               restore ini dicatat; POST tidak diubah di sini). */
+            if (ing.priceQty !== undefined && !(typeof ing.priceQty === 'number' && isFinite(ing.priceQty) && ing.priceQty >= 0.01 && ing.priceQty <= 1000000)) restoreBad(errors, 'costing ' + id + ': priceQty bahan harus 0,01–1.000.000.');
+            if (ing.refPrice !== undefined && ing.refPrice !== null && !(typeof ing.refPrice === 'number' && isFinite(ing.refPrice) && ing.refPrice >= 0 && ing.refPrice <= 10000000)) restoreBad(errors, 'costing ' + id + ': refPrice bahan harus 0–10.000.000.');
+          });
+        }
+      });
+    } else if (key === 'weekly-summary-sent') {
+      /* B4-A8: weekKey minggu rekap BERJALAN (periode berakhir kemarin)
+         atau MENDATANG tidak boleh ditandai terkirim lewat restore —
+         backup asing bisa membungkam rekap minggu ini (GET sent:true,
+         POST /sent 409). Minggu rekap berjalan = isoWeekKey(kemarin),
+         sama seperti buildWeeklySummary. Format lama satu-objek
+         {weekKey, sentAt, period} dicek juga, bukan diloloskan. */
+      var curWeekKey = isoWeekKey(new Date(Date.now() - 24 * 3600 * 1000));
+      var wsKeys = (typeof val.weekKey === 'string' && val.weekKey)
+        ? [val.weekKey] : Object.keys(val);
+      for (var wi = 0; wi < wsKeys.length; wi++) {
+        var wk = wsKeys[wi];
+        if (!/^\d{4}-W\d{2}$/.test(wk)) { restoreBad(errors, 'weekly-summary-sent: kunci minggu tidak valid (' + wk + ').'); return; }
+        /* 6B-41: minggu kalender valid W01–W53 (W00/W54 tidak pernah
+           cocok minggu nyata). */
+        var wkNum = parseInt(wk.slice(6), 10);
+        if (wkNum < 1 || wkNum > 53) { restoreBad(errors, 'weekly-summary-sent: minggu tidak valid (' + wk + ').'); return; }
+        if (wk >= curWeekKey) { restoreBad(errors, 'weekly-summary-sent: minggu ' + wk + ' belum selesai — tidak bisa ditandai terkirim lewat restore.'); return; }
+      }
+      Object.keys(val).forEach(function (wk2) {
+        var rec = val[wk2];
+        if (rec && typeof rec === 'object' && !restoreDateOk(rec.sentAt)) restoreBad(errors, 'weekly-summary-sent: sentAt tidak valid.');
+        /* 6B-42: period dibatasi panjangnya. */
+        if (rec && typeof rec === 'object' && rec.period !== undefined && rec.period !== null && (typeof rec.period !== 'string' || rec.period.length > 200)) restoreBad(errors, 'weekly-summary-sent: period terlalu panjang (maks 200 karakter).');
+      });
+      if (typeof val.weekKey === 'string' && val.weekKey && !restoreDateOk(val.sentAt)) restoreBad(errors, 'weekly-summary-sent: sentAt tidak valid.');
+      if (typeof val.weekKey === 'string' && val.weekKey && val.period !== undefined && val.period !== null && (typeof val.period !== 'string' || val.period.length > 200)) restoreBad(errors, 'weekly-summary-sent: period terlalu panjang (maks 200 karakter).');
+    } else if (key === 'push-subscriptions') {
+      for (i = 0; i < val.length; i++) {
+        x = val[i];
+        if (!x || typeof x !== 'object' || typeof x.endpoint !== 'string' || !x.endpoint) { restoreBad(errors, 'push-subscriptions[' + i + ']: endpoint wajib diisi.'); return; }
+        if (!isValidPushEndpoint(x.endpoint)) { restoreBad(errors, 'push-subscriptions[' + i + ']: endpoint push bukan layanan push browser yang dikenal.'); return; }
+        /* A4 (ronde 5): kunci harus sama seperti POST /api/push/subscribe
+           (p256dh 65 byte, auth 16 byte) — endpoint valid + kunci sampah
+           tetap langganan rusak yang tidak bisa dikirimi push. */
+        var pk = x.keys || {};
+        if (typeof pk.p256dh !== 'string' || typeof pk.auth !== 'string') { restoreBad(errors, 'push-subscriptions[' + i + ']: kunci langganan tidak lengkap.'); return; }
+        try {
+          if (b64urlDecode(pk.p256dh).length !== 65 || b64urlDecode(pk.auth).length !== 16) { restoreBad(errors, 'push-subscriptions[' + i + ']: kunci langganan tidak valid.'); return; }
+        } catch (e) { restoreBad(errors, 'push-subscriptions[' + i + ']: kunci langganan tidak valid.'); return; }
+        /* D-B2: kunci p256dh harus TITIK KURVA P-256 yang valid — sama
+           seperti subscribe (65 byte acak bukan titik kurva ditolak). */
+        if (!isValidPushClientKey(pk.p256dh)) { restoreBad(errors, 'push-subscriptions[' + i + ']: kunci langganan tidak valid.'); return; }
+      }
+    } else if (key === 'push-state') {
+      if (!restoreDateOk(val.lastSentAt)) restoreBad(errors, 'push-state: lastSentAt tidak valid.');
+      /* 6B-43/6B-44: lastSentCount harus bilangan bulat >= 0; lastError
+         string maks 1.000 karakter. */
+      if (val.lastSentCount !== undefined && val.lastSentCount !== null && (!Number.isInteger(val.lastSentCount) || val.lastSentCount < 0 || val.lastSentCount > 1000000000)) restoreBad(errors, 'push-state: lastSentCount harus bilangan bulat 0–1.000.000.000.');
+      if (val.lastError !== undefined && val.lastError !== null && (typeof val.lastError !== 'string' || val.lastError.length > 1000)) restoreBad(errors, 'push-state: lastError terlalu panjang (maks 1.000 karakter).');
+    }
+  }
+  if (req.method === 'POST' && pathname === '/api/restore') {
+    let rBody;
+    try { rBody = JSON.parse(await readBody(req, 20 * 1024 * 1024)); } catch (e) {
+      return sendJson(res, 400, { error: 'Isi backup tidak valid (bukan JSON).' });
+    }
+    if (!rBody || typeof rBody !== 'object' || Array.isArray(rBody)) {
+      return sendJson(res, 400, { error: 'Backup harus berupa objek JSON.' });
+    }
+    if (typeof rBody.exportedAt !== 'string' || !rBody.exportedAt.trim()) {
+      return sendJson(res, 400, { error: 'Backup tidak punya exportedAt.' });
+    }
+    /* Field yang bisa dipulihkan: nama -> {file, jenis}. Field penanda
+       (vapid / gemini-key / dashboard-sessions) dikenal tapi TIDAK
+       ditulis kembali — secret tidak pernah dipulihkan dari backup. */
+    var RESTORE_FIELDS = {
+      orders: { file: ORDERS_FILE, kind: 'array' },
+      stock: { file: STOCK_FILE, kind: 'object' },
+      promos: { file: PROMOS_FILE, kind: 'array' },
+      vouchers: { file: VOUCHERS_FILE, kind: 'array' },
+      zones: { file: ZONES_FILE, kind: 'array' },
+      prices: { file: PRICES_FILE, kind: 'object' },
+      settings: { file: SETTINGS_FILE, kind: 'object' },
+      accounts: { file: ACCOUNTS_FILE, kind: 'array' },
+      /* R3-39/R3-04: 'sessions' TIDAK ADA di sini — field sessions
+         ditolak mentah-mentah di bawah (jangan pernah memulihkan
+         sesi hidup). */
+      reviews: { file: REVIEWS_FILE, kind: 'array' },
+      subscriptions: { file: SUBSCRIPTIONS_FILE, kind: 'array' },
+      redemptions: { file: REDEMPTIONS_FILE, kind: 'array' },
+      visits: { file: VISITS_FILE, kind: 'array' },
+      'agent-log': { file: AGENT_LOG_FILE, kind: 'array' },
+      costing: { file: COSTING_FILE, kind: 'object' },
+      'weekly-summary-sent': { file: WEEKLY_SENT_FILE, kind: 'object' },
+      'push-subscriptions': { file: SUBS_FILE, kind: 'array' },
+      'push-state': { file: PUSH_STATE_FILE, kind: 'object' }
+    };
+    var MARKER_FIELDS = ['vapid', 'gemini-key', 'dashboard-sessions'];
+    var restored = {};
+    var skipped = [];
+    var errors = [];
+    var toWrite = [];
+    Object.keys(rBody).forEach(function (key) {
+      if (key === 'exportedAt') return;
+      if (MARKER_FIELDS.indexOf(key) !== -1) { skipped.push(key); return; }
+      /* R3-39: field sessions ditolak SELURUHNYA (400) — kecuali
+         penanda baru dari GET /api/backup ({included:false}) yang
+         dilewati sebagai skipped. Sesi hidup tidak pernah dipulihkan. */
+      if (key === 'sessions') {
+        var sv = rBody[key];
+        if (sv && typeof sv === 'object' && !Array.isArray(sv) && sv.included === false) { skipped.push(key); return; }
+        errors.push('Field sessions tidak boleh dipulihkan — sesi member tidak pernah ikut backup.'); return;
+      }
+      var spec = RESTORE_FIELDS[key];
+      if (!spec) { errors.push('Field tidak dikenal: ' + key); return; }
+      var val = rBody[key];
+      var okType = spec.kind === 'array'
+        ? Array.isArray(val)
+        : (val && typeof val === 'object' && !Array.isArray(val));
+      if (!okType) { errors.push('Field ' + key + ' harus ' + (spec.kind === 'array' ? 'daftar' : 'objek') + '.'); return; }
+      /* R3-04: validasi nilai ketat — bila ada yang di luar rentang,
+         errors terisi dan SELURUH restore ditolak di bawah (tidak ada
+         field yang ditulis). */
+      validateRestoreValue(key, val, errors);
+      if (errors.length) return;
+      if (key === 'vouchers') {
+        /* A7 (ronde 5): normalisasi string "true"/"false" yang lolos
+           validasi jadi boolean asli — supaya "false" tidak tersimpan
+           sebagai string truthy. */
+        val = val.map(function (v) {
+          var c = {}; Object.keys(v).forEach(function (k) { c[k] = v[k]; });
+          if (typeof c.active === 'string') c.active = c.active.trim().toLowerCase() === 'true';
+          if (typeof c.voided === 'string') c.voided = c.voided.trim().toLowerCase() === 'true';
+          return c;
+        });
+      }
+      if (key === 'redemptions') {
+        /* 6B-03: normalisasi void "true"/"false" jadi boolean asli
+           (pola vouchers di atas) — "false" tidak boleh tersimpan
+           sebagai string truthy. */
+        val = val.map(function (r) {
+          var c = {}; Object.keys(r).forEach(function (k) { c[k] = r[k]; });
+          if (typeof c.void === 'string') c.void = c.void.trim().toLowerCase() === 'true';
+          return c;
+        });
+      }
+      if (key === 'orders') {
+        /* 6B-08: nama item dinormalisasi ke nama menu untuk id itu —
+           nama palsu ('Brownies Palsu' untuk id lapis) diganti nama
+           menu yang benar; nama yang sudah benar tidak berubah. */
+        val = val.map(function (o) {
+          if (!o || !Array.isArray(o.items)) return o;
+          var c = {}; Object.keys(o).forEach(function (k) { c[k] = o[k]; });
+          c.items = o.items.map(function (it) {
+            if (!it || !MENU[it.id]) return it;
+            var ic = {}; Object.keys(it).forEach(function (k) { ic[k] = it[k]; });
+            ic.name = MENU[it.id].name;
+            return ic;
+          });
+          return c;
+        });
+      }
+      if (key === 'accounts') {
+        var badAccount = val.some(function (a) { return !a || typeof a !== 'object' || Array.isArray(a); });
+        if (badAccount) { errors.push('Field accounts berisi entri bukan objek.'); return; }
+        /* passwordHash yang lolos ke backup dibuang saat restore. */
+        val = val.map(function (a) {
+          var copy = {};
+          Object.keys(a).forEach(function (k) { if (k !== 'passwordHash') copy[k] = a[k]; });
+          return copy;
+        });
+      }
+      if (key === 'weekly-summary-sent' && typeof val.weekKey === 'string' && val.weekKey) {
+        /* Migrasi format lama satu-objek -> riwayat per minggu (R2-39). */
+        var mig = {};
+        mig[val.weekKey] = { sentAt: val.sentAt || null, period: val.period || null };
+        val = mig;
+      }
+      restored[key] = Array.isArray(val) ? val.length : Object.keys(val).length;
+      toWrite.push({ file: spec.file, val: val });
+    });
+    /* 6B-04/6B-35: pemeriksaan LINTAS-FIELD sesudah semua field lolos
+       validasi sendiri (tetap sebelum ada yang ditulis — atomik):
+       - pesanan source 'langganan' wajib merujuk langganan yang ADA:
+         daftar langganan di payload ini bila ada, kalau tidak daftar
+         langganan di file saat ini. Pesanan palsu tanpa langganan
+         cocok ditolak 400 (bersama seluruh restore).
+       - ulasan wajib merujuk pesanan yang ADA: daftar pesanan di
+         payload ini bila ada, kalau tidak daftar pesanan di file. */
+    if (!errors.length) {
+      var knownSubIds = {};
+      if (Array.isArray(rBody.subscriptions)) {
+        rBody.subscriptions.forEach(function (s) { if (s && typeof s.id === 'string') knownSubIds[s.id] = true; });
+      } else {
+        try {
+          loadJson(SUBSCRIPTIONS_FILE, []).forEach(function (s) { if (s && typeof s.id === 'string') knownSubIds[s.id] = true; });
+        } catch (e) { /* file rusak — validasi per-field sudah jalan */ }
+      }
+      var knownOrderIds = {};
+      if (Array.isArray(rBody.orders)) {
+        rBody.orders.forEach(function (o) { if (o && typeof o.id === 'string') knownOrderIds[o.id] = true; });
+      } else {
+        try {
+          loadJson(ORDERS_FILE, []).forEach(function (o) { if (o && typeof o.id === 'string') knownOrderIds[o.id] = true; });
+        } catch (e) { /* abaikan */ }
+      }
+      if (Array.isArray(rBody.orders)) {
+        rBody.orders.forEach(function (o, oi) {
+          if (o && o.source === 'langganan' && !knownSubIds[o.subscriptionId]) {
+            errors.push('orders[' + oi + ']: subscriptionId ' + o.subscriptionId + ' tidak merujuk langganan yang ada.');
+          }
+        });
+      }
+      if (Array.isArray(rBody.reviews)) {
+        rBody.reviews.forEach(function (r, ri) {
+          if (r && typeof r.orderId === 'string' && !knownOrderIds[r.orderId]) {
+            errors.push('reviews[' + ri + ']: orderId ' + r.orderId + ' tidak merujuk pesanan yang ada.');
+          }
+        });
+      }
+    }
+    if (errors.length) return sendJson(res, 400, { error: errors.join(' ') });
+    if (!Object.keys(restored).length) {
+      return sendJson(res, 400, { error: 'Backup tidak berisi field data yang dikenal.' });
+    }
+    /* Validasi SEMUA field dulu, baru tulis — backup salah tidak boleh
+       memulihkan setengah jalan. */
+    toWrite.forEach(function (w) { saveJson(w.file, w.val); });
+    logAgent('backup', 'Restore backup dari ' + rBody.exportedAt + ': ' +
+      Object.keys(restored).join(', ') + ' dipulihkan.', 'info');
+    return sendJson(res, 200, { ok: true, exportedAt: rBody.exportedAt,
+      restored: restored, skipped: skipped });
   }
 
   /* ---- Statistik kunjungan (gelombang 5) ----
      POST /api/visit {page}: catat satu kunjungan (tanggal Jakarta).
      GET /api/visits: {total, byDay:[{date, count}] 7 hari terakhir}. */
   if (req.method === 'POST' && pathname === '/api/visit') {
+    /* R3-41: maks 1 kunjungan/menit per IP (BH6-A A-3: di file) — statistik
+       tidak bisa digelembungkan dengan 50x POST beruntun. Kelebihan
+       dijawab 200 {skipped:true} (bukan 429) supaya beacon toko yang
+       fire-and-forget tidak menimbulkan error di console. */
+    if (!checkRateLimit(clientIp(req), 'visit', 1, 60 * 1000)) {
+      return sendJson(res, 200, { ok: true, skipped: true });
+    }
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { body = {}; }
     const page = String((body && body.page) || '/').slice(0, 200);
@@ -2827,7 +7245,9 @@ async function handleApi(req, res, url) {
       allVisits.forEach(function (v) { if (v.date === key) count++; });
       byDay.push({ date: key, count: count });
     }
-    return sendJson(res, 200, { total: allVisits.length, byDay: byDay });
+    /* C3: total = jumlah byDay (7 hari terakhir), bukan semua kunjungan. */
+    var total7 = byDay.reduce(function (s, d) { return s + d.count; }, 0);
+    return sendJson(res, 200, { total: total7, byDay: byDay });
   }
 
   /* ---- FITUR 4: ulasan & rating ---- */
@@ -2840,10 +7260,53 @@ async function handleApi(req, res, url) {
       return sendJson(res, 400, { error: 'Isi tidak valid.' });
     }
     const orderId = String(body.orderId || '').trim();
-    const rating = Math.floor(Number(body.rating));
+    /* E-07 (ronde 6): rating pecahan DITOLAK 400 — dulu 4,9 di-floor
+       diam-diam jadi 4. Rating harus number integer (klien mengirim
+       angka dari pilihan bintang). */
+    if (typeof body.rating !== 'number' || !Number.isInteger(body.rating)) {
+      return sendJson(res, 400, { error: 'Rating harus bilangan bulat 1–5.' });
+    }
+    const rating = body.rating;
     const comment = String(body.comment || '').trim().slice(0, 200);
     const order = loadOrders().find(function (o) { return o.id === orderId; });
     if (!order) return sendJson(res, 404, { error: 'Pesanan tidak ditemukan.' });
+    /* BH6-A (A-1, KRITIS): jalur ini dulu oracle waLast4 tanpa batas
+       (403-vs-400 membedakan benar/salah) — kini memakai lockout yang
+       SAMA seperti GET /api/order/:id (5x salah per IP+orderId -> 429
+       5 menit, di file — selamat dari restart). Pesanan tidak ada
+       (404 di atas) tidak dihitung, supaya orderId acak tidak bisa
+       dipakai mengunci IP orang lain. */
+    const reviewIp = clientIp(req);
+    if (orderLookupBlocked(reviewIp, orderId)) {
+      return sendJson(res, 429, { error: 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.' });
+    }
+    /* R2-22: hanya pemilik pesanan yang boleh mengulasnya. Pengulas
+       membuktikan kepemilikan dengan nomor WA pesanan (lengkap) atau
+       4 digit terakhirnya — sama seperti verifikasi lacak pesanan
+       (B2). Toko mengirim waLast4 yang diketik pelanggan saat melacak;
+       tanpa bukti WA -> 403, tanpa membocorkan isi pesanan. */
+    const orderWa = normalizeWaNumber(order.waNumber).replace(/\D/g, '');
+    const reviewerWa = body.waNumber !== undefined && body.waNumber !== null && body.waNumber !== ''
+      ? normalizeWaNumber(body.waNumber).replace(/\D/g, '') : '';
+    const reviewerLast4 = String(body.waLast4 || '').replace(/\D/g, '');
+    const waMatches = (reviewerWa && reviewerWa === orderWa) ||
+      (reviewerLast4.length === 4 && orderWa.slice(-4) === reviewerLast4);
+    if (!waMatches) {
+      /* Hanya tebakan yang benar-benar dikirim yang dihitung (ada
+         nomor WA lengkap atau 4 digit) — body kosong tidak boleh
+         dipakai mengunci IP orang lain. */
+      if ((reviewerWa || reviewerLast4.length === 4) &&
+          recordOrderLookupFail(reviewIp, orderId)) {
+        return sendJson(res, 429, { error: 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.' });
+      }
+      return sendJson(res, 403, { error: 'Verifikasi nomor WA diperlukan untuk mengulas pesanan ini.' });
+    }
+    clearOrderLookupFail(reviewIp, orderId);
+    /* B4: hanya pesanan yang DISETUJUI (POINT_STATUSES) yang boleh
+       diulas — pesanan menunggu/ditolak tidak bisa diberi bintang. */
+    if (POINT_STATUSES.indexOf(order.status) === -1) {
+      return sendJson(res, 400, { error: 'Pesanan ini belum disetujui, belum bisa diulas.' });
+    }
     if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
       return sendJson(res, 400, { error: 'Rating harus 1–5 bintang.' });
     }
@@ -2871,12 +7334,24 @@ async function handleApi(req, res, url) {
   }
   if (req.method === 'GET' && pathname === '/api/reviews') {
     const all = url.searchParams.get('all') === '1';
-    const reviews = loadReviews().filter(function (r) { return all || !r.hidden; }).slice().reverse();
-    const visible = loadReviews().filter(function (r) { return !r.hidden; });
+    const reviews = loadReviews().filter(function (r) { return all || r.hidden !== true; }).slice().reverse();
+    const visible = loadReviews().filter(function (r) { return r.hidden !== true; });
     const average = visible.length
       ? Math.round((visible.reduce(function (s, r) { return s + r.rating; }, 0) / visible.length) * 10) / 10
       : null;
-    return sendJson(res, 200, { average: average, count: visible.length, reviews: reviews });
+    /* R3-02/03: tampilan PUBLIK hanya nama depan + rating + teks
+       (+ foto dan tanggal, yang dipakai toko untuk menampilkan
+       ulasan) — TANPA orderId dan TANPA nama lengkap, supaya ulasan
+       tidak lagi menjadi peta untuk membaca pesanan orang lain.
+       Tampilan pemilik (?all=1, terkunci PIN) tetap utuh. */
+    if (all) {
+      return sendJson(res, 200, { average: average, count: visible.length, reviews: reviews });
+    }
+    const publicReviews = reviews.map(function (r) {
+      return { id: r.id, nama: firstNameOf(r.nama), rating: r.rating,
+        comment: r.comment, photoUrl: r.photoUrl || null, createdAt: r.createdAt };
+    });
+    return sendJson(res, 200, { average: average, count: visible.length, reviews: publicReviews });
   }
   // Sembunyikan/tampilkan ulasan: POST /api/reviews/:id/toggle
   if (req.method === 'POST' && pathname.indexOf('/api/reviews/') === 0) {
@@ -2951,44 +7426,102 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === 'POST' && pathname === '/api/reset') {
-    saveJson(AGENT_LOG_FILE, []);
-    saveJson(STOCK_FILE, Object.assign({}, SEED_STOCK));
-    saveJson(PRICES_FILE, Object.assign({}, SEED_PRICES));
-    saveJson(ORDERS_FILE, []);
-    saveJson(PROMOS_FILE, []);
-    saveJson(VOUCHERS_FILE, []);
-    saveJson(REVIEWS_FILE, []);
-    saveJson(ZONES_FILE, []);
-    /* Reset mengembalikan demo ke kondisi awal: akun, langganan, dan
-       catatan penukaran poin ikut dihapus (seperti orders/vouchers).
-       Foto kue (cake-photos/) dan shop-settings TIDAK dihapus (perilaku
-       lama yang dipertahankan). */
-    saveJson(ACCOUNTS_FILE, []);
-    saveJson(SESSIONS_FILE, []);
-    saveJson(SUBSCRIPTIONS_FILE, []);
-    saveJson(REDEMPTIONS_FILE, []);
-    try {
-      if (fs.existsSync(PROOFS_DIR)) {
-        fs.readdirSync(PROOFS_DIR).forEach(function (f) {
-          if (/^[A-Za-z0-9\-]+\.(jpg|png|webp)$/.test(f)) {
-            try { fs.unlinkSync(path.join(PROOFS_DIR, f)); } catch (e) {}
-          }
-        });
-      }
-    } catch (e) { /* abaikan */ }
-    try {
-      if (fs.existsSync(REVIEW_PHOTOS_DIR)) {
-        fs.readdirSync(REVIEW_PHOTOS_DIR).forEach(function (f) {
-          if (/^[A-Za-z0-9\-]+\.jpg$/.test(f)) {
-            try { fs.unlinkSync(path.join(REVIEW_PHOTOS_DIR, f)); } catch (e) {}
-          }
-        });
-      }
-    } catch (e) { /* abaikan */ }
-    return sendJson(res, 200, { ok: true, message: 'Demo direset: stok kembali 20 box per kue, harga kembali ke harga awal, pesanan, foto bukti, voucher, ulasan, foto ulasan, zona antar, akun, langganan, dan catatan penukaran poin dihapus. Foto kue dan pengaturan toko tetap.' });
+    /* Gelombang 2 (#8): jurnal reset — ditulis sebelum reset dimulai,
+       dihapus sesudah selesai. Crash di tengah reset → boot
+       menyelesaikan/mengulang reset dari jurnal (doResetDemo idempotent:
+       semua tulisannya "setel ke nilai awal"). */
+    saveJson(RESET_JOURNAL_FILE, { startedAt: new Date().toISOString() });
+    doResetDemo();
+    try { fs.unlinkSync(RESET_JOURNAL_FILE); } catch (e) { /* abaikan */ }
+    if (fs.existsSync(RESET_JOURNAL_FILE)) {
+      console.error('[nia-ai] PERINGATAN: jurnal reset gagal dihapus — boot berikutnya akan mengulang reset demo.');
+    }
+    return sendJson(res, 200, { ok: true, message: 'Demo direset: stok kembali 20 box per kue, harga kembali ke harga awal, pesanan, foto bukti, voucher, ulasan, foto ulasan, zona antar, akun, langganan, catatan penukaran poin, kunjungan, langganan push, dan status push dihapus. Foto kue, pengaturan toko, kunci push, kunci Gemini, dan Hitung Harga tetap.' });
   }
 
   return sendJson(res, 404, { error: 'API tidak ditemukan.' });
+}
+
+/* Gelombang 2 (#8): SELURUH tulis reset demo — dipanggil handler
+   /api/reset DAN rekonsiliasi boot (bila reset terpotong crash).
+   Idempotent: setiap tulis "setel ke nilai awal", penghapusan file
+   best-effort. Reset juga menghapus jurnal pesanan + jurnal redeem
+   yang tertinggal (reset = kondisi awal total; jurnal itu merujuk
+   data pra-reset yang sudah dihapus). */
+function doResetDemo() {
+  /* R3-20: reset juga menghapus idempotency.json — kunci lama
+     pasca-reset tidak boleh membuat pesanan baru tiap replay.
+     (loadIdempotency juga mengabaikan entri yang orderId-nya sudah
+     tidak ada, sebagai pengaman kedua.) */
+  try { fs.unlinkSync(IDEMPOTENCY_FILE); } catch (e) { /* belum ada — abaikan */ }
+  /* Perlu-dicek (5): reset demo = kondisi awal TOTAL — akun ikut
+     dihapus, jadi lockout untuk akun yang sudah tidak ada tidak boleh
+     bertahan. Bersihkan file DAN map memori (map dimuat sekali saat
+     boot — hanya menghapus file tidak cukup; tanpa ini login tetap
+     429 sampai restart). */
+  Object.keys(loginAttempts).forEach(function (k) { delete loginAttempts[k]; });
+  saveLoginAttempts(loginAttempts);
+  saveJson(AGENT_LOG_FILE, []);
+  saveJson(STOCK_FILE, Object.assign({}, SEED_STOCK));
+  saveJson(PRICES_FILE, Object.assign({}, SEED_PRICES));
+  saveJson(ORDERS_FILE, []);
+  saveJson(PROMOS_FILE, []);
+  saveJson(VOUCHERS_FILE, []);
+  saveJson(REVIEWS_FILE, []);
+  saveJson(ZONES_FILE, []);
+  /* Reset mengembalikan demo ke kondisi awal: akun, langganan, dan
+     catatan penukaran poin ikut dihapus (seperti orders/vouchers).
+     Foto kue (cake-photos/) dan shop-settings TIDAK dihapus (perilaku
+     lama yang dipertahankan). */
+  saveJson(ACCOUNTS_FILE, []);
+  saveJson(SESSIONS_FILE, []);
+  saveJson(SUBSCRIPTIONS_FILE, []);
+  saveJson(REDEMPTIONS_FILE, []);
+  saveJson(VISITS_FILE, []); /* C4: reset juga menghapus kunjungan */
+  saveJson(WEEKLY_SENT_FILE, {});
+  /* R2-36 (keputusan eksplisit): reset demo bersih TOTAL — langganan
+     push + status push ikut dihapus, supaya perangkat lama tidak
+     menerima notifikasi pesanan demo baru dan statistik push tidak
+     menampilkan angka lama. Kunci VAPID, kunci Gemini, kata sandi +
+     sesi dashboard, costing, dan shop-settings TETAP (konfigurasi
+     pemilik, bukan data demo). */
+  saveJson(SUBS_FILE, []);
+  saveJson(PUSH_STATE_FILE, { lastSentAt: null, lastSentCount: 0, lastError: null });
+  try {
+    if (fs.existsSync(PROOFS_DIR)) {
+      fs.readdirSync(PROOFS_DIR).forEach(function (f) {
+        if (/^[A-Za-z0-9\-]+\.(jpg|png|webp)$/.test(f)) {
+          try { fs.unlinkSync(path.join(PROOFS_DIR, f)); } catch (e) {}
+        }
+      });
+    }
+  } catch (e) { /* abaikan */ }
+  try {
+    if (fs.existsSync(REVIEW_PHOTOS_DIR)) {
+      fs.readdirSync(REVIEW_PHOTOS_DIR).forEach(function (f) {
+        if (/^[A-Za-z0-9\-]+\.jpg$/.test(f)) {
+          try { fs.unlinkSync(path.join(REVIEW_PHOTOS_DIR, f)); } catch (e) {}
+        }
+      });
+    }
+  } catch (e) { /* abaikan */ }
+  /* Jurnal transaksi yang tertinggal merujuk data pra-reset — hapus. */
+  try { fs.unlinkSync(PENDING_ORDER_FILE); } catch (e) { /* abaikan */ }
+  try { fs.unlinkSync(REDEEM_JOURNAL_FILE); } catch (e) { /* abaikan */ }
+  try { fs.unlinkSync(PENDING_REJECT_FILE); } catch (e) { /* abaikan */ }
+  /* B1 (ronde 5): jurnal billing juga — kalau tidak, heal boot
+     sesudah reset mengira pesanan pra-reset hilang dan mengembalikan
+     stok di atas stok seed 20 hasil reset. */
+  try { fs.unlinkSync(PENDING_BILL_FILE); } catch (e) { /* abaikan */ }
+  /* A12: hitungan cek voucher ikut direset (reset = kondisi awal
+     total, seperti idempotency + lockout login). */
+  try { fs.unlinkSync(VOUCHER_CHECK_FILE); } catch (e) { /* abaikan */ }
+  /* BH6-A (#6, A-3): hitungan rate limit umum + kegagalan waLast4
+     ikut direset — reset demo = kondisi awal total, dan keduanya kini
+     di file (tanpa ini, reset demo tidak benar-benar mereset
+     anggaran/ lockout). */
+  try { fs.unlinkSync(RATE_LIMIT_FILE); } catch (e) { /* abaikan */ }
+  try { fs.unlinkSync(ORDER_LOOKUP_FILE); } catch (e) { /* abaikan */ }
 }
 
 /* ---- server ---- */
@@ -2996,7 +7529,11 @@ const server = http.createServer(async function (req, res) {
   try {
     const url = new URL(req.url, 'http://localhost');
     const pathname = decodeURIComponent(url.pathname);
-    console.log(new Date().toISOString(), req.method, pathname);
+    console.log(new Date().toISOString(), req.method, pathname,
+      /* BH6-A (A-6): catat IP socket mentah di tiap baris log — inilah
+         cara menemukan IP proxy asli saat deploy (lihat README):
+         IP yang berulang di sini = IP proxy di depan Node. */
+      'sock=' + ((req.socket && req.socket.remoteAddress) || '?'));
 
     if (pathname.indexOf('/api/') === 0) {
       await handleApi(req, res, url);
@@ -3021,13 +7558,55 @@ const server = http.createServer(async function (req, res) {
       if (!/^[A-Za-z0-9\-]+\.(jpg|png|webp)$/.test(file)) {
         return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
       }
+      /* R3-12: bukti transfer TIDAK lagi publik — nama file = kode
+         pesanan, dan kode itu dulu bocor via ulasan (R3-02). Izinkan
+         bila (a) token dashboard pemilik valid (header Authorization),
+         ATAU (b) ?waLast4= cocok dengan 4 digit terakhir WA pesanan
+         pemilik file. Tanpa keduanya -> 401. Pesanan tidak ada ->
+         404 (sama seperti file tidak ada). */
+      const proofOrderId = file.replace(/\.(jpg|png|webp)$/, '');
+      const proofOrder = loadOrders().find(function (o) { return o.id === proofOrderId; });
+      if (!proofOrder) {
+        return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
+      }
+      /* BH6-A (#5): ?waLast4= di sini dulu oracle tanpa batas seperti
+         A-1 — kini memakai lockout yang SAMA (5x salah per IP+orderId
+         -> 429 5 menit, di file). Token dashboard tidak pernah
+         dihitung / tidak pernah terkunci. Hanya tebakan 4 digit yang
+         dikirim yang dihitung — kunjungan tanpa waLast4 tidak
+         mengunci siapa pun. */
+      const proofIp = clientIp(req);
+      const proofTokenAuthed = isDashboardAuthed(req);
+      if (!proofTokenAuthed && orderLookupBlocked(proofIp, proofOrderId)) {
+        return sendText(res, 429, 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.', 'text/plain');
+      }
+      const proofWaLast4 = String(url.searchParams.get('waLast4') || '').replace(/\D/g, '');
+      const proofWaDigits = normalizeWaNumber(proofOrder.waNumber).replace(/\D/g, '');
+      const proofAuthed = proofTokenAuthed ||
+        (proofWaLast4.length === 4 && proofWaDigits.slice(-4) === proofWaLast4);
+      if (!proofAuthed) {
+        if (proofWaLast4.length === 4 && recordOrderLookupFail(proofIp, proofOrderId)) {
+          return sendText(res, 429, 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.', 'text/plain');
+        }
+        return sendText(res, 401, 'Bukti transfer memerlukan verifikasi.', 'text/plain');
+      }
+      if (!proofTokenAuthed) clearOrderLookupFail(proofIp, proofOrderId);
       const filePath = path.join(PROOFS_DIR, file);
       if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
         return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
       }
       const ext = path.extname(filePath).toLowerCase();
+      const proofBuf = fs.readFileSync(filePath);
+      /* Gelombang 2 (#12): file lama bisa berisi TEKS (tersimpan sebelum
+         R2-23) — validasi magic bytes juga saat MEMBACA, bukan hanya
+         saat menulis. Bukan gambar → 404 + catat di Jejak Agen. */
+      const proofKind = ext === '.png' ? 'png' : ext === '.webp' ? 'webp' : 'jpeg';
+      if (!isImageBuffer(proofBuf, proofKind)) {
+        logAgent('bukti', 'File bukti ' + file + ' bukan gambar yang valid (data lama berisi teks) — tidak ditampilkan.', 'info');
+        return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
+      }
       res.writeHead(200, { 'Content-Type': CONTENT_TYPES[ext] || 'application/octet-stream' });
-      return res.end(fs.readFileSync(filePath));
+      return res.end(proofBuf);
     }
 
     // Foto kue pengganti (data/cake-photos/<id>.jpg). Hanya nama kue yang
@@ -3047,11 +7626,46 @@ const server = http.createServer(async function (req, res) {
 
     // Foto ulasan (data/review-photos/<id-ulasan>.jpg). Nama file hanya
     // huruf, angka, dan strip + .jpg — pola sama seperti /proofs/.
+    // A10: foto ulasan TIDAK lagi publik — pola yang sama seperti
+    // /proofs/ (R3-12): izinkan bila (a) token dashboard pemilik valid
+    // (header Authorization), ATAU (b) ?waLast4= cocok dengan 4 digit
+    // terakhir WA pesanan pemilik ulasan. Tanpa keduanya -> 401.
+    // Ulasan/pesanan tidak ada -> 404 (sama seperti file tidak ada).
+    // Konsekuensi: foto ulasan tidak lagi tampil di toko publik
+    // (toko tidak punya waLast4 pengulas); hanya pemilik di dashboard
+    // (+ pengulas via waLast4) yang bisa melihatnya.
     if (req.method === 'GET' && pathname.indexOf('/review-photos/') === 0) {
       const reviewFile = pathname.slice('/review-photos/'.length);
       if (!/^[A-Za-z0-9\-]+\.jpg$/.test(reviewFile)) {
         return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
       }
+      const reviewId = reviewFile.replace(/\.jpg$/, '');
+      const reviewRec = loadReviews().find(function (r) { return r.id === reviewId; });
+      if (!reviewRec) {
+        return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
+      }
+      const reviewOrder = loadOrders().find(function (o) { return o.id === reviewRec.orderId; });
+      if (!reviewOrder) {
+        return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
+      }
+      /* BH6-A (#5): pola lockout yang sama seperti /proofs/ di atas
+         (5x tebakan waLast4 salah per IP+orderId -> 429 5 menit). */
+      const reviewPhotoIp = clientIp(req);
+      const reviewPhotoTokenAuthed = isDashboardAuthed(req);
+      if (!reviewPhotoTokenAuthed && orderLookupBlocked(reviewPhotoIp, reviewOrder.id)) {
+        return sendText(res, 429, 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.', 'text/plain');
+      }
+      const reviewWaLast4 = String(url.searchParams.get('waLast4') || '').replace(/\D/g, '');
+      const reviewWaDigits = normalizeWaNumber(reviewOrder.waNumber).replace(/\D/g, '');
+      const reviewAuthed = reviewPhotoTokenAuthed ||
+        (reviewWaLast4.length === 4 && reviewWaDigits.slice(-4) === reviewWaLast4);
+      if (!reviewAuthed) {
+        if (reviewWaLast4.length === 4 && recordOrderLookupFail(reviewPhotoIp, reviewOrder.id)) {
+          return sendText(res, 429, 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.', 'text/plain');
+        }
+        return sendText(res, 401, 'Foto ulasan memerlukan verifikasi.', 'text/plain');
+      }
+      if (!reviewPhotoTokenAuthed) clearOrderLookupFail(reviewPhotoIp, reviewOrder.id);
       const reviewPath = path.join(REVIEW_PHOTOS_DIR, reviewFile);
       if (!fs.existsSync(reviewPath) || !fs.statSync(reviewPath).isFile()) {
         return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
@@ -3089,10 +7703,332 @@ const server = http.createServer(async function (req, res) {
   }
 });
 
+/* Perlu-dicek (4): crash di tengah saveJson meninggalkan file
+   *.tmp-* yatim (rename belum terjadi). File tmp tidak pernah valid
+   (saveJson selalu rename langsung) — hapus saat boot. Hanya yang
+   berumur >60 dtk, supaya proses lain yang berbagi DATA_DIR dan sedang
+   menulis tidak kehilangan tmp-nya (jendela tulis normal <1 dtk). */
+function pruneOrphanTmpFiles() {
+  try {
+    var cutoff = Date.now() - 60 * 1000;
+    fs.readdirSync(DATA_DIR).filter(function (f) { return f.indexOf('.tmp-') !== -1; }).forEach(function (f) {
+      try {
+        var fp = path.join(DATA_DIR, f);
+        if (fs.statSync(fp).mtimeMs < cutoff) {
+          fs.unlinkSync(fp);
+          console.error('[nia-ai] Hapus file tmp yatim: ' + f);
+        }
+      } catch (e) { /* abaikan */ }
+    });
+  } catch (e) { /* abaikan */ }
+}
+/* ---- Gelombang 2 (#8/#10): rekonsiliasi jurnal crash saat boot ----
+   Urutan: reset dulu (reset menghapus semua data demo termasuk jurnal
+   lain), lalu jurnal pesanan, lalu jurnal tukar-poin. Semua fungsi
+   idempotent dan best-effort — kegagalan di sini tidak boleh
+   menggagalkan start server. */
+function stealDeadOwnerLock() {
+  /* Lock yang ditinggalkan proses mati masih segar (< 5 dtk, B5) —
+     acquireFileLock akan menunggu sampai stale atau gagal, padahal
+     pemiliknya sudah mati. Bila PID di owner.json sudah tidak hidup,
+     ambil alih lock itu supaya rekonsiliasi tetap jalan di boot
+     pertama (dan penunggu lock di request tidak menunggu sia-sia).
+     PID yang masih hidup (proses lain berbagi DATA_DIR) TIDAK
+     disentuh. */
+  try {
+    if (!fs.existsSync(ORDER_LOCK_DIR)) return;
+    var owner = null;
+    try { owner = JSON.parse(fs.readFileSync(path.join(ORDER_LOCK_DIR, 'owner.json'), 'utf8')); } catch (e) {}
+    if (!owner || !owner.pid) return;
+    try { process.kill(owner.pid, 0); return; /* masih hidup — jangan sentuh */ }
+    catch (e) { if (e.code !== 'ESRCH') return; }
+    fs.rmSync(ORDER_LOCK_DIR, { recursive: true, force: true });
+    console.error('[nia-ai] Lock milik proses mati (PID ' + owner.pid + ') dihapus saat boot.');
+  } catch (e) { /* abaikan */ }
+}
+function acquireLockForReconcile() {
+  stealDeadOwnerLock();
+  try { acquireFileLock(); return true; }
+  catch (e) {
+    console.error('[nia-ai] Rekonsiliasi jurnal ditunda — lock sibuk (' + (e && e.message) + ').');
+    return false;
+  }
+}
+function readJournal(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+  catch (e) {
+    console.error('[nia-ai] Jurnal rusak — dipindah ke .corrupt, tidak diproses: ' + file);
+    try { fs.renameSync(file, file + '.corrupt-' + Date.now()); } catch (e2) {}
+    return null;
+  }
+}
+function reconcileResetJournal() {
+  if (!fs.existsSync(RESET_JOURNAL_FILE)) return;
+  var journal = readJournal(RESET_JOURNAL_FILE);
+  if (!journal) return;
+  /* Reset idempotent — jalankan di bawah lock supaya proses lain yang
+     berbagi DATA_DIR tidak menulis pesanan di tengah pemulihan. */
+  if (!acquireLockForReconcile()) return;
+  try {
+    doResetDemo();
+    logAgent('reset', 'Reset demo yang terpotong crash diselesaikan saat boot (jurnal ' +
+      (journal.startedAt || '?') + ').', 'info');
+  } catch (e) {
+    console.error('[nia-ai] Gagal menyelesaikan reset dari jurnal: ' + (e && e.message));
+    return; /* jurnal dibiarkan — boot berikutnya mencoba lagi */
+  } finally {
+    releaseFileLock();
+  }
+  try { fs.unlinkSync(RESET_JOURNAL_FILE); } catch (e) { /* abaikan */ }
+}
+function reconcilePendingOrderJournal() {
+  if (!fs.existsSync(PENDING_ORDER_FILE)) return;
+  var journal = readJournal(PENDING_ORDER_FILE);
+  if (!journal || !journal.orderId) return;
+  if (!acquireLockForReconcile()) return;
+  try {
+    var orders = loadOrders();
+    var existing = orders.some(function (o) { return o && o.id === journal.orderId; });
+    if (existing) {
+      /* Pesanan sudah tercatat — lengkapi entri idempotency bila hilang
+         (crash di antara simpan order dan simpan kunci), lalu hapus
+         jurnal saja. */
+      if (journal.idemKey) {
+        var list = loadIdempotency();
+        if (!list.some(function (e) { return e.key === journal.idemKey; })) {
+          list.push({ key: journal.idemKey, orderId: journal.orderId,
+            payloadHash: journal.payloadHash || null,
+            createdAt: journal.createdAt || new Date().toISOString() });
+          saveIdempotency(list);
+          logAgent('order', 'Rekonsiliasi boot: entri idempotency pesanan ' + journal.orderId +
+            ' dibuat ulang dari jurnal (crash sesudah pesanan tersimpan).', 'info');
+        }
+      }
+      logAgent('order', 'Rekonsiliasi boot: jurnal pesanan ' + journal.orderId +
+        ' dihapus — pesanan sudah tercatat.', 'info');
+    } else {
+      /* Pesanan hilang — pulihkan stok. Aturan per item: bila stok kini
+         LEBIH RENDAH dari stockBefore, potongan mendarat → kembalikan
+         deducted (dibatasi stockBefore, supaya potongan proses lain
+         tetap utuh). Bila stok sudah sama/lebih dari stockBefore,
+         potongan tidak mendarat / sudah pulih → jangan tambah. */
+      var stock = loadStock();
+      var restored = [];
+      var skipped = [];
+      Object.keys(journal.deducted || {}).forEach(function (id) {
+        var qty = journal.deducted[id] || 0;
+        if (!qty || stock[id] === undefined) return;
+        var before = (journal.stockBefore && typeof journal.stockBefore[id] === 'number')
+          ? journal.stockBefore[id] : null;
+        if (before === null) {
+          stock[id] = Math.min(200, stock[id] + qty);
+          restored.push(id + ' +' + qty + ' (tanpa stockBefore)');
+        } else if (stock[id] < before) {
+          var add = Math.min(qty, before - stock[id]);
+          stock[id] += add;
+          restored.push(id + ' +' + add);
+        } else {
+          skipped.push(id + ' (stok ' + stock[id] + ' >= sebelum ' + before + ')');
+        }
+      });
+      saveJson(STOCK_FILE, stock);
+      if (journal.proofFile) {
+        try { fs.unlinkSync(path.join(PROOFS_DIR, journal.proofFile)); } catch (e) { /* abaikan */ }
+      }
+      logAgent('order', 'Rekonsiliasi boot: pesanan ' + journal.orderId +
+        ' hilang saat crash — stok dipulihkan (' + (restored.join(', ') || 'tidak ada') + ')' +
+        (skipped.length ? '; dilewati: ' + skipped.join(', ') : '') + '.', 'info');
+    }
+  } finally {
+    try { fs.unlinkSync(PENDING_ORDER_FILE); } catch (e) { /* abaikan */ }
+    releaseFileLock();
+  }
+}
+function reconcileRedeemJournal() {
+  var hasJournal = fs.existsSync(REDEEM_JOURNAL_FILE);
+  var journal = hasJournal ? readJournal(REDEEM_JOURNAL_FILE) : null;
+  if (!hasJournal) {
+    /* Tetap sapu voucher POIN yatim (artefak crash jalur lama) — lihat
+       sweepOrphanPointVouchers di bawah. */
+  } else if (!journal || !journal.voucherCode) {
+    /* Jurnal ada tapi tidak berisi kode voucher — tidak bisa
+       direkonsiliasi; buang supaya tidak mengganjal boot berikutnya. */
+    try { fs.unlinkSync(REDEEM_JOURNAL_FILE); } catch (e) { /* abaikan */ }
+    return;
+  }
+  if (!acquireLockForReconcile()) return;
+  try {
+    if (journal) {
+      var redemptions = loadRedemptions();
+      var hasRedemption = redemptions.some(function (r) { return r && r.voucherCode === journal.voucherCode; });
+      var vouchers = loadVouchers();
+      var hasVoucher = vouchers.some(function (v) { return v && v.code === journal.voucherCode; });
+      if (!hasRedemption) {
+        /* Crash sebelum redemption tercatat — poin utuh (redemption-lah
+           yang mengurangi saldo), voucher tidak dibuat. */
+        logAgent('poin', 'Rekonsiliasi boot: penukaran ' + (journal.points || '?') + ' poin (' +
+          (journal.wa || '?') + ') terpotong sebelum tercatat — poin utuh, voucher tidak dibuat.', 'info');
+      } else if (!hasVoucher) {
+        /* Redemption tercatat, voucher belum — buat ulang voucher yang
+           SAMA persis dari jurnal (kode sama, bukan kode baru). */
+        vouchers.push(journal.voucher);
+        saveVouchers(vouchers);
+        logAgent('poin', 'Rekonsiliasi boot: voucher ' + journal.voucherCode +
+          ' dibuat ulang dari jurnal penukaran ' + (journal.points || '?') + ' poin.', 'info');
+      } else {
+        logAgent('poin', 'Rekonsiliasi boot: jurnal penukaran ' + journal.voucherCode +
+          ' dihapus — redemption + voucher sudah lengkap.', 'info');
+      }
+    }
+    /* Sapu voucher POIN yatim: aktif, belum terpakai, tanpa pasangan
+       redemption → hapus (arah aman: tidak ada voucher ganda). Voucher
+       void (R2-18: redemption dihapus + voucher di-void) TIDAK
+       tersentuh — sudah mati dan memang tanpa redemption. */
+    var allVouchers = loadVouchers();
+    var allReds = loadRedemptions();
+    var redCodes = {};
+    allReds.forEach(function (r) { if (r && r.voucherCode) redCodes[r.voucherCode] = true; });
+    var removed = [];
+    var kept = allVouchers.filter(function (v) {
+      if (v && typeof v.code === 'string' && v.code.indexOf('POIN-') === 0 &&
+          !v.voided && v.active !== false && (v.usedCount || 0) === 0 && !redCodes[v.code]) {
+        removed.push(v.code);
+        return false;
+      }
+      return true;
+    });
+    if (removed.length) {
+      saveVouchers(kept);
+      logAgent('poin', 'Rekonsiliasi boot: ' + removed.length +
+        ' voucher POIN tanpa penukaran dihapus (' + removed.join(', ') + ').', 'info');
+    }
+  } finally {
+    if (hasJournal) {
+      try { fs.unlinkSync(REDEEM_JOURNAL_FILE); } catch (e) { /* abaikan */ }
+    }
+    releaseFileLock();
+  }
+}
+/* B1: rekonsiliasi jurnal tolak pesanan (lihat healIncompleteRejects).
+   Berjalan di boot, di bawah lock; bila lock sibuk, jurnal dibiarkan —
+   heal di awal penolakan berikutnya yang akan menyelesaikannya. */
+function reconcilePendingRejectJournal() {
+  if (!fs.existsSync(PENDING_REJECT_FILE)) {
+    /* Tetap sapu pesanan 'ditolak' + rejectApplied===false tanpa
+       jurnal (crash di antara simpan-pesanan dan tulis-jurnal). */
+    var anyLeft = loadOrders().some(function (o) { return o && o.status === 'ditolak' && o.rejectApplied === false; });
+    if (!anyLeft) return;
+  }
+  if (!acquireLockForReconcile()) return;
+  try {
+    var orders = loadOrders();
+    healIncompleteRejects(orders);
+  } catch (e) {
+    console.error('[nia-ai] Gagal rekonsiliasi jurnal tolak: ' + (e && e.message));
+    return; /* jurnal dibiarkan — boot berikutnya mencoba lagi */
+  } finally {
+    releaseFileLock();
+  }
+}
+/* B1 (ronde 5): rekonsiliasi jurnal billing (lihat healIncompleteBills).
+   Berjalan di boot, di bawah lock; bila lock sibuk, jurnal dibiarkan —
+   heal di awal penagihan berikutnya yang akan menyelesaikannya. */
+function reconcilePendingBillJournal() {
+  if (!fs.existsSync(PENDING_BILL_FILE)) return;
+  if (!acquireLockForReconcile()) return;
+  try {
+    var orders = loadOrders();
+    healIncompleteBills(orders);
+  } catch (e) {
+    console.error('[nia-ai] Gagal rekonsiliasi jurnal billing: ' + (e && e.message));
+    return; /* jurnal dibiarkan — boot berikutnya mencoba lagi */
+  } finally {
+    releaseFileLock();
+  }
+}
+/* A4 (ronde 5): sapu langganan push tersimpan ber-endpoint tidak valid
+   (mis. http://127.0.0.1 dari restore sebelum validasi endpoint ada).
+   D-B2 (ronde 6): purge ini JUGA membuang langganan berkunci off-curve
+   / kunci rusak / endpoint ber-port non-443 / endpoint terlalu panjang
+   (isValidPushSubscription) — langganan mati tidak menumpuk selamanya.
+   loadSubs() sudah membuangnya saat dibaca, tapi file-nya tetap berisi
+   — purge boot ini menghapusnya dari file + mencatat di Jejak Agen.
+   Berjalan sekali saat boot, sebelum server melayani. */
+function purgeInvalidPushSubscriptions() {
+  try {
+    var raw = loadJson(SUBS_FILE, []);
+    if (!Array.isArray(raw)) return;
+    var bad = raw.filter(function (s) { return !isValidPushSubscription(s); });
+    if (!bad.length) return;
+    saveSubs(raw.filter(function (s) { return isValidPushSubscription(s); }));
+    logAgent('push', 'Boot: ' + bad.length + ' langganan push tidak valid dihapus (' +
+      bad.map(function (s) { return String((s && s.endpoint) || '?').slice(0, 80); }).join(', ') + ').', 'info');
+  } catch (e) { console.error('[nia-ai] Gagal purge langganan push: ' + (e && e.message)); }
+}
+/* Perlu-dicek (10) ronde 6 / 6B-fix: sapu foto ulasan YATIM saat boot.
+   POST /api/review menulis file foto dulu, baru saveReviews — crash di
+   antaranya meninggalkan file di data/review-photos/ tanpa ulasan yang
+   merujuknya. Dampak data NIHIL (file yatim tidak dirujuk ulasan mana
+   pun dan tidak bisa dibuka tanpa auth waLast4/token pemilik — route
+   /review-photos/ memeriksa ulasan yang bersangkutan), hanya sampah
+   disk. Sapu di sini: hapus file .jpg yang tidak dirujuk photoUrl
+   ulasan mana pun. Hanya file berumur >60 dtk (pola pruneOrphanTmpFiles)
+   supaya proses lain yang berbagi DATA_DIR dan sedang menulis ulasan
+   tidak kehilangan fotonya. Dijalankan SESUDAH semua rekonsiliasi
+   jurnal, sebelum server melayani. */
+function sweepOrphanReviewPhotos() {
+  try {
+    if (!fs.existsSync(REVIEW_PHOTOS_DIR)) return;
+    var cutoff = Date.now() - 60 * 1000;
+    var referenced = {};
+    loadReviews().forEach(function (r) {
+      if (r && typeof r.photoUrl === 'string') {
+        var m = /^\/review-photos\/([A-Za-z0-9._-]+\.(jpg|jpeg|png|webp))$/i.exec(r.photoUrl);
+        if (m) referenced[m[1]] = true;
+      }
+    });
+    var removed = [];
+    fs.readdirSync(REVIEW_PHOTOS_DIR).forEach(function (f) {
+      if (!/^[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/i.test(f)) return;
+      if (referenced[f]) return;
+      try {
+        var fp = path.join(REVIEW_PHOTOS_DIR, f);
+        if (fs.statSync(fp).mtimeMs < cutoff) {
+          fs.unlinkSync(fp);
+          removed.push(f);
+        }
+      } catch (e) { /* abaikan */ }
+    });
+    if (removed.length) console.error('[nia-ai] Hapus foto ulasan yatim: ' + removed.join(', '));
+  } catch (e) { /* sapu tidak boleh menggagalkan start server */ }
+}
+pruneOrphanTmpFiles();
+/* Gelombang 2 (#8/#10): rekonsiliasi jurnal crash — reset dulu, lalu
+   pesanan, lalu tukar-poin, lalu tolak pesanan (B4). Berjalan sebelum
+   server mulai melayani. */
+reconcileResetJournal();
+reconcilePendingOrderJournal();
+reconcileRedeemJournal();
+reconcilePendingRejectJournal();
+purgeInvalidPushSubscriptions();
+reconcilePendingBillJournal();
+sweepOrphanReviewPhotos();
+
 server.listen(PORT, function () {
   console.log('Nia AI demo jalan di http://localhost:' + PORT);
   console.log('Dashboard pemilik: http://localhost:' + PORT + '/dashboard');
   console.log('Mode AI: ' + aiMode() + (aiMode() === 'simulasi' ? ' (tanpa API key)' : ' (Gemini, kunci dari ' + geminiKeySource() + ')'));
+  /* BH6-A (A-6): peringatan eksplisit saat boot — tanpa proxy
+     tepercaya, rate limit berjalan per IP socket; di balik proxy
+     (satu IP socket untuk semua pengunjung) ini berarti SATU bucket
+     global dan satu pengunjung bisa mengunci semua orang (429 massal,
+     terbukti ronde 6). Isi TRUSTED_PROXY_IPS bila di balik proxy —
+     cara menemukan IP-nya ada di README. */
+  if (!TRUSTED_PROXY_IPS.length) {
+    console.log('[nia-ai] PERINGATAN: TRUSTED_PROXY_IPS kosong — X-Forwarded-For / CF-Connecting-IP TIDAK dipercaya; rate limit berjalan per IP socket (di balik proxy, semua pengunjung berbagi satu bucket — isi TRUSTED_PROXY_IPS dengan IP proxy Anda, lihat README).');
+  } else {
+    console.log('[nia-ai] Proxy tepercaya (TRUSTED_PROXY_IPS): ' + TRUSTED_PROXY_IPS.join(', '));
+  }
 });
 /* Uji kesehatan agen sekali saat boot (fire-and-forget — jangan blokir
    start server). Hasilnya mengisi cache health untuk /api/status. */

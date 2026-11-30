@@ -130,6 +130,15 @@
     </div>
   </div>
 
+  <!-- Selidikan (13): peringatan saat server toko tidak terjangkau —
+       stok tidak bisa dicek dan pesanan mungkin tidak tercatat di
+       dashboard; pesanan tetap bisa dikirim lewat WhatsApp. -->
+  <div class="closed-banner" id="serverWarn" hidden>
+    <div class="wrap closed-banner-inner">
+      <p class="closed-banner-text">Server toko tidak terjangkau — stok tidak bisa dicek dan pesanan mungkin tidak tercatat. Pesanan tetap bisa dikirim lewat WhatsApp.</p>
+    </div>
+  </div>
+
   <section id="menu">
     <div class="wrap">
       <div class="sec-head reveal">
@@ -144,7 +153,7 @@
       </div>
       <p class="filter-note" id="filterNote" hidden></p>
       <div class="menu-grid" id="menuGrid">
-        <article class="card reveal" data-name="risol sayur" data-price="5000">
+        <article class="card" data-name="risol sayur" data-price="5000">
           <img src="images/risol.jpg" alt="Risol Sayur isi 4">
           <div class="card-body">
             <h3>Risol Sayur</h3>
@@ -157,7 +166,7 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="onde-onde wijen onde onde" data-price="10000">
+        <article class="card" data-name="onde-onde wijen onde onde" data-price="10000">
           <img src="images/onde-onde.jpg" alt="Onde-onde Wijen isi 5">
           <div class="card-body">
             <h3>Onde-onde Wijen</h3>
@@ -170,7 +179,7 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="nona manis" data-price="5000">
+        <article class="card" data-name="nona manis" data-price="5000">
           <img src="images/nona-manis.jpg" alt="Nona Manis isi 4">
           <div class="card-body">
             <h3>Nona Manis</h3>
@@ -183,7 +192,7 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="klepon" data-price="5000">
+        <article class="card" data-name="klepon" data-price="5000">
           <img src="images/klepon.jpg" alt="Klepon isi 4">
           <div class="card-body">
             <h3>Klepon</h3>
@@ -196,7 +205,7 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="kue lapis lapis" data-price="4000">
+        <article class="card" data-name="kue lapis lapis" data-price="4000">
           <img src="images/kue-lapis.jpg" alt="Kue Lapis isi 4">
           <div class="card-body">
             <h3>Kue Lapis</h3>
@@ -209,7 +218,7 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="dadar gulung" data-price="5000">
+        <article class="card" data-name="dadar gulung" data-price="5000">
           <img src="images/dadar-gulung.jpg" alt="Dadar Gulung isi 4">
           <div class="card-body">
             <h3>Dadar Gulung</h3>
@@ -350,6 +359,10 @@
         <div class="field">
           <label for="trackInput">Kode pesanan</label>
           <input id="trackInput" type="text" placeholder="Contoh: NIA-XXXX-123" autocomplete="off">
+        </div>
+        <div class="field">
+          <label for="trackWaLast4">4 digit terakhir nomor WA</label>
+          <input id="trackWaLast4" type="text" inputmode="numeric" autocomplete="off" maxlength="4" placeholder="Contoh: 1324">
         </div>
         <button class="btn btn-caramel btn-block" id="trackBtn" type="submit">Lacak Pesanan</button>
         <p class="track-msg" id="trackMsg" hidden></p>
@@ -522,7 +535,10 @@
         <div class="contact-item">
           <h3>WhatsApp &amp; Instagram</h3>
           <p>WA: 0857-5898-1324<br>IG: @nia_cake.sukadana</p>
-          <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!" target="_blank" rel="noopener">Chat WhatsApp</a>
+          <div class="contact-btns">
+            <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!" target="_blank" rel="noopener">Chat WhatsApp</a>
+            <a class="btn btn-caramel" href="https://instagram.com/nia_cake.sukadana" target="_blank" rel="noopener">Instagram</a>
+          </div>
         </div>
       </div>
     </div>
@@ -579,6 +595,7 @@
         <div class="cart-breakdown" id="cartBreakdown">
           <div class="break-row"><span>Subtotal</span><b id="cartSubtotal">Rp0</b></div>
           <div class="break-row" id="cartVoucherRow" hidden><span>Diskon voucher <span id="cartVoucherRowCode"></span></span><b id="cartVoucherDisc">−Rp0</b></div>
+          <div class="break-row" id="cartTierRow" hidden><span>Diskon member <span id="cartTierRowName"></span></span><b id="cartTierDisc">−Rp0</b></div>
           <div class="break-row" id="cartFeeRow" hidden><span>Ongkir <span id="cartFeeZone"></span></span><b id="cartFee">Rp0</b></div>
         </div>
       </div>
@@ -625,6 +642,7 @@
         <div class="pay-breakdown" id="payBreakdown">
           <div class="break-row"><span>Subtotal</span><b id="breakSubtotal">Rp0</b></div>
           <div class="break-row" id="breakVoucherRow" hidden><span>Diskon voucher <span id="breakVoucherCode"></span></span><b id="breakVoucher">−Rp0</b></div>
+          <div class="break-row" id="breakTierRow" hidden><span>Diskon member <span id="breakTierRowName"></span></span><b id="breakTier">−Rp0</b></div>
           <div class="break-row" id="breakFeeRow" hidden><span>Ongkir <span id="breakFeeZone"></span></span><b id="breakFee">Rp0</b></div>
         </div>
       </div>
@@ -700,6 +718,9 @@
       </div>
       <div class="dsec dsec-actions">
         <button class="btn btn-green btn-block" id="paidBtn" type="button">Saya Sudah Transfer</button>
+        <button class="btn btn-block" id="retryOrderBtn" type="button" hidden>Coba lagi</button>
+        <p class="pay-note" id="draftNotice" hidden>Draf checkout dipulihkan — foto bukti transfer harus diunggah ulang, karena foto tidak bisa disimpan.</p>
+        <p class="pay-note" id="serverLostNotice" hidden>Server toko terputus — pesanan tidak bisa dicatat. Jangan transfer dulu; coba lagi saat server kembali.</p>
         <p class="pay-note">Bayar sesuai total di atas, unggah foto buktinya, lalu tekan tombol ini.</p>
       </div>
     </div>
@@ -720,6 +741,7 @@
         <li>Lampirkan foto yang sama di chat WhatsApp itu — tautan WhatsApp tidak bisa melampirkan foto otomatis.</li>
       </ol>
       <a class="btn btn-green btn-block" id="proofBtn" href="https://wa.me/6285758981324">Kirim Bukti via WhatsApp</a>
+      <button class="btn btn-block" id="retryOrderBtnProof" type="button" hidden>Coba lagi</button>
       <p class="pay-note">Pesanan + cara bayar sudah tertulis otomatis di pesan WhatsApp, tinggal lampirkan screenshot buktinya.</p>
     </div>
   </div>

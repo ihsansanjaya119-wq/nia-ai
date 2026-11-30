@@ -8,6 +8,9 @@
 (function () {
   'use strict';
 
+  /* C3 (ronde 4): kunci keranjang beracun ("constructor" dst.) dari
+     localStorage jangan ikut terkirim sebagai item pesanan. */
+  var KNOWN_IDS = ['risol', 'onde', 'nona', 'klepon', 'lapis', 'dadar'];
   function readCart() {
     try {
       var raw = window.localStorage && localStorage.getItem('nia-cart');
@@ -15,6 +18,7 @@
       var parsed = JSON.parse(raw);
       var items = [];
       Object.keys(parsed || {}).forEach(function (id) {
+        if (KNOWN_IDS.indexOf(id) === -1) return;
         var qty = Math.floor(Number(parsed[id]));
         if (qty >= 1 && qty <= 99) items.push({ id: id, qty: qty });
       });
@@ -22,19 +26,94 @@
     } catch (e) { return []; }
   }
 
+  /* Metode bayar dibaca dari state toko (window.KueNia.getPayMethod),
+     bukan dari DOM: tombol-tombol .method-btn lain (pengiriman,
+     fulfil) juga memakai class .selected, jadi selector
+     '.method-btn.selected' menangkap tombol "Ambil Sendiri" yang tidak
+     punya data-method dan selalu jatuh ke "qris" (bug K4). Fallback
+     tetap membaca DOM, tapi hanya tombol yang punya data-method. */
   function selectedMethod() {
-    var sel = document.querySelector('.method-btn.selected');
+    try {
+      if (window.KueNia && window.KueNia.getPayMethod) {
+        var s = window.KueNia.getPayMethod();
+        if (s === 'dana' || s === 'qris') return s;
+      }
+    } catch (e) { /* abaikan, pakai fallback DOM */ }
+    var sel = document.querySelector('[data-method].selected');
     var m = sel && sel.getAttribute('data-method');
     return m === 'dana' ? 'dana' : 'qris';
+  }
+
+  /* Idempotency (bug K5 + R2-07 + R3-35): satu percobaan checkout = SATU
+     kunci acak (crypto.randomUUID, fallback timestamp+random) yang dikirim
+     sebagai header `Idempotency-Key` — server menyimpan kunci + id
+     pesanan (TTL 24 jam) dan mengembalikan pesanan yang sama bila
+     kunci yang sama masuk lagi, tanpa potong stok kedua.
+     R3-35: kunci yang SAMA dipakai ulang sampai server menjawab 201
+     definitif (atau pesanan baru yang disengaja sesudah sukses) —
+     JANGAN buat kunci baru / reset di .catch, 409, atau 400. Alasannya:
+     bila POST pertama sudah sampai server tapi respons 201-nya hilang
+     (koneksi putus), retry dengan kunci BARU membuat pesanan ganda +
+     stok terpotong 2x, sementara retry dengan kunci yang sama didedupe
+     server menjadi pesanan yang sama. `lastReportKey` (hash isi payload)
+     tetap direset saat gagal supaya klik ulang benar-benar mengirim
+     ulang (dengan kunci idempotency yang sama); yang dipertahankan
+     hanya `lastAttemptKey`. Kunci juga disimpan di sessionStorage
+     supaya retry sesudah reload halaman tetap memakai kunci yang sama. */
+  var lastReportKey = null;
+  var lastAttemptKey = null;
+  try {
+    var savedAttemptKey = window.sessionStorage && sessionStorage.getItem('nia-attempt-key');
+    if (savedAttemptKey) lastAttemptKey = String(savedAttemptKey);
+  } catch (e) { /* abaikan */ }
+  function persistAttemptKey() {
+    try {
+      if (lastAttemptKey) sessionStorage.setItem('nia-attempt-key', lastAttemptKey);
+      else sessionStorage.removeItem('nia-attempt-key');
+    } catch (e) { /* abaikan */ }
+  }
+  function newAttemptKey() {
+    try {
+      if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID();
+    } catch (e) { /* fallback di bawah */ }
+    return 'att-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e9).toString(36);
+  }
+  /* R2-21: hash bukti masuk ke kunci idempotency, supaya bukti yang
+     BERBEDA = percobaan berbeda (dulu: klik susulan dengan bukti
+     dianggap duplikat dan buktinya hilang). Hash FNV-1a 32-bit atas
+     seluruh string data URL — cukup sebagai pembeda isi, bukan
+     pengaman kriptografis (server menyimpan SHA-256 aslinya). */
+  function proofHash(s) {
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+    return (h >>> 0).toString(16);
+  }
+  function reportKey(payload) {
+    try {
+      return JSON.stringify([
+        payload.items, payload.nama, payload.senderName, payload.waNumber,
+        payload.method, payload.fulfil || null,
+        payload.voucherCode || null, payload.delivery || null,
+        payload.proof ? proofHash(payload.proof) : null
+      ]);
+    } catch (e) { return null; }
+  }
+
+  // Tombol bayar dinonaktifkan toko begitu klik pertama lolos validasi
+  // (K5); kalau hook ternyata tidak mengirim apa-apa (keranjang kosong,
+  // nama kosong, atau duplikat), tombol diaktifkan lagi supaya tidak
+  // terkunci selamanya — pengiriman ganda tetap dicegah kunci idempotency.
+  function reenablePaidButton() {
+    try { if (window.KueNia && window.KueNia.resetPaidButton) window.KueNia.resetPaidButton(); } catch (e) {}
   }
 
   function reportOrder() {
     try {
       var items = readCart();
-      if (!items.length) return;
+      if (!items.length) { reenablePaidButton(); return; }
       var namaEl = document.getElementById('cartNama');
       var nama = namaEl ? (namaEl.value || '').trim() : '';
-      if (!nama) return; // nama kosong: situs sudah memblokir di validasinya sendiri
+      if (!nama) { reenablePaidButton(); return; } // nama kosong: situs sudah memblokir di validasinya sendiri
       var notesEl = document.getElementById('cartNotes');
       var senderEl = document.getElementById('paySender');
       var waEl = document.getElementById('payWa');
@@ -63,12 +142,30 @@
       } catch (e) { /* abaikan */ }
       // Foto bukti transfer (diunggah pelanggan di langkah pembayaran,
       // disimpan situs di window.__niaProof sebagai data URL).
-      // Kalau tidak ada, pesanan tetap dikirim tanpa bukti — server
-      // menerimanya sebagai proofUrl null.
+      // R2-21: TANPA bukti, hook BATAL kirim — jangan POST dan jangan
+      // tandai terkirim. Validasi toko sendiri yang menampilkan
+      // peringatan "bukti wajib ada"; pesanan tanpa bukti tidak boleh
+      // tercatat di server.
       try {
         var p = window.__niaProof;
         if (p && p.dataUrl) payload.proof = p.dataUrl;
       } catch (e) { /* abaikan */ }
+      if (!payload.proof) { reenablePaidButton(); return; }
+      // R2-06 + R3 (UI silang c): total yang dilihat pelanggan di layar
+      // (dihitung toko dari harga + promo + diskon + ongkir yang sama
+      // dengan server). Server membandingkan dengan total hitungannya
+      // dan menolak 409 bila total server lebih besar (harga berubah di
+      // tengah checkout). Sesudah 409, getExpectedTotal() mengembalikan
+      // total BARU server, jadi percobaan ulang tidak 409 berulang.
+      try {
+        if (window.KueNia && window.KueNia.getExpectedTotal) {
+          var exp = window.KueNia.getExpectedTotal();
+          if (typeof exp === 'number') payload.expectedTotal = exp;
+        } else if (window.KueNia && window.KueNia.cartTotals) {
+          var ct = window.KueNia.cartTotals();
+          if (ct && typeof ct.total === 'number') payload.expectedTotal = ct.total;
+        }
+      } catch (e) { /* abaikan — tanpa expectedTotal, perilaku lama */ }
       // Sesi login member (Gelombang C): token dari localStorage ikut
       // sebagai header Authorization supaya pesanan terikat ke akun
       // (poin + tier dari akun). Tanpa token, pesanan tetap jalan
@@ -78,14 +175,76 @@
         var tok = window.localStorage && localStorage.getItem('nia-session');
         if (tok) orderHeaders.Authorization = 'Bearer ' + tok;
       } catch (e) { /* abaikan */ }
+      // Idempotency K5: klik ganda / klik ulang dengan isi keranjang
+      // yang sama tidak mengirim POST kedua.
+      var key = reportKey(payload);
+      if (key && key === lastReportKey) { reenablePaidButton(); return; }
+      if (key) lastReportKey = key;
+      // R2-07 + R3-35: pakai ULANG kunci percobaan yang sama sampai
+      // server menjawab 201 definitif — jangan buat kunci baru tiap
+      // klik ulang (itu mengalahkan dedupe server).
+      if (!lastAttemptKey) lastAttemptKey = newAttemptKey();
+      persistAttemptKey();
+      if (lastAttemptKey) orderHeaders['Idempotency-Key'] = lastAttemptKey;
+      var sentOk = false;
       fetch('/api/order', {
         method: 'POST',
         headers: orderHeaders,
         body: JSON.stringify(payload)
       }).then(function (r) {
+        // R2-06: server menolak 409 — harga berubah sesudah pelanggan
+        // melihat total. Tampilkan peringatan dengan total terbaru
+        // (toko membangun ulang tautan WA dengan total baru, jadi pesan
+        // WA TIDAK terkirim dengan total lama) dan JANGAN anggap
+        // pesanan terkirim. R3-35: lastAttemptKey DIPERTAHANKAN —
+        // percobaan berikutnya (dengan total baru) memakai kunci yang
+        // sama; hanya lastReportKey yang direset supaya klik ulang
+        // benar-benar mengirim (isi payload berubah karena
+        // expectedTotal baru).
+        if (r && r.status === 409) {
+          return r.json().catch(function () { return null; }).then(function (d) {
+            try {
+              if (window.KueNia && window.KueNia.showPriceChangedWarning) {
+                window.KueNia.showPriceChangedWarning(d && d.serverTotal);
+              }
+            } catch (e) { /* abaikan — alur WA tetap jalan */ }
+            lastReportKey = null;
+            try { if (window.KueNia && window.KueNia.resetPaidButton) window.KueNia.resetPaidButton(); } catch (e) {}
+            return null;
+          });
+        }
+        // R3 (UI silang d): 401 = sesi member habis di tengah checkout.
+        // Hapus sesi + badge lewat toko, beri tahu pelanggan, dan
+        // JANGAN kirim ulang otomatis — pesanan tetap bisa dilanjutkan
+        // sebagai tamu lewat klik berikutnya (kunci idempotency tetap
+        // dipertahankan seperti 409/400 di atas).
+        if (r && r.status === 401) {
+          try {
+            if (window.KueNia && window.KueNia.handleOrderSessionExpired) window.KueNia.handleOrderSessionExpired();
+            else if (window.localStorage) localStorage.removeItem('nia-session');
+          } catch (e) { /* abaikan — alur WA tetap jalan */ }
+          lastReportKey = null;
+          try { if (window.KueNia && window.KueNia.resetPaidButton) window.KueNia.resetPaidButton(); } catch (e) {}
+          return null;
+        }
         // Server boleh menolak (400 — mis. stok tidak cukup): itu bukan
         // kegagalan halaman. Pesanan tetap jalan lewat WhatsApp.
-        if (!r || !r.ok) return null;
+        // Pesanan yang ditolak TIDAK dihitung terkirim: R3-35 —
+        // lastAttemptKey dipertahankan, hanya lastReportKey yang
+        // direset, dan tombol diaktifkan lagi supaya bisa dicoba ulang
+        // dengan kunci idempotency yang sama.
+        // C6 (ronde 4): server MENJAWAB tapi gagal (500/503/dll.) —
+        // beri tahu pelanggan dengan jelas (bukan diam-diam), supaya
+        // ia tidak mengira pesanan sudah tercatat.
+        if (!r || !r.ok) {
+          lastReportKey = null;
+          if (r && r.status !== 400) {
+            try { if (window.KueNia && window.KueNia.notifyOrderFailed) window.KueNia.notifyOrderFailed(); } catch (e) {}
+          }
+          try { if (window.KueNia && window.KueNia.resetPaidButton) window.KueNia.resetPaidButton(); } catch (e) {}
+          return null;
+        }
+        sentOk = true;
         return r.json().catch(function () { return null; });
       }).then(function (d) {
         // Tangkap kode pesanan dari respons 201 supaya pelanggan bisa
@@ -97,8 +256,40 @@
             if (window.KueNia && window.KueNia.setOrderId) window.KueNia.setOrderId(d.order.id);
           }
         } catch (e) { /* abaikan */ }
-      }).catch(function () { /* server tidak ada — diam-diam gagal, alur WA tetap jalan */ });
-    } catch (e) { /* jangan pernah merusak halaman toko */ }
+        // K5 (c): pembayaran berhasil terkirim — kosongkan keranjang
+        // supaya klik ulang tidak bisa mengirim ulang pesanan yang sama,
+        // dan pesanan berikutnya mulai dari keranjang kosong.
+        // 201 = jawaban definitif: kunci idempotency boleh direset
+        // (pesanan berikutnya yang disengaja memakai kunci baru).
+        if (sentOk) {
+          lastReportKey = null;
+          lastAttemptKey = null;
+          persistAttemptKey();
+          try { if (window.KueNia && window.KueNia.clearCartAfterPayment) window.KueNia.clearCartAfterPayment(); } catch (e) {}
+        }
+      }).catch(function () {
+        // server tidak ada / respons hilang — diam-diam gagal, alur WA
+        // tetap jalan. R3-35: lastAttemptKey DIPERTAHANKAN supaya retry
+        // (klik ulang / reload) memakai kunci yang sama dan didedupe
+        // server bila POST pertama ternyata sudah membuat pesanan;
+        // hanya lastReportKey yang direset supaya klik ulang
+        // benar-benar mengirim ulang. Tombol diaktifkan lagi supaya
+        // pelanggan bisa menekan ulang (bukan terkunci selamanya).
+        // C6 (ronde 4): JANGAN gagal diam-diam lagi — tandai server
+        // terputus (toko memblokir tombol bayar + tautan WA basi) dan
+        // beri tahu pelanggan bahwa pesanan belum tercatat.
+        lastReportKey = null;
+        try { if (window.KueNia && window.KueNia.markServerLost) window.KueNia.markServerLost(); } catch (e) {}
+        /* Hanya beri tahu bila server memang pernah terjangkau di sesi
+           ini — di situs statis tanpa server, alur WA adalah jalur
+           normal dan tidak ada yang perlu diberitahu. */
+        try {
+          if (window.KueNia && window.KueNia.isServerReachable && window.KueNia.isServerReachable() &&
+              window.KueNia.notifyOrderFailed) window.KueNia.notifyOrderFailed();
+        } catch (e) {}
+        try { if (window.KueNia && window.KueNia.resetPaidButton) window.KueNia.resetPaidButton(); } catch (e) {}
+      });
+    } catch (e) { reenablePaidButton(); /* jangan pernah merusak halaman toko */ }
   }
 
   function bind() {

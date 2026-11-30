@@ -147,7 +147,7 @@ lama bisa dari panel).
 
 | Metode | Rute | Keterangan |
 |---|---|---|
-| POST | `/api/order` | Buat pesanan `{nama, items:[{id, qty}], catatan, method, senderName, waNumber, fulfil?, voucherCode?, delivery?}`. Nama wajib isi (kosong → 400). **Data konfirmasi pembayaran wajib:** `senderName` kosong → 400 "Isi dulu nama pengirim"; `waNumber` tidak valid → 400 "Nomor WhatsApp tidak valid" (hanya angka, diawali 08 atau 62, 10–14 digit; spasi/dash dihapus dulu). Keduanya disimpan di pesanan dan tampil di dashboard (nomor WA sebagai tautan `wa.me`). Total dihitung server. Total ≥ Rp100.000 atau qty ≥ 20 box → `perlu-persetujuan`. Jumlah yang dipesan divalidasi terhadap stok — kalau melebihi stok → 400 `"Stok <nama> tidak cukup (tersisa X)"` dan stok tidak berubah. Field opsional `proof` = data URL foto bukti (JPG/PNG/WebP, maks 5 MB) — disimpan di `data/proofs/`, URL-nya ikut di `GET /api/orders` sebagai `proofUrl`. Kalau ada promo aktif, harga item yang cocok didiskon dan pesanan mencatat `promoApplied` (+ `priceBefore` per item). Kalau ada foto bukti, pesanan mencatat `proofCheck` (lihat "Fitur baru" di bawah). **Field baru:** `fulfil` = `'today'` (default) atau `'tomorrow'` (pre-order besok, tanggal Asia/Jakarta); `voucherCode` = kode voucher (divalidasi server → 400 kalau tidak berlaku; diskon = % dari subtotal); `delivery` = `{method: 'ambil'|'antar', zoneId}` (antar wajib zona yang sudah dibuat; ongkir diambil dari data zona server, bukan dari client). Total akhir = subtotal − diskon voucher + ongkir. |
+| POST | `/api/order` | Buat pesanan `{nama, items:[{id, qty}], catatan, method, senderName, waNumber, fulfil?, voucherCode?, delivery?}`. Nama wajib isi (kosong → 400). **Data konfirmasi pembayaran wajib:** `senderName` kosong → 400 "Isi dulu nama pengirim"; `waNumber` tidak valid → 400 "Nomor WhatsApp tidak valid" (hanya angka, diawali 08 atau 62, 10–14 digit; spasi/dash dihapus dulu). Keduanya disimpan di pesanan dan tampil di dashboard (nomor WA sebagai tautan `wa.me`). Total dihitung server. Semua pesanan baru → `perlu-persetujuan` (menunggu pemilik menekan Setujui/Tolak di dashboard; tidak ada yang otomatis diterima, berapa pun totalnya). Jumlah yang dipesan divalidasi terhadap stok — kalau melebihi stok → 400 `"Stok <nama> tidak cukup (tersisa X)"` dan stok tidak berubah. Field opsional `proof` = data URL foto bukti (JPG/PNG/WebP, maks 5 MB) — disimpan di `data/proofs/`, URL-nya ikut di `GET /api/orders` sebagai `proofUrl`. Kalau ada promo aktif, harga item yang cocok didiskon dan pesanan mencatat `promoApplied` (+ `priceBefore` per item). Kalau ada foto bukti, pesanan mencatat `proofCheck` (lihat "Fitur baru" di bawah). **Field baru:** `fulfil` = `'today'` (default) atau `'tomorrow'` (pre-order besok, tanggal Asia/Jakarta); `voucherCode` = kode voucher (divalidasi server → 400 kalau tidak berlaku; diskon = % dari subtotal); `delivery` = `{method: 'ambil'|'antar', zoneId}` (antar wajib zona yang sudah dibuat; ongkir diambil dari data zona server, bukan dari client). Total akhir = subtotal − diskon voucher + ongkir. |
 | GET | `/api/order/:id` | Lacak satu pesanan berdasarkan kode `NIA-...` (id, nama, items, subtotal, total, status, createdAt, proofUrl, senderName, waNumber, promoApplied, proofCheck, fulfil/fulfilDate/fulfilLabel, voucher, delivery, reviewed). Kode tidak ada → 404 `"Kode tidak ditemukan, periksa lagi."` |
 | GET | `/api/orders` | Daftar pesanan, terbaru dulu. Tiap pesanan memuat `proofUrl` (atau `null` kalau tanpa bukti). |
 | GET | `/proofs/<nama-file>` | Foto bukti transfer pesanan (mis. `NIA-XXXX-123.jpg`). |
@@ -179,7 +179,8 @@ lama bisa dari panel).
 | POST | `/api/orders/:id/status` | Ubah status pesanan `{status}` (lihat "Fitur baru" no. 15). Status tidak dikenal → 400; pesanan ditolak → 400; perlu-persetujuan ke tahap → 400. |
 | POST | `/api/agent/chat` | `{message}` — tanya-jawab soal toko. |
 | GET | `/api/status` | `{ai: 'gemini'|'simulasi', jumlahOrder, ...}` |
-| POST | `/api/reset` | Kembalikan demo ke kondisi awal (stok 20, pesanan + promo + voucher + ulasan + zona dihapus, foto bukti dihapus). |
+| POST | `/api/reset` | Kembalikan demo ke kondisi awal (stok 20, pesanan + promo + voucher + ulasan + zona dihapus, foto bukti dihapus, langganan + status push ikut dihapus). Foto kue, pengaturan toko, kunci push, kunci Gemini, dan Hitung Harga tetap. |
+| POST | `/api/restore` | Pulihkan data dari JSON backup (`{exportedAt, ...field data...}`) — validasi dulu, format salah → 400. Kembalikan ringkasan `{restored, skipped}`. Secret (kunci Gemini, private key VAPID, token sesi dashboard) tidak ikut dipulihkan. |
 
 ## Fitur baru
 
@@ -204,9 +205,13 @@ Dashboard menampilkan daftar ini di bagian Saran Agen.
 ### 3. Laporan harian otomatis
 `GET /api/report` menghitung dari pesanan hari ini (tanggal Asia/Jakarta):
 jumlah pesanan, rincian Diterima/Menunggu/Ditolak, pemasukan dari pesanan
-diterima dan yang menunggu (terpisah), kue terlaris berdasarkan qty, dan
+yang sudah disetujui (status diterima/diproses/packing/siap-diambil/
+siap-diantar — begitu pesanan pindah tahap, nilainya tetap dihitung)
+dan yang menunggu (terpisah), kue terlaris berdasarkan qty, dan
 sisa stok per item. Dashboard menampilkan semuanya di bagian
-**Laporan Hari Ini**.
+**Laporan Hari Ini**. Aturan yang sama dipakai `GET /api/status`
+(`pendapatan`), Ringkasan Harian, dan Rekap Mingguan; pesanan yang
+menunggu persetujuan dan yang ditolak tidak dihitung sebagai pemasukan.
 
 ### 4. Promo otomatis yang minta persetujuan
 Aturan usulan: kalau belum ada promo yang diusulkan/aktif, agen mengusulkan
@@ -446,6 +451,71 @@ angka > 0). Toko mengambil harga terbaru saat load dan menimpa harga tampil
 dipakai. Server menghitung total order selalu dari `prices.json`, bukan
 harga hardcoded lama. Harga hanya berubah lewat aksi pemilik di dashboard.
 
+### 21. Hitung Harga — HPP + harga saran per segmen (2026-11-30)
+Dashboard → TOKO → "Hitung Harga". Pemilik memasukkan modal bahan per kue
+(nama bahan, jumlah pakai, satuan, harga beli + jumlah satuan yang dibeli
+dengan harga itu) + box per adonan + biaya lain per box (gas, kemasan,
+listrik). Data tersimpan di `DATA_DIR/costing.json`; `/api/reset` TIDAK
+menghapusnya (konfigurasi pemilik, seperti pengaturan toko dan foto kue).
+Rumus: biaya bahan per adonan = Σ (jumlah pakai / jumlah satuan harga beli
+× harga beli); HPP/box = (biaya bahan per adonan / box per adonan) +
+biaya lain per box. Harga saran = HPP × (1 + margin), dibulatkan KE ATAS
+ke kelipatan Rp500 — kecuali HPP < Rp2.000, dibulatkan ke Rp100 supaya
+ketiga segmen tidak jatuh ke angka yang sama (R2-41); harga mentah sebelum
+pembulatan ikut dikembalikan di field `raw`. HPP Rp0 (semua bahan gratis)
+→ `suggestions: null` + pesan "isi modal dulu" (R2-32). Remaja 30%, Ibu-ibu 40%, Kantor 55%. "Untung %" =
+(harga jual − HPP) / HPP. Endpoint (semua owner-locked, butuh PIN):
+`GET /api/costing`, `POST /api/costing`, `GET /api/costing/suggest`.
+Tombol "Terapkan harga ini" (dengan konfirmasi) mengubah harga jual lewat
+`POST /api/prices` yang sudah ada. Penyimpanan costing dicatat di Jejak
+Agen ("Hitung harga disimpan: <kue>, HPP RpX/box").
+Batas jujur: TIDAK ADA API harga Google resmi untuk terigu/telur/kelapa —
+kolom "Harga pasar (referensi)" diisi manual oleh pemilik dan HANYA
+pembanding; perhitungan selalu memakai harga beli yang dimasukkan pemilik.
+
+### 22. Backup & restore (R2-15, 2026-11-30)
+`GET /api/backup` (owner-locked, butuh PIN) mengunduh seluruh data toko
+sebagai satu JSON: pesanan, stok, promo, voucher, zona, harga, pengaturan,
+akun (tanpa passwordHash), sesi member, ulasan, langganan, penukaran poin,
+kunjungan, jejak agen, Hitung Harga (`costing.json`), penanda rekap mingguan
+(`weekly-summary-sent.json`, format riwayat per minggu), langganan push +
+status push, kunci VAPID **publik saja**, dan status kunci Gemini (hanya
+`configured`/`source` — nilai kunci tidak pernah ikut).
+**Tidak ikut backup:** nilai kunci Gemini, private key VAPID, kata sandi
+dashboard, token sesi dashboard (secret), foto kue (`cake-photos/`) dan
+foto bukti transfer (`proofs/`) — foto/bukti dipulihkan terpisah dengan
+menyalin kembali foldernya ke `DATA_DIR`.
+`POST /api/restore` (owner-locked, butuh PIN) menerima JSON backup itu:
+body harus objek dengan `exportedAt` + minimal satu field data yang dikenal;
+tiap field divalidasi tipenya (daftar/objek) SEBELUM ada file yang ditulis
+— format salah → **400** dan tidak ada yang dipulihkan; field tidak dikenal
+→ 400. Akun yang mengandung `passwordHash` dibersihkan saat restore.
+Field `vapid` / `gemini-key` / `dashboard-sessions` dikenal tapi TIDAK
+ditulis kembali (secret tidak dipulihkan dari backup) — kuncinya tetap yang
+sudah ada di server. Respons: `{ok, exportedAt, restored: {orders: N, ...},
+skipped: [...]}`. Pemulihan dicatat di Jejak Agen.
+
+### 23. Kunci file antar-proses untuk pesanan (R2-16, 2026-11-30)
+`POST /api/order` (cek stok → potong → simpan) dan jalur setujui/tolak
+(`POST /api/approve/:id`, `POST /api/orders/:id/status`) memakai kunci file
+sederhana (`withFileLock`, folder `.order-lock` di `DATA_DIR`, `mkdir`
+atomik, tunggu maks 10 detik, lock basi > 30 detik diambil alih) supaya dua
+proses yang berbagi `DATA_DIR` yang sama tidak oversell. Ini lock di
+filesystem yang sama — tidak berlaku lintas mesin; untuk scale-out
+sungguhan, pindah ke SQLite/DB transaksi.
+
+### 24. Push: langganan baru aman, 401 dibersihkan, tes paralel (R2-13/14/37)
+Pengiriman push kini paralel (`Promise.allSettled`); `POST /api/push/test`
+punya timeout total 15 detik. Langganan yang dibuat saat pengiriman berjalan
+tidak lagi hilang — penghapusan memakai daftar yang dimuat ulang tepat
+sebelum simpan, per-endpoint. Langganan yang dijawab **401 sebanyak 3×
+berturut-turut** dihapus otomatis (counter `fail401` per langganan di
+`push-subscriptions.json`; kirim berhasil me-reset counter). Bila kunci
+VAPID berganti (file korup/hilang → kunci baru dibuat), semua langganan lama
+dihapus dan Jejak Agen mencatat "Kunci push berubah — pemilik perlu
+mengaktifkan ulang notifikasi". Reset demo kini juga menghapus langganan +
+status push (demo bersih total).
+
 ## Batasan yang jujur
 
 - Agen menjawab hanya dari data toko (menu, stok, harga, alamat, WA, DANA).
@@ -458,3 +528,140 @@ harga hardcoded lama. Harga hanya berubah lewat aksi pemilik di dashboard.
   jadi pemilik bisa memeriksa bukti sebelum menyetujui pesanan besar.
 - Kalau server demo tidak jalan, halaman toko tetap jalan normal — hook agen
   gagal diam-diam tanpa mengganggu pelanggan.
+
+### 22. Keputusan keamanan & batas (bug hunt ronde 2, 2026-11-30)
+
+- **Bukti transfer wajib (R2-21).** Hook agen batal mengirim pesanan bila
+  pelanggan belum mengunggah foto bukti; bukti yang berbeda dihitung
+  percobaan berbeda (hash bukti masuk kunci idempotency).
+- **Ulasan butuh bukti WA (R2-22).** `POST /api/review` menolak 403 bila
+  4 digit terakhir WA pengulas (yang diketik saat melacak) tidak cocok
+  dengan WA pesanan; toko mengirimkannya otomatis.
+- **Foto harus benar-benar gambar (R2-23).** Foto kue, foto ulasan, dan foto
+  bukti dicek magic bytes-nya (JPEG/PNG/WebP asli); file teks yang
+  diklaim `.jpg` ditolak 400.
+- **Satu bukti = satu pesanan (R2-24).** Hash SHA-256 bukti disimpan di
+  pesanan (`proofHash`); bukti yang sama untuk pesanan lain yang belum
+  ditolak ditolak 400. Pesanan yang ditolak membebaskan buktinya.
+- **Reset TIDAK mengeluarkan pemilik (keputusan eksplisit).** Reset demo
+  menghapus data demo (pesanan, foto bukti + foto ulasan, voucher,
+  ulasan, akun, langganan, dsb.) tetapi **tidak** menghapus sesi login
+  dashboard (`dashboard-sessions.json`), PIN, kunci Gemini, kunci push,
+  Hitung Harga, foto kue, dan pengaturan toko — pemilik tetap login
+  sesudah reset, seperti halnya kunci-kunci di atas yang memang
+  dipertahankan.
+- **Pagu restock 200 box/kue.** `POST /api/restock` menolak bila total
+  stok kue itu melewati 200 box.
+- **Voucher POIN kedaluwarsa 30 hari.** Voucher hasil tukar poin berlaku
+  30 hari sejak ditukar (sebelumnya tanpa kedaluwarsa).
+- **Rate limit cek voucher.** `POST /api/vouchers/check` dibatasi
+  20 cek/menit per IP (hitungan di memori, hilang saat restart);
+  selebihnya 429. Pemakaian voucher sendiri tetap dijaga `maxUses`.
+- **Rate limit & privasi (ronde 3, R3-02/03/09/10/11/12/16/36/38/40/41/48).**
+  Semua hitungan di bawah ini di memori dan **hilang saat restart** —
+  ini batas darurat anti-spam/brute-force, bukan penegakan permanen:
+  `POST /api/ask` 20/menit per IP; `POST /api/account/register`
+  5/jam per IP; `POST /api/account/set-password` 10/jam per IP;
+  `POST /api/order` dengan `voucherCode` 20/menit per IP (sama seperti
+  cek voucher); `POST /api/visit` 1/menit per IP (kelebihan dijawab 200
+  `{skipped:true}`, tidak dicatat); `GET /api/order/:id` — 5x `waLast4`
+  salah per IP+kode pesanan → 429 selama 5 menit, dan ID tidak ada
+  maupun `waLast4` salah sama-sama dijawab 404 + pesan yang sama
+  ("Kode tidak ditemukan atau verifikasi gagal.") supaya bukan oracle.
+  `POST /api/order` dibatasi maks 5 pesanan `perlu-persetujuan` per
+  nomor WA (lebih dari itu 429 sampai pemilik memutuskan). Bila header
+  `Authorization` ADA tapi token member tidak valid/kedaluwarsa,
+  `POST /api/order` menjawab 401 (tanpa header = tamu biasa).
+  `login-attempts.json` hanya mencatat email yang TERDAFTAR (kunci
+  `dashboard` untuk lockout PIN tetap dicatat); entri kedaluwarsa
+  dibuang saat mencatat. Ulasan publik (`GET /api/reviews`) dan
+  langganan publik (`GET /api/public/subscriptions`) hanya menampilkan
+  **nama depan** — tanpa `orderId` dan tanpa nama lengkap. Foto bukti
+  transfer (`GET /proofs/:file`) tidak lagi publik: butuh token
+  dashboard pemilik (header `Authorization`) atau
+  `?waLast4=` = 4 digit terakhir WA pesanan pemilik file. Jejak Agen
+  menyensor email menjadi bentuk `c@…`.
+  **Sisa risiko jujur (R3-03):** verifikasi klaim-nama (nama pemesan
+  harus sama dengan nama akun) tetap dipertahankan, tapi itu pertahanan
+  berlapis, bukan penutup total — penyerang yang tahu nama korban
+  tetap bisa mengklaim. Penutup total butuh verifikasi kepemilikan WA
+  (OTP WA) yang tidak tersedia gratis.
+- **Proxy tepercaya & `X-Forwarded-For` (ronde 5, A1 — KRITIS;
+  diperketat ronde 6, BH6-A A-2/A-6/A-8).**
+  `clientIp()` TIDAK PERNAH mempercayai `X-Forwarded-For` dari klien
+  yang tidak dikenal: header itu hanya dibaca bila IP socket pengirim
+  ada di daftar proxy tepercaya `TRUSTED_PROXY_IPS` (env, dipisah
+  koma, mis. IP egress proxy/Caddy FadeHost di depan Node); bila tidak
+  ada di daftar, header diabaikan sepenuhnya dan IP socket yang dipakai
+  untuk semua rate limit. Bila proxy tepercaya, `CF-Connecting-IP`
+  (yang di-set Cloudflare sendiri) didahulukan bila ada dan berupa IP
+  valid; bila tidak ada, dipakai entri TERAKHIR XFF (yang di-append
+  proxy itu sendiri) — entri pertama bisa diisi penyerang dan TIDAK
+  PERNAH dipakai. Entri terakhir XFF HARUS berupa IP valid
+  (kanonikalisasi IPv4/IPv6 — `127.000.0.1`, `0:0:0:0:0:0:0:1`,
+  `::ffff:127.0.0.1` semuanya disamakan ke bentuk kanoniknya);
+  sampah teks, `IP:port`, CIDR, dan hostname DITOLAK dan server jatuh
+  kembali ke IP socket (fail-closed). Default env kosong = XFF tidak
+  pernah dipercaya (fail-closed); konsekuensinya, tanpa proxy
+  tepercaya yang dikonfigurasi, semua pengunjung berbagi satu bucket
+  rate limit per socket IP (limit jadi global — arah aman, bukan arah
+  bocor). Isi `TRUSTED_PROXY_IPS` HANYA dengan IP proxy yang Anda
+  kendalikan; jangan pernah memasukkan IP publik sembarang atau
+  `127.0.0.1` bila server bisa dihubungi langsung — koneksi langsung
+  dari localhost bukan proxy.
+  **Cara menemukan IP proxy asli saat deploy (BELUM terverifikasi —
+  jangan mengarang IP).** (1) Deploy, lalu buka toko dari HP/Internet
+  dan lihat log server: tiap baris log kini memuat `sock=<IP>` — IP
+  yang berulang di sana adalah IP socket yang dilihat Node, yaitu IP
+  proxy (Caddy/Cloudflare egress) di depan Node; itulah nilai yang
+  diisi ke `TRUSTED_PROXY_IPS`. Bila `sock=` selalu IP yang
+  berbeda-beda, trafik tidak lewat satu proxy tetap — jangan isi
+  daftar itu. (2) Server juga mencetak peringatan saat boot bila
+  `TRUSTED_PROXY_IPS` kosong, dan mencetak daftarnya bila terisi.
+  **Cara cek perilaku append XFF proxy (BELUM terverifikasi).**
+  Sesudah `TRUSTED_PROXY_IPS` terisi: dari Internet, kirim request
+  dengan `X-Forwarded-For: 1.2.3.4` (IP palsu) ke `/api/vouchers/check`
+  25× — bila proxy me-append IP asli, entri terakhir = IP asli Anda
+  dan request ke-21 harus 429; bila tetap 200 semua, proxy
+  meneruskan XFF tanpa append/overwrite dan `TRUSTED_PROXY_IPS`
+  TIDAK BOLEH dipakai dengan XFF (pakai `CF-Connecting-IP` saja, atau
+  kosongkan daftar). **Trade-off jujur (A-6):** dalam mode default
+  (TRUSTED kosong) di balik proxy, mass-429 tetap mungkin — satu
+  pengunjung yang membakar 20 cek voucher/menit mengunci semua
+  pengunjung lain selama 60 detik. Itu trade-off konfigurasi, bukan
+  bug kode yang tersisa: solusinya hanya mengisi `TRUSTED_PROXY_IPS`
+  dengan IP proxy yang terverifikasi seperti di atas.
+  **Rate limit & lockout kini file-backed (BH6-A A-3/A-5).**
+  `rate-limit-hits.json` (ask/register/set-password/order-voucher/
+  visit), `order-lookup-fails.json` (tebakan `waLast4` salah —
+  dipakai `GET /api/order/:id`, `POST /api/review`,
+  `GET /proofs/` dan `GET /review-photos/`), dan
+  `login-attempts.json` (login/setup-PIN) semuanya selamat dari
+  restart dan benar lintas proses (load-modify-save di bawah kunci
+  file `.counters-lock`). `POST /api/review` yang dulu oracle
+  `waLast4` tanpa batas kini terkunci 5× salah → 429 5 menit, sama
+  seperti lacak pesanan. Request tidak valid (400) tidak lagi
+  membakar kuota — kuota dihitung sesudah body lolos validasi
+  (voucher-check, ask, register, set-password). Reset demo
+  (`/api/reset`) menghapus semua file counter itu (kondisi awal total).
+- **Rekap mingguan anti-flip tengah malam.** `POST /api/weekly-summary/sent`
+  memakai `weekKey` yang ditampilkan dashboard saat GET, bukan hasil
+  hitung-ulang saat POST.
+- **Toko offline tidak lagi diam-diam.** Bila `/api/stock` tidak bisa
+  dijangkau, toko menampilkan spanduk peringatan (stok tidak bisa dicek,
+  pesanan mungkin tidak tercatat) — pesanan tetap bisa dikirim lewat WA.
+- **Pesanan lama tanpa `totalQty`.** Jumlah box diturunkan dari `items`
+  saat dibaca, supaya totalBox/poin pesanan lama tidak jadi 0.
+- **Temuan lintas proses (bug hunt ronde 2, butuh kunci file — lihat
+  R2-16).** Tiga hal TERBUKTI saat dua proses berbagi satu DATA_DIR:
+  (1) SIGKILL di tengah burst order bisa menghilangkan 1 box stok
+  (stok tersimpan, pesanan belum — 1 dari 8 ronde fault injection);
+  urutan tulis saat ini (stok dulu, baru pesanan) dipertahankan karena
+  gagalnya lebih aman (kehilangan stok diam-diam, bukan oversell);
+  (5) simpan `proofCheck` oleh Gemini vision bisa menimpa 2 pesanan
+  proses lain yang 201-nya sudah terkirim (1 dari 5 ronde);
+  (11) tukar poin yang sama bisa sukses 2× dari saldo 10 poin
+  (1 dari 3 ronde). Ketiganya butuh satu mekanisme kunci file yang
+  sama — jangan diperbaiki per-endpoint secara terpisah.
+  Sebaliknya, anomali Burst.3 TIDAK terulang (5/5 ronde konsisten)
+  dan race satu proses tetap terbukti aman.

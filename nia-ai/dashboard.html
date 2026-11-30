@@ -91,6 +91,7 @@ section { margin-bottom: 28px; }
 .page-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 14px; }
 .page-head h2 { margin-bottom: 0; }
+.page-desc { font-size: 14px; color: var(--muted); margin-bottom: 16px; }
 
 /* ---------- Badge mode AI ---------- */
 .badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #F6ECDD; color: var(--ink-2); border: 1px solid var(--line); }
@@ -167,6 +168,22 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .order-actions { display: flex; gap: 8px; margin-top: 10px; }
 .review-stars { color: var(--accent); letter-spacing: 1px; }
 
+/* ---------- Hitung Harga (HPP + harga saran) ---------- */
+.cost-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); margin-bottom: 12px; }
+.cost-card h3 { margin: 0 0 4px; font-size: 17px; }
+.cost-table { width: 100%; border-collapse: collapse; margin: 10px 0; }
+.cost-table th, .cost-table td { padding: 6px 4px; text-align: left; vertical-align: top; font-size: 14px; }
+.cost-table th { color: var(--muted); font-size: 12px; font-weight: 700; border-bottom: 1px solid var(--line); }
+.cost-table td input { width: 100%; min-height: 40px; padding: 6px 8px; border: 1.5px solid #DCC9B3; border-radius: 8px; font-family: inherit; font-size: 14px; background: var(--surface); color: var(--ink); box-sizing: border-box; }
+.cost-result { background: var(--accent-soft); border-radius: 10px; padding: 12px; margin-top: 10px; font-size: 14px; }
+.cost-result .cost-hpp { font-size: 16px; font-weight: 700; }
+.cost-suggest { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.cost-seg { flex: 1 1 140px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.cost-seg b { display: block; font-size: 15px; margin: 2px 0; }
+.cost-seg small { color: var(--muted); }
+.cost-verdict { margin: 8px 0 0; font-size: 14px; }
+.cost-verdict.rugi { color: var(--red); font-weight: 700; }
+
 /* ---------- Tombol ---------- */
 .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 600; text-decoration: none; transition: filter .15s ease; }
 .btn:hover { filter: brightness(.96); }
@@ -210,6 +227,12 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .new-order-badge { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 16px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 14px; font-weight: 700; background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(94, 140, 97, .35); }
 .new-order-badge[hidden] { display: none; }
 .note { font-size: 13px; color: var(--muted); margin-top: 8px; }
+/* Rekap mingguan ke WA (saran 3): teks rekap preformatted + kartu
+   menonjol tiap Senin. [hidden] perlu aturan sendiri karena .badge
+   memakai display:inline-block yang mengalahkan atribut hidden. */
+.weekly-text { white-space: pre-wrap; word-wrap: break-word; font-family: inherit; font-size: 14px; line-height: 1.6; margin: 10px 0 0; background: #F6ECDD; border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; }
+#weeklySummaryCard.weekly-new { border: 2px solid var(--accent); box-shadow: 0 2px 10px rgba(94,140,97,.25); }
+#weeklySummaryBody[hidden], #weeklySummaryToggleWrap[hidden], #weeklySummaryBadge[hidden] { display: none; }
 
 /* ---------- Gerbang kunci PIN dashboard ---------- */
 #authGate { position: fixed; inset: 0; z-index: 100; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 16px; }
@@ -231,6 +254,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 #agentKeyStatus.bad { color: #C0392B; font-weight: 700; }
 #agentKeyMsg.err { color: var(--red); font-weight: 700; }
 #agentKeyMsg.ok { color: var(--green-dark); font-weight: 600; }
+#agentKeyMsg.warn { color: #8A6D00; font-weight: 700; }
 
 /* ---------- Tombol mata (lihat/sembunyikan PIN) ---------- */
 .pw-wrap { position: relative; display: block; }
@@ -239,6 +263,45 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .pw-eye:hover { color: var(--ink); background: var(--bg); }
 .pw-eye:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .pw-eye svg { width: 20px; height: 20px; display: block; }
+
+/* ---------- Modal Pengaturan API Key ----------
+   KOREKSI user 13:31: JANGAN gelap — pakai palet dashboard (krem/sage).
+   Yang disamakan dengan aplikasi referensi hanya FITUR + STRUKTUR
+   (judul + X, baris Gemini + badge, input + mata + Uji, pesan error,
+   Simpan & Tutup). Badge status tetap berwarna (hijau/merah/kuning). */
+#apiKeyModal { position: fixed; inset: 0; z-index: 110; background: rgba(75, 59, 50, .45); display: flex; align-items: center; justify-content: center; padding: 16px; }
+#apiKeyModal[hidden] { display: none; }
+.ak-modal { width: 100%; max-width: 520px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 20px; }
+.ak-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.ak-modal h2 { color: var(--accent-ink); font-size: 19px; margin: 0 0 4px; }
+.ak-close { background: transparent; border: none; color: var(--muted); font-size: 26px; line-height: 1; cursor: pointer; padding: 2px 8px; border-radius: 8px; }
+.ak-close:hover { color: var(--ink); background: var(--bg); }
+.ak-note { color: var(--muted); font-size: 13px; margin-top: 10px; }
+.ak-row-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 16px 0 8px; font-weight: 700; font-size: 14px; }
+.ak-badge { font-size: 12px; font-weight: 800; letter-spacing: .04em; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.ak-badge.none { background: var(--line-soft); color: var(--muted); }
+.ak-badge.checking { background: var(--amber-soft); color: var(--amber); }
+.ak-badge.ok { background: var(--green-soft); color: var(--green-dark); }
+.ak-badge.bad { background: var(--red-soft); color: var(--red); }
+.ak-badge.busy { background: var(--amber-soft); color: var(--amber); }
+.ak-input-row { display: flex; gap: 8px; align-items: center; }
+.ak-input-wrap { position: relative; flex: 1; display: block; min-width: 0; }
+.ak-input-wrap input { width: 100%; min-height: 44px; padding: 8px 44px 8px 12px; border: 1.5px solid #DCC9B3; border-radius: 10px; font-family: inherit; font-size: 14px; background: var(--surface); color: var(--ink); }
+.ak-input-wrap input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+.ak-input-wrap .pw-eye { color: var(--muted); }
+.ak-input-wrap .pw-eye:hover { color: var(--ink); background: var(--bg); }
+.ak-test-btn { background: transparent; color: var(--accent-ink); border: 2px solid var(--accent); min-height: 44px; padding: 10px 16px; border-radius: 999px; font-weight: 700; cursor: pointer; font-family: inherit; font-size: 14px; }
+.ak-test-btn:hover { background: var(--accent-soft); }
+.ak-test-btn:disabled { opacity: .5; cursor: default; }
+.ak-err { color: var(--red); font-size: 13px; font-weight: 600; margin-top: 10px; word-break: break-word; }
+.ak-err.ok { color: var(--green-dark); }
+.ak-err.busy { color: #8A6D00; }
+.ak-del-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
+.ak-del-row .ak-note { margin-top: 0; flex: 1; min-width: 200px; }
+.ak-del-btn { background: transparent; color: var(--red); border: 1.5px solid #E3B8A6; min-height: 40px; padding: 8px 14px; border-radius: 999px; font-weight: 700; cursor: pointer; font-family: inherit; font-size: 14px; }
+.ak-del-btn:disabled { opacity: .45; cursor: default; }
+.ak-save { width: 100%; margin-top: 18px; min-height: 48px; background: var(--accent); color: #fff; border: none; border-radius: 999px; font-weight: 800; font-size: 15px; cursor: pointer; font-family: inherit; }
+.ak-save:hover { filter: brightness(1.05); }
 
 /* ---------- Responsif ---------- */
 @media (max-width: 900px) {
@@ -323,9 +386,9 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       <span>Kedai Kue Nia · Sukadana, Lampung Timur</span>
     </div>
   </div>
-  <nav class="nav">
+    <nav class="nav">
     <div class="nav-group">
-      <div class="nav-group-title">UTAMA</div>
+      <div class="nav-group-title">BERANDA</div>
       <button class="nav-item active" type="button" data-page="dashboard"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>Dashboard</button>
     </div>
     <div class="nav-group">
@@ -339,6 +402,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       <button class="nav-item" type="button" data-page="promo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12l-8 8-9-9V4h7l10 8z"/><circle cx="7.5" cy="7.5" r="1.5"/></svg>Promo Otomatis</button>
       <button class="nav-item" type="button" data-page="voucher"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4z"/><path d="M13 5v2M13 11v2M13 17v2"/></svg>Voucher</button>
       <button class="nav-item" type="button" data-page="zona"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 8h13v9H1zM14 11h4l3 3v3h-7"/><circle cx="6" cy="18" r="1.6"/><circle cx="17" cy="18" r="1.6"/></svg>Zona Antar</button>
+      <button class="nav-item" type="button" data-page="toko"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 9l1.2-5h13.6L20 9"/><path d="M4 9v11h16V9"/><path d="M4 9h16"/><path d="M9 20v-6h6v6"/></svg>Pengaturan Toko</button>
+      <button class="nav-item" type="button" data-page="hitung-harga"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="11" x2="8.01" y2="11"/><line x1="12" y1="11" x2="12.01" y2="11"/><line x1="16" y1="11" x2="16.01" y2="11"/><line x1="8" y1="15" x2="8.01" y2="15"/><line x1="12" y1="15" x2="12.01" y2="15"/><line x1="16" y1="15" x2="16.01" y2="15"/><line x1="8" y1="19" x2="8.01" y2="19"/><line x1="12" y1="19" x2="12.01" y2="19"/><line x1="16" y1="19" x2="16.01" y2="19"/></svg>Hitung Harga</button>
     </div>
     <div class="nav-group">
       <div class="nav-group-title">PELANGGAN</div>
@@ -349,7 +414,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     </div>
     <div class="nav-group">
       <div class="nav-group-title">AGEN AI</div>
-      <button class="nav-item" type="button" data-page="saran"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.3 11c.7.6 1.3 1.4 1.3 2.4V17h4v-.6c0-1 .6-1.8 1.3-2.4A6 6 0 0 0 12 3z"/></svg>Saran Agen</button>
+      <button class="nav-item" type="button" data-page="agen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.3 11c.7.6 1.3 1.4 1.3 2.4V17h4v-.6c0-1 .6-1.8 1.3-2.4A6 6 0 0 0 12 3z"/></svg>Agen AI</button>
+      <button class="nav-item" type="button" data-page="saran"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11"/><path d="M4 6h.01M4 12h.01M4 18h.01"/></svg>Saran Produksi</button>
       <button class="nav-item" type="button" data-page="jejak"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Jejak Agen</button>
       <button class="nav-item" type="button" data-page="chat"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.5 8.5 0 0 1-12.4 7.5L3 21l2-5.6A8.5 8.5 0 1 1 21 11.5z"/></svg>Tanya Agen</button>
     </div>
@@ -361,6 +427,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   <div class="sidebar-foot">
     <div class="ai-mode"><span>Mode AI</span><span class="badge" id="modeBadge">Memuat…</span></div>
     <button class="btn btn-outline btn-small" id="agentTestBtnSide" type="button" style="width:100%; margin-bottom:10px;">Tes Agen</button>
+    <button class="btn btn-outline btn-small" id="authLogoutBtn" type="button" style="width:100%; margin-bottom:10px;">Keluar dari Dashboard</button>
     <a class="shop-link" href="/">← Kembali ke toko</a>
   </div>
 </aside>
@@ -371,18 +438,22 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     <span class="topbar-brand">Nia AI</span>
     <h1 id="pageTitle">Dashboard</h1>
     <div class="topbar-right">
+      <button class="btn btn-outline btn-small" type="button" id="refreshBtn">Muat Ulang Data</button>
       <button class="new-order-badge" id="newOrderBadge" type="button" hidden>Pesanan baru! (<span id="newOrderCount">0</span>) — klik untuk melihat</button>
     </div>
   </header>
   <main class="content">
 <div class="page active" id="page-dashboard">
+<p class="page-desc">Di sini kamu melihat ringkasan toko hari ini — pesanan, stok, dan status agen.</p>
 <section>
     <div class="stats">
       <div class="stat"><b id="statOrders">–</b><span>Total Pesanan</span></div>
       <div class="stat"><b id="statPending">–</b><span>Menunggu Persetujuan</span></div>
       <div class="stat"><b id="statLow">–</b><span>Stok Menipis</span></div>
-      <div class="stat"><b id="statIncome">–</b><span>Pendapatan (diterima)</span></div>
+      <div class="stat"><b id="statIncome">–</b><span>Pendapatan (disetujui)</span></div>
     </div>
+    <p class="empty" id="statusLoadError" hidden></p>
+    <p class="empty" id="corruptFilesWarning" hidden></p>
   </section>
 <section>
     <div class="card">
@@ -391,39 +462,71 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     </div>
   </section>
 <section>
-    <div class="toolbar">
-      <button class="btn btn-caramel" type="button" id="tourBtn">▶ Tur Demo</button>
-      <span class="note" style="margin-top:0;">Cara kerja Nia AI dalam 6 langkah — untuk pemilik toko dan juri lomba.</span>
+    <div class="card" id="weeklySummaryCard">
+      <div class="page-head"><h2>Rekap Mingguan</h2><span class="badge" id="weeklySummaryBadge" hidden>Rekap baru siap</span></div>
+      <p class="note">Dikirim manual lewat WhatsApp — ketuk tombol di bawah, lalu tekan Kirim di WhatsApp. WhatsApp tidak mengizinkan pengiriman otomatis dari server.</p>
+      <div id="weeklySummaryBody">
+        <pre id="weeklySummaryText" class="weekly-text">Memuat rekap mingguan…</pre>
+        <p class="note" id="weeklySummaryStatus"></p>
+        <div class="toolbar">
+          <button class="btn btn-outline btn-small" type="button" id="copyWeeklyBtn">Salin Rekap</button>
+          <a class="btn btn-green btn-small" id="sendWeeklyWaBtn" href="#" target="_blank" rel="noopener">Kirim ke WA Saya</a>
+          <button class="btn btn-outline btn-small" type="button" id="confirmWeeklySentBtn">Saya sudah kirim di WA</button>
+        </div>
+      </div>
+      <p class="note" id="weeklySummaryToggleWrap" hidden><a href="#" id="weeklySummaryToggle">Lihat Rekap Minggu Lalu</a></p>
     </div>
   </section>
 <section>
-    <h2>Kunjungan 7 Hari Terakhir</h2>
-    <p class="note" id="visitTotal">Memuat kunjungan…</p>
-    <div class="visit-chart" id="visitChart"></div>
-    <p class="note">Dihitung dari kunjungan ke toko (tanpa pelacak pihak ketiga, tanpa cookie).</p>
+    <div class="card">
+      <div class="page-head"><h2>Status Agen</h2><div class="toolbar"><button class="btn btn-outline btn-small" type="button" data-goto="agen">Atur Agen AI →</button><button class="btn btn-caramel btn-small" type="button" id="homeAgentTestBtn">Tes Agen</button></div></div>
+      <p id="homeAgentText" style="margin-top:10px;">Memuat status agen…</p>
+      <p class="note">Status selalu jujur: Gemini aktif, mode aturan, atau key bermasalah. Tanpa kunci pun agen tetap jalan memakai aturan toko.</p>
+    </div>
   </section>
 <section>
   <div class="page-head"><h2>Pesanan Terbaru</h2><button class="btn btn-outline btn-small" type="button" data-goto="pesanan">Lihat semua pesanan →</button></div>
   <div id="ordersPreview"><p class="empty">Memuat pesanan…</p></div>
 </section>
 <section>
-    <h2>Perlu Restok</h2>
+    <div class="page-head"><h2>Perlu Restok</h2><button class="btn btn-outline btn-small" type="button" data-goto="stok">Atur stok →</button></div>
     <div id="alertsList"><p class="empty">Memuat…</p></div>
     <p class="note">Stok ≤ 5 box = "Menipis" (kuning), stok 0 = "Habis" (merah). Tombol +10 di sini sama dengan tombol di kartu Stok.</p>
   </section>
 </div>
+<section>
+    <h2>Kunjungan 7 Hari Terakhir</h2>
+    <p class="note" id="visitTotal">Memuat kunjungan…</p>
+    <div class="visit-chart" id="visitChart"></div>
+    <p class="note">Dihitung dari kunjungan ke toko (tanpa pelacak pihak ketiga, tanpa cookie).</p>
+  </section>
+</div>
 <div class="page" id="page-pesanan">
+<p class="page-desc">Di sini kamu melihat semua pesanan — setujui, tolak, ubah tahap, dan cetak nota.</p>
 <section>
     <h2>Pesanan Terbaru</h2>
+    <div class="tier-filter" id="orderFilter" role="group" aria-label="Filter pesanan per status">
+      <span class="tier-filter-label">Filter:</span>
+      <button class="btn btn-outline btn-small active" type="button" data-order-filter="semua">Semua</button>
+      <button class="btn btn-outline btn-small" type="button" data-order-filter="perlu-persetujuan">Perlu persetujuan</button>
+      <button class="btn btn-outline btn-small" type="button" data-order-filter="diterima">Diterima</button>
+      <button class="btn btn-outline btn-small" type="button" data-order-filter="diproses">Diproses</button>
+      <button class="btn btn-outline btn-small" type="button" data-order-filter="packing">Packing</button>
+      <button class="btn btn-outline btn-small" type="button" data-order-filter="siap">Siap</button>
+      <button class="btn btn-outline btn-small" type="button" data-order-filter="ditolak">Ditolak</button>
+    </div>
     <div id="ordersList"><p class="empty">Memuat pesanan…</p></div>
+    <p class="empty" id="orderFilterEmpty" hidden>Tidak ada pesanan dengan status ini.</p>
+    <p class="note">Tombol Setujui/Tolak hanya muncul untuk pesanan yang berstatus "Perlu persetujuan". Klik foto bukti untuk melihat ukuran penuh.</p>
   </section>
 </div>
 <div class="page" id="page-laporan">
+<p class="page-desc">Di sini kamu melihat laporan hari ini — pemasukan dan kue terlaris.</p>
 <section>
     <h2>Laporan Hari Ini</h2>
     <div class="stats">
       <div class="stat"><b id="repOrders">–</b><span>Pesanan hari ini</span></div>
-      <div class="stat"><b id="repIncome">–</b><span>Pemasukan (diterima)</span></div>
+      <div class="stat"><b id="repIncome">–</b><span>Pemasukan (disetujui)</span></div>
       <div class="stat"><b id="repPending">–</b><span>Menunggu (Rp)</span></div>
       <div class="stat"><b id="repBest">–</b><span>Kue terlaris</span></div>
     </div>
@@ -432,22 +535,30 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-stok">
+<p class="page-desc">Di sini kamu mengatur stok dan harga kue yang tampil di toko.</p>
 <section>
     <h2>Stok Kue</h2>
     <div class="stock-grid" id="stockGrid"><p class="empty">Memuat stok…</p></div>
     <p class="note" id="cakePhotoMsg" hidden></p>
   </section>
 <section>
+    <div class="toolbar">
+      <button class="btn btn-green" id="restockAllBtn" type="button">Restok Semua</button>
+      <span class="note" style="margin-top:0;">Restok: tombol +10 di tiap kartu stok menambah 10 box kue itu. Restok Semua mengembalikan semua kue ke 20 box — pelanggan di website langsung bisa pesan lagi.</span>
+    </div>
+  </section>
+<section>
     <h2>Harga Kue</h2>
     <div class="dash-form">
       <div class="form-row" id="priceForm"><p class="empty">Memuat harga…</p></div>
-      <div style="margin-top:12px;"><button class="btn btn-caramel" id="priceSaveBtn" type="button">Simpan Harga</button></div>
+      <div style="margin-top:12px;"><button class="btn btn-caramel" id="priceSaveBtn" type="button" disabled>Simpan Harga</button></div>
       <p class="note" id="priceMsg" hidden></p>
     </div>
     <p class="note">Harga di sini yang dipakai toko dan penghitungan total pesanan. Ubah harga lalu tekan Simpan Harga — harga baru langsung tampil di toko. Harga hanya berubah lewat aksi kamu di sini, tidak berubah sendiri.</p>
   </section>
 </div>
 <div class="page" id="page-promo">
+<p class="page-desc">Di sini kamu menyetujui atau menghentikan promo yang diusulkan agen.</p>
 <section>
     <h2>Promo yang Diusulkan</h2>
     <div id="promoList"><p class="empty">Memuat promo…</p></div>
@@ -455,6 +566,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-voucher">
+<p class="page-desc">Di sini kamu membuat dan mengatur voucher diskon.</p>
 <section>
     <h2>Voucher</h2>
     <div class="dash-form">
@@ -472,6 +584,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-zona">
+<p class="page-desc">Di sini kamu mengatur area antar dan ongkirnya.</p>
 <section>
     <h2>Zona Antar &amp; Ongkir</h2>
     <div class="dash-form">
@@ -486,7 +599,37 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     <p class="note">Isi sendiri nama area + ongkirnya — jangan mengarang tarif. Kalau belum ada zona, pelanggan di toko hanya bisa pilih "Ambil Sendiri (Gratis)".</p>
   </section>
 </div>
+<div class="page" id="page-toko">
+<p class="page-desc">Di sini kamu mengatur toko buka/tutup, gratis ongkir, dan pesan tutup.</p>
+<section>
+    <h2>Pengaturan Toko</h2>
+    <div class="dash-form">
+      <p><span class="status aktif" id="shopStatusPill">Buka</span> <span id="shopStatusText">Memuat status toko…</span></p>
+      <div class="toolbar" style="margin-top:12px;">
+        <button class="btn btn-red" id="shopToggleBtn" type="button">Tutup Toko</button>
+      </div>
+      <div class="form-row" style="margin-top:12px;">
+        <div><label for="shopThreshold">Ambang gratis ongkir (Rp)</label><input id="shopThreshold" type="number" min="0" step="1000" style="width:140px"></div>
+        <div><label for="shopOpenMsg">Pesan saat toko tutup</label><input id="shopOpenMsg" type="text" style="width:280px" maxlength="200"></div>
+        <button class="btn btn-caramel" id="shopSaveBtn" type="button">Simpan Pengaturan Toko</button>
+      </div>
+      <p class="note" id="shopMsg" hidden></p>
+      <p class="note">Kalau toko ditutup, pelanggan di toko melihat pesan tutup dan tidak bisa memesan. Ambang 0 = ongkir selalu gratis. Perubahan tersimpan di server dan langsung berlaku di toko.</p>
+    </div>
+  </section>
+</div>
+<div class="page" id="page-hitung-harga">
+<p class="page-desc">Di sini kamu menghitung modal (HPP) tiap kue dan melihat harga jual yang masuk akal per segmen.</p>
+<section>
+    <h2>Hitung Harga — HPP &amp; Harga Saran</h2>
+    <p class="note">Cara pakai: isi bahan tiap kue dengan harga beli kamu sendiri (dari struk belanja), isi berapa box dari satu adonan, lalu tekan Simpan. Agen menghitung HPP per box dan memberi harga saran: Remaja (untung 30%), Ibu-ibu (40%), Kantor (55%). Kolom "Harga pasar (referensi)" boleh diisi dari harga yang kamu cek sendiri — hanya pembanding, tidak dipakai menghitung.</p>
+    <p class="note">Jujur soal harga pasar: tidak ada harga resmi Google untuk terigu/telur/kelapa — harganya beda tiap daerah dan toko. Yang dipakai menghitung selalu harga beli yang kamu masukkan.</p>
+    <div id="costingList"><p class="empty">Memuat modal…</p></div>
+    <p class="note" id="costingMsg" hidden></p>
+  </section>
+</div>
 <div class="page" id="page-loyal">
+<p class="page-desc">Di sini kamu melihat pelanggan setia, tier, poin, dan reward mereka.</p>
 <section>
     <h2>Pelanggan Setia</h2>
     <div class="tier-filter" id="tierFilter" role="group" aria-label="Filter pelanggan per tier">
@@ -502,13 +645,17 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-langganan">
+<p class="page-desc">Di sini kamu melihat langganan mingguan pelanggan.</p>
 <section>
     <h2>Langganan</h2>
+    <div class="order-actions"><button class="btn" type="button" id="subsBillBtn">Buat pesanan langganan hari ini</button></div>
+    <p class="note" id="subsBillResult" hidden></p>
     <div id="subsList"><p class="empty">Memuat langganan…</p></div>
-    <p class="note">Langganan dibuat pelanggan dari toko (kue yang sama tiap minggu, di hari yang dipilih). Tombol "Batalkan" menghentikan langganan bila pelanggan berhenti.</p>
+    <p class="note">Langganan dibuat pelanggan dari toko (kue yang sama tiap minggu, di hari yang dipilih). Tombol "Batalkan" menghentikan langganan bila pelanggan berhenti. Tombol "Buat pesanan langganan hari ini" (R2-20) membuat pesanan perlu-persetujuan untuk semua langganan aktif yang harinya hari ini — tanpa penagihan otomatis; langganan yang sudah dibuat hari ini atau stoknya tidak cukup dilewati.</p>
   </section>
 </div>
 <div class="page" id="page-inactive">
+<p class="page-desc">Di sini kamu melihat pelanggan yang sudah 7+ hari tidak order — kirim promo lewat WhatsApp.</p>
 <section>
     <h2>Pelanggan Lama — 7+ Hari Tidak Order</h2>
     <div id="inactiveList"><p class="empty">Memuat…</p></div>
@@ -516,13 +663,52 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-reviews">
+<p class="page-desc">Di sini kamu melihat dan mengatur ulasan pelanggan.</p>
 <section>
     <h2>Ulasan Pelanggan</h2>
     <div id="reviewListDash"><p class="empty">Memuat ulasan…</p></div>
     <p class="note">Ulasan masuk dari Lacak Pesanan setelah pesanan diterima (satu ulasan per pesanan). Tombol Sembunyikan menyembunyikan ulasan dari toko.</p>
   </section>
 </div>
+<div class="page" id="page-agen">
+<p class="page-desc">Di sini kamu mengatur agen AI — status, kunci API, dan tur demo.</p>
+<section id="agentHealthSection">
+    <h2>Agen AI</h2>
+    <div class="dash-form">
+      <p id="agentHealthText">Memuat status agen…</p>
+      <div class="toolbar" style="margin-top:12px;">
+        <button class="btn btn-caramel" id="agentTestBtn" type="button">Tes Agen</button>
+      </div>
+      <div class="dash-form" id="agentKeyCard" style="margin-top:12px;">
+        <h2 style="margin-bottom:6px;">APIKEY Gemini</h2>
+        <p class="note" style="margin-top:0;">Buat API Key di Google AI Studio, lalu tempel di sini — langsung aktif, tanpa perlu Redeploy di FadeHost.</p>
+        <div class="agent-key-row">
+          <input id="agentKeyInput" type="password" placeholder="Tempel kunci API Gemini (AQ.… atau AIza…)" autocomplete="off">
+          <button class="btn btn-outline btn-small" id="agentKeyToggleBtn" type="button">Lihat</button>
+        </div>
+        <div class="toolbar" style="margin-top:12px;">
+          <button class="btn btn-green" id="agentKeySaveBtn" type="button">Simpan &amp; Tes Kunci</button>
+          <button class="btn btn-outline" id="agentKeyDeleteBtn" type="button" disabled>Hapus Kunci</button>
+          <button class="btn btn-outline" id="agentKeyOpenModalBtn" type="button">Buka Pengaturan API Key</button>
+        </div>
+        <p id="agentKeyStatus" style="margin-top:12px;">Belum ada kunci — agen jalan dengan aturan toko.</p>
+        <p id="agentKeyMsg" hidden></p>
+        <p class="note" id="agentKeyEnvNote" hidden></p>
+        <p class="note">Kunci dari dashboard dipakai duluan — kunci env FadeHost hanya cadangan kalau tidak ada kunci dashboard. Kunci tidak pernah ditampilkan utuh, dan kunci API ikut terlindungi PIN dashboard.</p>
+      </div>
+      <p class="note">Kunci API Gemini gratisan bisa kadaluarsa. Kalau status 'Key bermasalah', tempel kunci baru di kartu APIKEY di bawah (langsung aktif, tanpa Redeploy); env GEMINI_API_KEY di panel FadeHost tetap bisa dipakai sebagai cadangan. Tanpa kunci pun agen tetap jalan memakai aturan toko (mode aturan).</p>
+    </div>
+  </section>
+<section>
+    <div class="toolbar">
+      <button class="btn btn-caramel" type="button" id="tourBtn">▶ Tur Demo</button>
+      <span class="note" style="margin-top:0;">Cara kerja Nia AI dalam 6 langkah — untuk pemilik toko dan juri lomba.</span>
+    </div>
+  </section>
+
+</div>
 <div class="page" id="page-saran">
+<p class="page-desc">Di sini kamu melihat saran agen — termasuk saran produksi besok.</p>
 <section>
     <h2>Saran Agen</h2>
     <div class="suggest"><ul id="suggestList"><li>Memuat saran…</li></ul></div>
@@ -534,6 +720,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-jejak">
+<p class="page-desc">Di sini kamu melihat semua yang dikerjakan agen.</p>
 <section>
     <h2>Jejak Agen</h2>
     <div id="agentLogList"><p class="empty">Memuat jejak agen…</p></div>
@@ -541,6 +728,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-chat">
+<p class="page-desc">Di sini kamu bertanya langsung ke agen Nia AI.</p>
 <section>
     <h2>Tanya Agen</h2>
     <div class="chat-box">
@@ -555,57 +743,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 </div>
 <div class="page" id="page-pengaturan">
-<section>
-    <h2>Toko</h2>
-    <div class="dash-form">
-      <p><span class="status aktif" id="shopStatusPill">Buka</span> <span id="shopStatusText">Memuat status toko…</span></p>
-      <div class="toolbar" style="margin-top:12px;">
-        <button class="btn btn-red" id="shopToggleBtn" type="button">Tutup Toko</button>
-      </div>
-      <div class="form-row" style="margin-top:12px;">
-        <div><label for="shopThreshold">Ambang gratis ongkir (Rp)</label><input id="shopThreshold" type="number" min="0" step="1000" style="width:140px"></div>
-        <div><label for="shopOpenMsg">Pesan saat toko tutup</label><input id="shopOpenMsg" type="text" style="width:280px" maxlength="200"></div>
-        <button class="btn btn-caramel" id="shopSaveBtn" type="button">Simpan Pengaturan Toko</button>
-      </div>
-      <p class="note" id="shopMsg" hidden></p>
-      <p class="note">Kalau toko ditutup, pelanggan di toko melihat pesan tutup dan tidak bisa memesan. Ambang 0 = ongkir selalu gratis. Perubahan tersimpan di server dan langsung berlaku di toko.</p>
-    </div>
-  </section>
-<section>
-    <h2>Notifikasi Pesanan (HP &amp; Laptop)</h2>
-    <p class="note" id="pushStatus">Memuat status notifikasi…</p>
-    <div class="toolbar">
-      <button class="btn btn-green" id="pushEnableBtn" type="button">Aktifkan Notifikasi Pesanan</button>
-      <button class="btn btn-outline" id="pushTestBtn" type="button">Kirim Notifikasi Tes</button>
-    </div>
-    <p class="note" id="pushMsg" hidden></p>
-    <p class="note">Begitu aktif, tiap ada pesanan baru HP/laptop berbunyi + bergetar walau dashboard tidak dibuka. Batasan jujur: perangkat harus nyala dan ada internet saat notifikasi dikirim; iPhone butuh iOS 16.4+ dan situs ditambahkan ke Home Screen dulu (buka dari ikon Home Screen, bukan tab Safari biasa), lalu izinkan notifikasi di sana; di laptop, notifikasi muncul selama browser (Chrome/Edge) berjalan — boleh diminimalkan, cukup di taskbar. Situs statis (GitHub Pages) tidak bisa push — fitur ini hanya jalan di server ini.</p>
-  </section>
-<section id="agentHealthSection">
-    <h2>Agen AI</h2>
-    <div class="dash-form">
-      <p id="agentHealthText">Memuat status agen…</p>
-      <div class="toolbar" style="margin-top:12px;">
-        <button class="btn btn-caramel" id="agentTestBtn" type="button">Tes Agen</button>
-      </div>
-      <div class="dash-form" id="agentKeyCard" style="margin-top:12px;">
-        <h2 style="margin-bottom:6px;">APIKEY Gemini</h2>
-        <p class="note" style="margin-top:0;">Buat API Key di Google AI Studio, lalu tempel di sini — langsung aktif, tanpa perlu Redeploy di FadeHost.</p>
-        <div class="agent-key-row">
-          <input id="agentKeyInput" type="password" placeholder="Tempel kunci API Gemini (AIza…)" autocomplete="off">
-          <button class="btn btn-outline btn-small" id="agentKeyToggleBtn" type="button">Lihat</button>
-        </div>
-        <div class="toolbar" style="margin-top:12px;">
-          <button class="btn btn-green" id="agentKeySaveBtn" type="button">Simpan &amp; Tes Kunci</button>
-          <button class="btn btn-outline" id="agentKeyDeleteBtn" type="button" disabled>Hapus Kunci</button>
-        </div>
-        <p id="agentKeyStatus" style="margin-top:12px;">Belum ada kunci — agen jalan dengan aturan toko.</p>
-        <p id="agentKeyMsg" hidden></p>
-        <p class="note">Kunci dari dashboard dipakai duluan — kunci env FadeHost hanya cadangan kalau tidak ada kunci dashboard. Kunci tidak pernah ditampilkan utuh, dan kunci API ikut terlindungi PIN dashboard.</p>
-      </div>
-      <p class="note">Kunci API Gemini gratisan bisa kadaluarsa. Kalau status 'Key bermasalah', tempel kunci baru di kartu APIKEY di bawah (langsung aktif, tanpa Redeploy); env GEMINI_API_KEY di panel FadeHost tetap bisa dipakai sebagai cadangan. Tanpa kunci pun agen tetap jalan memakai aturan toko (mode aturan).</p>
-    </div>
-  </section>
+<p class="page-desc">Di sini kamu mengatur PIN, notifikasi, backup, dan reset demo.</p>
 <section id="authSecuritySection">
     <h2>Keamanan Dashboard</h2>
     <div class="dash-form">
@@ -618,31 +756,30 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         </div>
         <p class="auth-msg" id="authChangeMsg" hidden></p>
       </form>
-      <div class="toolbar" style="margin-top:12px;">
-        <button class="btn btn-outline" id="authLogoutBtn" type="button">Keluar dari Dashboard</button>
-      </div>
       <p class="note">Kalau lupa PIN: hapus file dashboard-password.json di folder /data lewat tab Files/Terminal di panel FadeHost, lalu buka lagi dashboard dan buat PIN baru. Tidak ada jalan pintas lain.</p>
     </div>
   </section>
 <section>
-    <h2>Backup Data</h2>
-    <p class="note">Unduh seluruh data toko — pesanan, stok, promo, voucher, zona antar, harga, dan pengaturan — sebagai satu file JSON. Foto tidak ikut terunduh.</p>
+    <h2>Notifikasi Pesanan (HP &amp; Laptop)</h2>
+    <p class="note" id="pushStatus">Memuat status notifikasi…</p>
     <div class="toolbar">
-      <button class="btn btn-caramel" id="backupBtn" type="button">Unduh Backup</button>
+      <button class="btn btn-green" id="pushEnableBtn" type="button">Aktifkan Notifikasi Pesanan</button>
+      <button class="btn btn-outline" id="pushTestBtn" type="button">Kirim Notifikasi Tes</button>
+      <button class="btn btn-outline" id="pushDisableBtn" type="button">Nonaktifkan di perangkat ini</button>
     </div>
-    <p class="note" id="backupMsg" hidden></p>
+    <p class="note" id="pushMsg" hidden></p>
+    <p class="note">Begitu aktif, tiap ada pesanan baru HP/laptop berbunyi + bergetar walau dashboard tidak dibuka. Batasan jujur: perangkat harus nyala dan ada internet saat notifikasi dikirim; iPhone butuh iOS 16.4+ dan situs ditambahkan ke Home Screen dulu (buka dari ikon Home Screen, bukan tab Safari biasa), lalu izinkan notifikasi di sana; di laptop, notifikasi muncul selama browser (Chrome/Edge) berjalan — boleh diminimalkan, cukup di taskbar. Situs statis (GitHub Pages) tidak bisa push — fitur ini hanya jalan di server ini.</p>
+  <p class="note">Notifikasi: dashboard memeriksa pesanan baru setiap 15 detik. Kalau ada pesanan baru, muncul badge "Pesanan baru!" dan bunyi beep pendek — beep hanya berbunyi setelah kamu berinteraksi dengan halaman (klik/ketik), karena browser memblokir suara sebelum itu. Klik badge atau tombol Muat Ulang Data untuk menghilangkan badge.</p>
   </section>
 <section>
+    <h2>Backup &amp; Reset Demo</h2>
+    <p class="note">Unduh seluruh data toko — pesanan, stok, promo, voucher, zona antar, harga, pengaturan, akun, ulasan, langganan, penukaran poin, kunjungan, jejak agen, Hitung Harga, rekap mingguan, dan langganan push — sebagai satu file JSON. Foto kue + foto bukti tidak ikut terunduh (pulihkan terpisah). File backup bisa dipulihkan lewat POST /api/restore (lihat README).</p>
     <div class="toolbar">
-      <button class="btn btn-outline" id="refreshBtn" type="button">Muat Ulang Data</button>
-      <button class="btn btn-green" id="restockAllBtn" type="button">Restok Semua</button>
+      <button class="btn btn-caramel" id="backupBtn" type="button">Unduh Backup</button>
       <button class="btn btn-red" id="resetBtn" type="button">Reset Demo</button>
     </div>
-    <p class="note">Reset Demo: stok kembali 20 box per kue, semua pesanan, foto bukti, voucher, ulasan, foto ulasan, zona antar, akun, langganan, dan catatan penukaran poin dihapus. Foto kue dan pengaturan toko tetap.</p>
-    <p class="note">Tombol Setujui/Tolak hanya muncul untuk pesanan yang berstatus "Perlu persetujuan". Klik foto bukti untuk melihat ukuran penuh.</p>
-    <p class="note">Restok: tombol +10 di tiap kartu stok menambah 10 box kue itu. Restok Semua mengembalikan semua kue ke 20 box — pelanggan di website langsung bisa pesan lagi.</p>
-    <p class="note">Notifikasi: dashboard memeriksa pesanan baru setiap 15 detik. Kalau ada pesanan baru, muncul badge "Pesanan baru!" dan bunyi beep pendek — beep hanya berbunyi setelah kamu berinteraksi dengan halaman (klik/ketik), karena browser memblokir suara sebelum itu. Klik badge atau tombol Muat Ulang Data untuk menghilangkan badge.</p>
-    <p class="note"><a href="/">← Kembali ke toko</a></p>
+    <p class="note" id="backupMsg" hidden></p>
+    <p class="note">Reset Demo: stok kembali 20 box per kue, semua pesanan, foto bukti, voucher, ulasan, foto ulasan, zona antar, akun, langganan, catatan penukaran poin, kunjungan, langganan push, dan status push dihapus. Foto kue, pengaturan toko, kunci push, kunci Gemini, dan Hitung Harga tetap.</p>
   </section>
 </div>
   </main>
@@ -655,6 +792,32 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     <button class="btn btn-outline btn-small" type="button" id="tourPrevBtn">Kembali</button>
     <button class="btn btn-caramel btn-small" type="button" id="tourNextBtn">Lanjut</button>
     <button class="btn btn-outline btn-small" type="button" id="tourCloseBtn">Tutup</button>
+  </div>
+</div>
+<div id="apiKeyModal" hidden role="dialog" aria-modal="true" aria-labelledby="apiKeyModalTitle">
+  <div class="ak-modal">
+    <div class="ak-modal-head">
+      <h2 id="apiKeyModalTitle">Pengaturan API Key</h2>
+      <button class="ak-close" id="apiKeyModalCloseBtn" type="button" aria-label="Tutup pengaturan API Key">×</button>
+    </div>
+    <p class="ak-note">Kunci API dipakai agen Nia AI untuk menjawab pelanggan dan memeriksa foto bukti. Kunci baru dari Google AI Studio (awalan "AQ.") didukung penuh — begitu juga kunci lama (awalan "AIza").</p>
+    <div class="ak-row-label">
+      <span>Google Gemini API (Wajib)</span>
+      <span class="ak-badge none" id="apiKeyModalBadge">Belum diatur</span>
+    </div>
+    <div class="ak-input-row">
+      <span class="ak-input-wrap">
+        <input id="apiKeyModalInput" type="password" placeholder="Tempel API Key Gemini (AQ.… atau AIza…) di sini…" autocomplete="off">
+        <button class="pw-eye" type="button" data-target="apiKeyModalInput" aria-label="Lihat kunci" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      </span>
+      <button class="ak-test-btn" id="apiKeyModalTestBtn" type="button">Uji</button>
+    </div>
+    <p class="ak-err" id="apiKeyModalErr" hidden></p>
+    <div class="ak-del-row">
+      <span class="ak-note" id="apiKeyModalDelNote">Tidak ada kunci dashboard — kunci dari env FadeHost (kalau ada) tetap dipakai sebagai cadangan.</span>
+      <button class="ak-del-btn" id="apiKeyModalDeleteBtn" type="button" disabled>Hapus Kunci</button>
+    </div>
+    <button class="ak-save" id="apiKeyModalSaveBtn" type="button">Simpan &amp; Tutup</button>
   </div>
 </div>
 <script>
@@ -698,6 +861,9 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     refreshTimer = setInterval(refreshAll, 15000);
   }
   function handleAuthExpired() {
+    /* B18: hentikan polling 15 detik saat sesi habis — kalau tidak,
+       dashboard yang sudah logout tetap menembak endpoint owner. */
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
     clearToken();
     showAuthGate('login');
   }
@@ -706,6 +872,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
      jadi aman dipakai untuk semua panggilan /api. Respons 401 dari endpoint
      pemilik (bukan endpoint auth) = sesi habis: token dihapus, layar login
      ditampilkan lagi. */
+  /* R3-14: timeout 10 detik via AbortController — satu fetch gantung
+     tidak boleh menggantung siklus refresh selamanya. */
   function dfetch(url, opts) {
     opts = opts || {};
     var headers = {};
@@ -713,9 +881,21 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     var token = getToken();
     if (token) headers['Authorization'] = 'Bearer ' + token;
     opts.headers = headers;
+    var controller = null, timer = null;
+    if (typeof AbortController !== 'undefined' && !opts.signal) {
+      try {
+        controller = new AbortController();
+        opts.signal = controller.signal;
+        timer = setTimeout(function () { try { controller.abort(); } catch (e) { /* abaikan */ } }, 10000);
+      } catch (e) { controller = null; }
+    }
     return fetch(url, opts).then(function (r) {
+      if (timer) clearTimeout(timer);
       if (r && r.status === 401 && String(url).indexOf('/api/dashboard-auth/') !== 0) handleAuthExpired();
       return r;
+    }, function (e) {
+      if (timer) clearTimeout(timer);
+      throw e;
     });
   }
   function setAuthMsg(id, text, kind) {
@@ -727,16 +907,29 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   }
 
   function statusLabel(s) {
+    /* A11: status tak dikenal JANGAN dikembalikan mentah — dulu nilai
+       itu disisipkan tanpa esc() ke isi <span> dan atribut class. */
     return s === 'diterima' ? 'Diterima' : s === 'perlu-persetujuan' ? 'Perlu persetujuan'
       : s === 'ditolak' ? 'Ditolak' : s === 'diproses' ? 'Diproses'
       : s === 'packing' ? 'Packing' : s === 'siap-diambil' ? 'Siap Diambil'
-      : s === 'siap-diantar' ? 'Siap Diantar' : s;
+      : s === 'siap-diantar' ? 'Siap Diantar' : 'Status tidak dikenal';
   }
   /* Nomor WA ke format wa.me: hanya angka, awalan 0 diganti 62. */
   function waLinkNumber(n) {
     var d = String(n || '').replace(/\D/g, '');
     if (d.indexOf('0') === 0) d = '62' + d.slice(1);
     return d;
+  }
+  /* R3-12: 4 digit terakhir WA pesanan — dipakai sebagai query
+     ?waLast4= pada URL bukti transfer, karena tag <img> tidak bisa
+     mengirim header Authorization dashboard. */
+  function waLast4Of(n) {
+    var d = String(n || '').replace(/\D/g, '');
+    return d.length >= 4 ? d.slice(-4) : '';
+  }
+  function proofUrlWithAuth(o) {
+    var last4 = waLast4Of(o.waNumber);
+    return o.proofUrl + (last4 ? '?waLast4=' + last4 : '');
   }
   function proofCheckLabel(pc) {
     if (pc.verdict === 'kemungkinan-bukti') return 'Kemungkinan bukti transfer';
@@ -794,6 +987,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       'gemini-aktif': ['Gemini aktif', 'gemini'],
       'gemini': ['Gemini aktif', 'gemini'],
       'key-bermasalah': ['Key bermasalah', 'bad'],
+      'server-sibuk': ['Server sibuk', 'warn'],
       'mode-aturan': ['Mode aturan', 'warn'],
       'simulasi': ['Mode aturan', 'warn'],
       'memeriksa': ['Memeriksa…', '']
@@ -805,11 +999,15 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     return m[0];
   }
   function agentHealthText(d, label) {
-    var when = d.checkedAt ? new Date(d.checkedAt).toLocaleString('id-ID') : '';
+    var when = d.checkedAt ? new Date(d.checkedAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : '';
     return 'Status agen: ' + label
       + (d.detail ? ' — ' + d.detail : '')
       + (when ? ' (dicek ' + when + ')' : '');
   }
+
+  /* B17: pesan yang sama di semua loader saat API gagal — jangan macet
+     di "Memuat…" selamanya. */
+  var LOAD_FAIL_MSG = 'Gagal memuat — periksa koneksi, lalu tekan Muat Ulang Data';
 
   function loadStatus() {
     return dfetch('/api/status').then(function (r) { return r.json(); }).then(function (d) {
@@ -819,6 +1017,25 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       animateNumber($('statPending'), d.menungguPersetujuan, String);
       animateNumber($('statLow'), d.stokMenipis, String);
       animateNumber($('statIncome'), d.pendapatan || 0, fmt);
+      var errEl = $('statusLoadError');
+      if (errEl) errEl.hidden = true;
+      /* R3 (UI silang a): banner bila ada file data rusak yang
+         dikarantina — field corruptFiles disediakan server (array nama
+         file atau jumlah); tanpa field, banner tetap tersembunyi. */
+      var cfEl = $('corruptFilesWarning');
+      if (cfEl) {
+        var cf = d.corruptFiles;
+        var cfCount = Array.isArray(cf) ? cf.length : (typeof cf === 'number' ? cf : 0);
+        if (cfCount > 0) {
+          cfEl.textContent = 'Peringatan: ada file data rusak yang dikarantina (' + cfCount + ' file). Riwayat mungkin tidak lengkap.';
+          cfEl.hidden = false;
+        } else {
+          cfEl.hidden = true;
+        }
+      }
+    }).catch(function () {
+      var errEl = $('statusLoadError');
+      if (errEl) { errEl.textContent = LOAD_FAIL_MSG; errEl.hidden = false; }
     });
   }
 
@@ -829,9 +1046,13 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       var label = setAgentBadge(d.status);
       var el = $('agentHealthText');
       if (el) el.textContent = agentHealthText(d, label);
+      var homeEl = $('homeAgentText');
+      if (homeEl) homeEl.textContent = agentHealthText(d, label);
     }).catch(function () {
       var el = $('agentHealthText');
       if (el) el.textContent = 'Status agen tidak bisa dimuat — periksa koneksi ke server.';
+      var homeEl = $('homeAgentText');
+      if (homeEl) homeEl.textContent = 'Status agen tidak bisa dimuat — periksa koneksi ke server.';
     });
   }
 
@@ -840,14 +1061,18 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   function testAgent() {
     var el = $('agentHealthText');
     if (el) el.textContent = 'Memeriksa…';
+    var homeEl = $('homeAgentText');
+    if (homeEl) homeEl.textContent = 'Memeriksa…';
     setAgentBadge('memeriksa');
     return dfetch('/api/agent-health?force=1').then(function (r) { return r.json(); }).then(function (d) {
       var label = setAgentBadge(d.status);
       if (el) el.textContent = agentHealthText(d, label);
+      if (homeEl) homeEl.textContent = agentHealthText(d, label);
       return d;
     }).catch(function () {
       setAgentBadge('mode-aturan');
       if (el) el.textContent = 'Tes agen gagal — server tidak tersedia.';
+      if (homeEl) homeEl.textContent = 'Tes agen gagal — server tidak tersedia.';
     });
   }
 
@@ -891,6 +1116,113 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     });
   }
 
+  /* Rekap mingguan ke WA (saran 3): teks dari server, kirim manual via wa.me.
+     Senin (zona Asia/Jakarta) = hari rekap: kartu tampil penuh + badge
+     "Rekap baru siap" kalau belum dikirim. Hari lain: isi disembunyikan
+     di balik tautan "Lihat Rekap Minggu Lalu". Menekan "Kirim ke WA Saya"
+     HANYA membuka WhatsApp dengan teks rekap — rekap baru ditandai
+     terkirim setelah pemilik menekan tombol konfirmasi terpisah
+     "Saya sudah kirim di WA" (B15). State buka/tutup isi rekap diingat
+     (weeklySummaryOpen) supaya refresh 15 detik tidak menutup rekap
+     yang sedang dibaca pemilik (B19). */
+  var lastWeekly = null;
+  var weeklySummaryOpen = false;
+  function isMondayJakarta() {
+    return new Intl.DateTimeFormat('id-ID', { timeZone: 'Asia/Jakarta', weekday: 'long' }).format(new Date()) === 'Senin';
+  }
+  function loadWeeklySummary() {
+    return dfetch('/api/weekly-summary').then(function (r) { return r.json(); }).then(function (d) {
+      lastWeekly = d;
+      var card = $('weeklySummaryCard');
+      if (!card) return;
+      $('weeklySummaryText').textContent = d.text || 'Belum ada rekap.';
+      var waBtn = $('sendWeeklyWaBtn');
+      if (waBtn) waBtn.href = 'https://wa.me/6285758981324?text=' + encodeURIComponent(d.text || '');
+      var monday = isMondayJakarta();
+      var confirmBtn = $('confirmWeeklySentBtn');
+      if (d.sent) {
+        $('weeklySummaryStatus').textContent = 'Sudah dikirim minggu ini' + (d.sentAt ? ' (' + new Date(d.sentAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ')' : '') + '.';
+        $('weeklySummaryBadge').hidden = true;
+        card.classList.remove('weekly-new');
+        if (confirmBtn) confirmBtn.hidden = true;
+      } else {
+        $('weeklySummaryStatus').textContent = 'Belum dikirim minggu ini.';
+        if (monday) { $('weeklySummaryBadge').hidden = false; card.classList.add('weekly-new'); }
+        else { $('weeklySummaryBadge').hidden = true; card.classList.remove('weekly-new'); }
+        if (confirmBtn) confirmBtn.hidden = false;
+      }
+      if (monday) {
+        $('weeklySummaryBody').hidden = false;
+        $('weeklySummaryToggleWrap').hidden = true;
+        weeklySummaryOpen = true;
+      } else {
+        $('weeklySummaryToggleWrap').hidden = false;
+        /* B19: jangan paksa isi rekap tertutup bila pemilik sedang
+           membukanya — hormati state toggle pemilik. */
+        if (!weeklySummaryOpen) $('weeklySummaryBody').hidden = true;
+        $('weeklySummaryToggle').textContent = $('weeklySummaryBody').hidden ? 'Lihat Rekap Minggu Lalu' : 'Sembunyikan Rekap';
+      }
+    }).catch(function () {
+      var el = $('weeklySummaryText');
+      if (el) el.textContent = 'Rekap mingguan tidak bisa dimuat.';
+    });
+  }
+  $('weeklySummaryToggle').addEventListener('click', function (e) {
+    e.preventDefault();
+    var body = $('weeklySummaryBody');
+    var open = body.hidden;
+    body.hidden = !open;
+    weeklySummaryOpen = open;
+    $('weeklySummaryToggle').textContent = open ? 'Sembunyikan Rekap' : 'Lihat Rekap Minggu Lalu';
+  });
+  $('copyWeeklyBtn').addEventListener('click', function () {
+    var btn = $('copyWeeklyBtn');
+    var text = (lastWeekly && lastWeekly.text) || $('weeklySummaryText').textContent || '';
+    function done() {
+      var old = btn.textContent;
+      btn.textContent = 'Tersalin ✓';
+      setTimeout(function () { btn.textContent = old; }, 2000);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () { fallbackCopy(text); done(); });
+    } else {
+      fallbackCopy(text);
+      done();
+    }
+  });
+  /* B15: "Kirim ke WA Saya" HANYA membuka tautan wa.me (anchor di atas,
+     tanpa POST apa pun) — rekap baru ditandai terkirim lewat tombol
+     konfirmasi terpisah di bawah ini, setelah pemilik benar-benar
+     menekan Kirim di WhatsApp. */
+  $('confirmWeeklySentBtn').addEventListener('click', function () {
+    var btn = $('confirmWeeklySentBtn');
+    if (!lastWeekly || lastWeekly.sent) return;
+    btn.disabled = true;
+    /* Selidikan (14): kirim weekKey yang DITAMPILKAN (dari GET) supaya
+       penanda memakai minggu itu — bukan minggu hasil hitung-ulang
+       server bila tengah malam WIB terlewati di antara GET dan POST. */
+    var sentOpts = { method: 'POST' };
+    if (lastWeekly.weekKey) {
+      sentOpts.headers = { 'Content-Type': 'application/json' };
+      sentOpts.body = JSON.stringify({ weekKey: lastWeekly.weekKey });
+    }
+    dfetch('/api/weekly-summary/sent', sentOpts).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && d.ok) {
+        lastWeekly.sent = true; lastWeekly.sentAt = d.sentAt;
+        $('weeklySummaryStatus').textContent = 'Sudah dikirim minggu ini (' + new Date(d.sentAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + ').';
+        $('weeklySummaryBadge').hidden = true;
+        $('weeklySummaryCard').classList.remove('weekly-new');
+        btn.hidden = true;
+      } else {
+        btn.disabled = false;
+        alert('Rekap gagal ditandai terkirim — periksa koneksi, lalu coba lagi.');
+      }
+    }).catch(function () {
+      btn.disabled = false;
+      alert('Rekap gagal ditandai terkirim — periksa koneksi, lalu coba lagi.');
+    });
+  });
+
   function loadOrders() {
     return dfetch('/api/orders').then(function (r) { return r.json(); }).then(function (d) {
       lastOrders = d.orders || [];
@@ -919,10 +1251,10 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       var html = '';
       d.orders.forEach(function (o) {
         var items = o.items.map(function (it) { return it.qty + ' × ' + esc(it.name); }).join(', ');
-        var when = new Date(o.createdAt).toLocaleString('id-ID');
+        var when = new Date(o.createdAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
         html += '<div class="card">'
           + '<div class="order-head"><b>' + esc(o.nama) + '</b>'
-          + '<span class="status ' + o.status + '">' + statusLabel(o.status) + '</span></div>'
+          + '<span class="status ' + esc(o.status) + '">' + statusLabel(o.status) + '</span></div>'
           + '<p class="order-items">' + items + ' · ' + esc(o.method === 'dana' ? 'Transfer DANA' : 'QRIS')
           + (o.catatan ? ' · Catatan: ' + esc(o.catatan) : '') + ' · ' + when + '</p>'
           + ((o.senderName || o.waNumber)
@@ -930,28 +1262,31 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
             + (o.waNumber ? ' · WA: <a href="https://wa.me/' + esc(waLinkNumber(o.waNumber)) + '" target="_blank" rel="noopener">' + esc(o.waNumber) + '</a>' : '') + '</p>'
             : '')
           + (o.fulfil === 'tomorrow' ? '<p class="order-items"><span class="status besok">Pre-order · ' + esc(o.fulfilLabel || 'Besok') + '</span></p>' : '')
-          + (o.voucher ? '<p class="order-items">Voucher ' + esc(o.voucher.code) + ' (' + o.voucher.discountPct + '%): potongan ' + fmt(o.voucher.discountAmount || 0) + '</p>' : '')
+          + ((o.voucher && (o.voucher.discountAmount || 0) > 0) ? '<p class="order-items">Voucher ' + esc(o.voucher.code) + ' (' + o.voucher.discountPct + '%): potongan ' + fmt(o.voucher.discountAmount || 0) + '</p>' : '')
           + (o.delivery && o.delivery.method === 'antar' ? '<p class="order-items">Diantar ke ' + esc(o.delivery.zoneName) + (o.delivery.freeShipping ? ' (Gratis ongkir)' : ' (+' + fmt(o.delivery.fee) + ')') + '</p>' : '')
           + '<p class="order-total">Total: ' + fmt(o.total) + '</p>'
           + (o.proofUrl
             ? '<p class="proof-label">Bukti transfer (klik foto untuk ukuran penuh):</p>'
-            + '<a href="' + esc(o.proofUrl) + '" target="_blank" rel="noopener"><img class="proof-thumb" src="' + esc(o.proofUrl) + '" alt="Foto bukti transfer"></a>'
+            + '<a href="' + esc(proofUrlWithAuth(o)) + '" target="_blank" rel="noopener"><img class="proof-thumb" src="' + esc(proofUrlWithAuth(o)) + '" alt="Foto bukti transfer"></a>'
             : '<p class="proof-label">Bukti transfer: belum ada</p>')
-          + (o.proofCheck ? '<p class="proof-check ' + o.proofCheck.verdict + '">Pemeriksaan AI: ' + esc(proofCheckLabel(o.proofCheck)) + '</p>' : '')
+          /* R3 (UI silang b): pesanan langganan tanpa bukti bayar
+             (field proofRequired dari server) diberi badge. */
+          + (o.proofRequired ? '<p class="order-items"><span class="status perlu-persetujuan">Belum ada bukti bayar</span></p>' : '')
+          + (o.proofCheck ? '<p class="proof-check ' + esc(o.proofCheck.verdict) + '">Pemeriksaan AI: ' + esc(proofCheckLabel(o.proofCheck)) + '</p>' : '')
           + (o.agentMessage ? '<p class="agent-msg">🤖 ' + esc(o.agentMessage) + '</p>' : '')
           + (o.status === 'perlu-persetujuan'
             ? '<div class="order-actions">'
-            + '<button class="btn btn-green" type="button" data-approve="true" data-id="' + o.id + '">Setujui</button>'
-            + '<button class="btn btn-red" type="button" data-approve="false" data-id="' + o.id + '">Tolak</button>'
+            + '<button class="btn btn-green" type="button" data-approve="true" data-id="' + esc(o.id) + '">Setujui</button>'
+            + '<button class="btn btn-red" type="button" data-approve="false" data-id="' + esc(o.id) + '">Tolak</button>'
             + '</div>' : '')
           + (o.status !== 'perlu-persetujuan' && o.status !== 'ditolak'
             ? '<p class="stage-label">Tahap pesanan:</p><div class="stage-btns">'
             + ['diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'].map(function (st) {
               var lbl = { 'diterima': 'Diterima', 'diproses': 'Diproses', 'packing': 'Packing', 'siap-diambil': 'Siap Diambil', 'siap-diantar': 'Siap Diantar' }[st];
-              return '<button class="btn btn-small stage-btn' + (o.status === st ? ' selected' : '') + '" type="button" data-stage="' + st + '" data-id="' + o.id + '">' + lbl + '</button>';
+              return '<button class="btn btn-small stage-btn' + (o.status === st ? ' selected' : '') + '" type="button" data-stage="' + st + '" data-id="' + esc(o.id) + '">' + lbl + '</button>';
             }).join('')
             + '</div>' : '')
-          + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + o.id + '">🖨 Cetak Nota</button></div>'
+          + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + esc(o.id) + '">🖨 Cetak Nota</button></div>'
           + '</div>';
       });
       list.innerHTML = html;
@@ -961,15 +1296,51 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         d.orders.slice(0, 3).forEach(function (o) {
           var pitems = o.items.map(function (it) { return it.qty + ' \u00d7 ' + esc(it.name); }).join(', ');
           ph += '<div class="card"><div class="order-head"><b>' + esc(o.nama) + '</b>'
-            + '<span class="status ' + o.status + '">' + statusLabel(o.status) + '</span></div>'
+            + '<span class="status ' + esc(o.status) + '">' + statusLabel(o.status) + '</span></div>'
             + '<p class="order-items">' + pitems + '</p>'
             + '<p class="order-total">Total: ' + fmt(o.total) + '</p>'
-            + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + o.id + '">🖨 Cetak Nota</button></div></div>';
+            + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + esc(o.id) + '">🖨 Cetak Nota</button></div></div>';
         });
         pv.innerHTML = ph;
       }
+      applyOrderFilter();
+    }).catch(function () {
+      var list = $('ordersList');
+      if (list) list.innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
+      var pv = $('ordersPreview');
+      if (pv) pv.innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
+
+
+  /* Filter pesanan per status (halaman Pesanan): hanya menyembunyikan kartu
+     yang statusnya tidak cocok — data tidak berubah, refresh memuat ulang. */
+  var orderStatusFilter = 'semua';
+  function applyOrderFilter() {
+    var list = $('ordersList');
+    if (!list) return;
+    var cards = list.querySelectorAll('.card');
+    var shown = 0;
+    for (var i = 0; i < cards.length; i++) {
+      var st = cards[i].querySelector('.status');
+      var cls = st ? st.className : '';
+      var ok = orderStatusFilter === 'semua'
+        || (orderStatusFilter === 'siap' && (cls.indexOf('siap-diambil') !== -1 || cls.indexOf('siap-diantar') !== -1))
+        || cls.indexOf(orderStatusFilter) !== -1;
+      cards[i].style.display = ok ? '' : 'none';
+      if (ok) shown++;
+    }
+    var empty = $('orderFilterEmpty');
+    if (empty) empty.hidden = !(cards.length > 0 && shown === 0);
+  }
+  $('orderFilter').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-order-filter]');
+    if (!btn) return;
+    orderStatusFilter = btn.getAttribute('data-order-filter');
+    var buttons = $('orderFilter').querySelectorAll('[data-order-filter]');
+    for (var i = 0; i < buttons.length; i++) buttons[i].classList.toggle('active', buttons[i] === btn);
+    applyOrderFilter();
+  });
 
   /* Foto default tiap kue (sama dengan folder images/ toko). Kalau ada
      foto pengganti dari /api/cake-photos, foto pengganti yang dipakai. */
@@ -979,9 +1350,12 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   };
   var cakePhotosCache = {};
   function loadCakePhotos() {
+    /* C6: JANGAN panggil loadStock() di sini — refreshAll sudah memanggil
+       loadStock() langsung. Dulu dua panggilan /api/stock per siklus
+       refresh; foto pengganti tetap dipakai loadStock berikutnya lewat
+       cakePhotosCache (maks 15 detik kemudian). */
     return dfetch('/api/cake-photos').then(function (r) { return r.json(); }).then(function (d) {
       cakePhotosCache = d || {};
-      loadStock();
     }).catch(function () { /* gagal diam-diam: foto default tetap tampil */ });
   }
 
@@ -1000,11 +1374,13 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + '<div class="stock-bar"><div class="stock-bar-fill" style="width:' + pct + '%"></div></div>'
           + (out ? '<br><span class="out-label">Habis</span>'
             : (low ? '<br><span>⚠ Stok menipis</span>' : ''))
-          + '<div class="stock-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + it.id + '">+10</button> '
-          + '<button class="btn btn-outline btn-small" type="button" data-cake-photo-btn="' + it.id + '">Ganti Foto</button>'
-          + '<input type="file" accept="image/*" hidden data-cake-photo-input="' + it.id + '"></div></div>';
+          + '<div class="stock-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + esc(it.id) + '">+10</button> '
+          + '<button class="btn btn-outline btn-small" type="button" data-cake-photo-btn="' + esc(it.id) + '">Ganti Foto</button>'
+          + '<input type="file" accept="image/*" hidden data-cake-photo-input="' + esc(it.id) + '"></div></div>';
       });
       $('stockGrid').innerHTML = html;
+    }).catch(function () {
+      $('stockGrid').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1020,6 +1396,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + ' box, saran buat besok: <b>' + it.suggest + ' box</b></li>';
       });
       if (ph) $('productionList').innerHTML = ph;
+    }).catch(function () {
+      $('suggestList').innerHTML = '<li>' + LOAD_FAIL_MSG + '</li>';
     });
   }
 
@@ -1037,7 +1415,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       }
       var html = '';
       log.forEach(function (e) {
-        var when = e.at ? new Date(e.at).toLocaleString('id-ID') : '';
+        var when = e.at ? new Date(e.at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : '';
         var icon = AGENT_LOG_ICONS[e.type] || '🤖';
         var need = e.kind === 'approval';
         html += '<div class="card">'
@@ -1067,20 +1445,22 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           : p.status === 'ditolak' ? 'Ditolak' : 'Berhenti';
         html += '<div class="card">'
           + '<div class="order-head"><b>Diskon ' + p.discountPct + '% — ' + esc(p.itemName) + '</b>'
-          + '<span class="status ' + p.status + '">' + label + '</span></div>'
+          + '<span class="status ' + esc(p.status) + '">' + label + '</span></div>'
           + '<p class="order-items">' + esc(p.reason) + '</p>'
           + (p.status === 'diusulkan'
             ? '<div class="order-actions">'
-            + '<button class="btn btn-green" type="button" data-promo-action="approve" data-id="' + p.id + '">Setujui</button>'
-            + '<button class="btn btn-red" type="button" data-promo-action="reject" data-id="' + p.id + '">Tolak</button>'
+            + '<button class="btn btn-green" type="button" data-promo-action="approve" data-id="' + esc(p.id) + '">Setujui</button>'
+            + '<button class="btn btn-red" type="button" data-promo-action="reject" data-id="' + esc(p.id) + '">Tolak</button>'
             + '</div>' : '')
           + (p.status === 'aktif'
             ? '<div class="order-actions">'
-            + '<button class="btn btn-outline" type="button" data-promo-action="stop" data-id="' + p.id + '">Hentikan</button>'
+            + '<button class="btn btn-outline" type="button" data-promo-action="stop" data-id="' + esc(p.id) + '">Hentikan</button>'
             + '</div>' : '')
           + '</div>';
       });
       list.innerHTML = html;
+    }).catch(function () {
+      $('promoList').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1098,6 +1478,9 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + '<div class="stock-bar"><div class="stock-bar-fill" style="width:' + pct + '%"></div></div></div>';
       });
       $('repStock').innerHTML = html;
+    }).catch(function () {
+      $('repNote').textContent = LOAD_FAIL_MSG;
+      $('repStock').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1151,12 +1534,14 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       d.alerts.forEach(function (a) {
         html += '<div class="card">'
           + '<div class="order-head"><b>' + esc(a.name) + '</b>'
-          + '<span class="status ' + a.level + '">' + (a.level === 'habis' ? 'Habis' : 'Menipis') + '</span></div>'
+          + '<span class="status ' + esc(a.level) + '">' + (a.level === 'habis' ? 'Habis' : 'Menipis') + '</span></div>'
           + '<p class="order-items">Stok tinggal ' + a.stock + ' box (' + esc(a.isi) + ')</p>'
-          + '<div class="order-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + a.id + '">+10</button></div>'
+          + '<div class="order-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + esc(a.id) + '">+10</button></div>'
           + '</div>';
       });
       list.innerHTML = html;
+    }).catch(function () {
+      $('alertsList').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1179,6 +1564,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + '</div>';
       });
       list.innerHTML = html;
+    }).catch(function () {
+      $('voucherList').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1187,7 +1574,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   function tierBadge(c) {
     var tier = c.tier || 'Bronze';
     var pct = (c.discountPct == null ? 0 : c.discountPct);
-    return '<span class="tier-badge tier-' + tier.toLowerCase() + '">' + esc(tier) + ' · diskon ' + pct + '%</span>';
+    return '<span class="tier-badge tier-' + esc(tier.toLowerCase()) + '">' + esc(tier) + ' · diskon ' + pct + '%</span>';
   }
   function renderCustomers() {
     var list = $('loyalList');
@@ -1246,6 +1633,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     return dfetch('/api/customers').then(function (r) { return r.json(); }).then(function (d) {
       loyalCustomers = d.customers || [];
       renderCustomers();
+    }).catch(function () {
+      $('loyalList').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1271,19 +1660,21 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       }
       var html = '';
       subs.forEach(function (s) {
-        var when = new Date(s.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+        var when = new Date(s.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
         html += '<div class="card">'
           + '<div class="order-head"><b>' + esc(s.name) + '</b>'
           + '<span class="status ' + (s.status === 'aktif' ? 'aktif' : 'berhenti') + '">' + (s.status === 'aktif' ? 'Aktif' : 'Dibatalkan') + '</span></div>'
           + '<p class="order-items">' + esc(s.itemName || s.itemId) + ' · Setiap ' + esc(s.day) + ' · ' + s.qty + ' box'
           + ' · WA: <a href="https://wa.me/' + esc(waLinkNumber(s.wa)) + '" target="_blank" rel="noopener">' + esc(s.wa) + '</a>'
           + ' · Sejak ' + when + '</p>'
-          + (s.status === 'aktif'
+          + (s.status === 'aktif' && s.id
             ? '<div class="order-actions"><button class="btn btn-red btn-small" type="button" data-sub-cancel="' + esc(s.id) + '">Batalkan</button></div>'
             : '')
           + '</div>';
       });
       list.innerHTML = html;
+    }).catch(function () {
+      $('subsList').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1296,7 +1687,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       }
       var html = '';
       d.customers.forEach(function (c) {
-        var when = new Date(c.lastOrderAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+        var when = new Date(c.lastOrderAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
         var text = 'Halo ' + c.nama + '! Sudah ' + c.daysSince + ' hari tidak pesan di Kedai Kue Nia — kami kangen! Ada kue fresh hari ini, mau pesan?';
         html += '<div class="card">'
           + '<div class="order-head"><b>' + esc(c.nama) + '</b>'
@@ -1307,11 +1698,28 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + '</div>';
       });
       list.innerHTML = html;
+    }).catch(function () {
+      $('inactiveList').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
+  /* A10: URL foto ulasan untuk dashboard — tag <img> tidak bisa
+     mengirim header Authorization, jadi pakai ?waLast4= seperti
+     proofUrlWithAuth. Peta pesanan diambil sekali dari /api/orders. */
+  function reviewPhotoUrlWithAuth(rv, ordersById) {
+    /* D-5c (ronde 5, pertahanan berlapis): hanya path foto ulasan
+       yang ditulis server yang boleh dirender — URL sembarang
+       (mis. javascript:) dari restore lama tidak boleh jadi href/src. */
+    if (!rv || !rv.photoUrl || rv.photoUrl.indexOf('/review-photos/') !== 0) return null;
+    var o = (ordersById && rv) ? ordersById[rv.orderId] : null;
+    var last4 = o ? waLast4Of(o.waNumber) : '';
+    return rv.photoUrl + (last4 ? '?waLast4=' + last4 : '');
+  }
   function loadReviewsDash() {
     return dfetch('/api/reviews?all=1').then(function (r) { return r.json(); }).then(function (d) {
+      return dfetch('/api/orders').then(function (r) { return r.json(); }).catch(function () { return { orders: [] }; }).then(function (od) {
+      var ordersById = {};
+      (od.orders || []).forEach(function (o) { if (o && o.id) ordersById[o.id] = o; });
       var list = $('reviewListDash');
       if (!d.reviews.length) {
         list.innerHTML = '<p class="empty">Belum ada ulasan.</p>';
@@ -1320,14 +1728,15 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       var html = '';
       d.reviews.forEach(function (rv) {
         var stars = '★★★★★'.slice(0, rv.rating) + '☆☆☆☆☆'.slice(0, 5 - rv.rating);
-        var when = new Date(rv.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+        var when = new Date(rv.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Jakarta' });
+        var rvPhoto = (rv.photoUrl && !rv.hidden && ordersById[rv.orderId]) ? reviewPhotoUrlWithAuth(rv, ordersById) : null;
         html += '<div class="card">'
           + '<div class="order-head"><b>' + esc(rv.nama) + ' <span class="review-stars">' + stars + '</span></b>'
           + '<span class="status ' + (rv.hidden ? 'berhenti' : 'aktif') + '">' + (rv.hidden ? 'Disembunyikan' : 'Tampil') + '</span></div>'
           + (rv.comment ? '<p class="order-items">' + esc(rv.comment) + '</p>' : '<p class="order-items"><i>Tanpa komentar.</i></p>')
-          + (rv.photoUrl && !rv.hidden
+          + (rvPhoto
             ? '<p class="proof-label">Foto ulasan (klik foto untuk ukuran penuh):</p>'
-            + '<a href="' + esc(rv.photoUrl) + '" target="_blank" rel="noopener"><img class="proof-thumb" src="' + esc(rv.photoUrl) + '" alt="Foto ulasan dari ' + esc(rv.nama) + '"></a>'
+            + '<a href="' + esc(rvPhoto) + '" target="_blank" rel="noopener"><img class="proof-thumb" src="' + esc(rvPhoto) + '" alt="Foto ulasan dari ' + esc(rv.nama) + '"></a>'
             : '')
           + '<p class="order-items">' + when + ' · Pesanan ' + esc(rv.orderId) + '</p>'
           + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-review-toggle="' + esc(rv.id) + '">'
@@ -1335,6 +1744,9 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + '</div>';
       });
       list.innerHTML = html;
+      });
+    }).catch(function () {
+      $('reviewListDash').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1353,6 +1765,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + '</div>';
       });
       list.innerHTML = html;
+    }).catch(function () {
+      $('zoneList').innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
     });
   }
 
@@ -1363,6 +1777,10 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   function loadPrices() {
     return dfetch('/api/prices').then(function (r) { return r.json(); }).then(function (d) {
       pricesCache = d;
+      /* C7: tombol Simpan Harga baru diaktifkan setelah harga termuat —
+         sebelumnya klik saat pricesCache null mengirim {} tanpa pesan. */
+      var saveBtn = $('priceSaveBtn');
+      if (saveBtn) saveBtn.disabled = false;
       var form = $('priceForm');
       (d.items || []).forEach(function (it) {
         var wrap = $('price-wrap-' + it.id);
@@ -1395,6 +1813,12 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   $('priceSaveBtn').addEventListener('click', function () {
     var msg = $('priceMsg');
     msg.hidden = true;
+    /* C7: pelindung kedua bila tombol sempat diklik sebelum harga termuat. */
+    if (!pricesCache) {
+      msg.textContent = 'Harga belum termuat — tunggu sebentar, lalu coba lagi.';
+      msg.hidden = false;
+      return;
+    }
     var prices = {};
     var bad = null;
     (pricesCache && pricesCache.items || []).forEach(function (it) {
@@ -1604,29 +2028,287 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     uploadCakePhoto(id, file, cakeName);
   });
 
+  /* ---- Hitung Harga: modal bahan + HPP + harga saran per segmen ----
+     Kartu per kue dibangun sekali dari GET /api/costing; refresh 15
+     detik hanya memperbarui panel hasil (bukan input yang sedang
+     diketik). Simpan per kue -> POST /api/costing. Terapkan harga ->
+     konfirmasi dulu, lalu POST /api/prices yang sudah ada. */
+  var costingDraft = null; /* {id: {ingredients, batchBoxes, otherPerBox}} */
+  var costingSuggest = null; /* respons GET /api/costing/suggest */
+  function fmtRp(n) { return 'Rp' + Number(n || 0).toLocaleString('id-ID'); }
+  function escHtml(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function costingRowHtml(ing, idx) {
+    return '<tr data-ing-row="' + idx + '">' +
+      '<td><input type="text" data-ing-name value="' + escHtml(ing.name || '') + '" placeholder="Contoh: Terigu" maxlength="60"></td>' +
+      '<td><input type="number" data-ing-qty min="0" step="any" value="' + (ing.qty || '') + '" placeholder="250" style="min-width:70px"></td>' +
+      '<td><input type="text" data-ing-unit value="' + escHtml(ing.unit || 'g') + '" placeholder="g" maxlength="12" style="min-width:56px"></td>' +
+      '<td><input type="number" data-ing-price min="0" step="100" value="' + (ing.price || '') + '" placeholder="12000" style="min-width:90px"></td>' +
+      '<td><input type="number" data-ing-priceqty min="0" step="any" value="' + (ing.priceQty == null ? 1 : ing.priceQty) + '" placeholder="1000" style="min-width:70px"></td>' +
+      '<td><input type="number" data-ing-ref min="0" step="100" value="' + (ing.refPrice == null ? '' : ing.refPrice) + '" placeholder="—" style="min-width:80px"></td>' +
+      '<td><button class="btn btn-outline btn-small" type="button" data-ing-del="' + idx + '">Hapus</button></td></tr>';
+  }
+  function buildCostingCards() {
+    var wrap = $('costingList');
+    wrap.innerHTML = '';
+    (costingSuggest.items || []).forEach(function (item) {
+      var id = item.id;
+      var draft = costingDraft[id] || { ingredients: [], batchBoxes: 10, otherPerBox: 0 };
+      var card = document.createElement('div');
+      card.className = 'cost-card';
+      card.id = 'cost-card-' + id;
+      var rows = (draft.ingredients || []).map(function (ing, i) { return costingRowHtml(ing, i); }).join('');
+      card.innerHTML =
+        '<h3>' + escHtml(item.name) + ' (' + escHtml(item.isi) + ')</h3>' +
+        '<p class="note" style="margin-top:0;">Harga jual saat ini: <b>' + fmtRp(item.currentPrice) + '</b> / box.</p>' +
+        '<table class="cost-table"><thead><tr>' +
+        '<th>Bahan</th><th>Pakai</th><th>Satuan</th><th>Harga beli (Rp)</th><th>Per (jumlah)</th><th>Harga pasar (referensi, Rp)</th><th></th>' +
+        '</tr></thead><tbody data-ing-body>' + rows + '</tbody></table>' +
+        '<div class="toolbar" style="margin:8px 0;">' +
+        '<button class="btn btn-outline btn-small" type="button" data-cost-add="' + escHtml(id) + '">+ Tambah Bahan</button>' +
+        '<label style="font-size:13px;">Box per adonan <input type="number" data-cost-batch min="1" max="1000" value="' + (draft.batchBoxes || 10) + '" style="width:80px;min-height:40px;padding:6px 8px;border:1.5px solid #DCC9B3;border-radius:8px;"></label>' +
+        '<label style="font-size:13px;">Biaya lain / box (Rp) <input type="number" data-cost-other min="0" step="100" value="' + (draft.otherPerBox || 0) + '" style="width:100px;min-height:40px;padding:6px 8px;border:1.5px solid #DCC9B3;border-radius:8px;"></label>' +
+        '<button class="btn btn-caramel" type="button" data-cost-save="' + escHtml(id) + '">Simpan Modal</button>' +
+        '</div>' +
+        '<div class="cost-result" data-cost-result><p class="empty">Isi modal bahan lalu tekan Simpan Modal.</p></div>';
+      wrap.appendChild(card);
+    });
+  }
+  function updateCostingResults() {
+    if (!costingSuggest) return;
+    (costingSuggest.items || []).forEach(function (item) {
+      var res = document.querySelector('#cost-card-' + item.id + ' [data-cost-result]');
+      if (!res) return;
+      if (!item.hasCosting || item.hpp == null) {
+        res.innerHTML = '<p class="empty">Belum ada modal bahan — isi tabel di atas lalu tekan Simpan Modal.</p>';
+        return;
+      }
+      var segs = costingSuggest.segments || [];
+      var segHtml = segs.map(function (seg) {
+        var price = item.suggestions ? item.suggestions[seg.key] : null;
+        return '<div class="cost-seg"><span>' + escHtml(seg.label) + ' (untung ' + seg.marginPct + '%)</span>' +
+          '<b>' + (price == null ? '—' : fmtRp(price)) + '</b>' +
+          '<small>' + escHtml(seg.reason) + '</small><br>' +
+          (price == null ? '' : '<button class="btn btn-green btn-small" type="button" data-cost-apply="' + escHtml(item.id) + ':' + escHtml(seg.key) + '" style="margin-top:6px;">Terapkan harga ini</button>') +
+          '</div>';
+      }).join('');
+      var verdicts = (item.verdicts || []).map(function (v) {
+        var cls = String(v).indexOf('RUGI') === 0 ? 'cost-verdict rugi' : 'cost-verdict';
+        return '<p class="' + cls + '">' + escHtml(v) + '</p>';
+      }).join('');
+      res.innerHTML =
+        '<p class="cost-hpp">HPP: ' + fmtRp(item.hpp) + ' / box' +
+        (item.batchCost != null ? ' <span style="font-weight:400;color:var(--muted);">(bahan per adonan ' + fmtRp(item.batchCost) + ')</span>' : '') + '</p>' +
+        '<p style="margin:6px 0 0;">Harga jual saat ini: <b>' + fmtRp(item.currentPrice) + '</b>' +
+        (item.marginPct == null ? '' : ' — untung saat ini <b>' + item.marginPct + '%</b>') + '</p>' +
+        '<div class="cost-suggest">' + segHtml + '</div>' + verdicts;
+    });
+  }
+  function readCostingCard(id) {
+    var card = $('cost-card-' + id);
+    if (!card) return null;
+    var ingredients = [];
+    card.querySelectorAll('[data-ing-row]').forEach(function (row) {
+      var name = (row.querySelector('[data-ing-name]').value || '').trim();
+      var ref = row.querySelector('[data-ing-ref]').value;
+      ingredients.push({
+        name: name,
+        qty: Number(row.querySelector('[data-ing-qty]').value) || 0,
+        unit: (row.querySelector('[data-ing-unit]').value || 'g').trim() || 'g',
+        price: Math.floor(Number(row.querySelector('[data-ing-price]').value) || 0),
+        priceQty: Number(row.querySelector('[data-ing-priceqty]').value) || 1,
+        refPrice: (ref === '' || ref == null) ? null : Math.floor(Number(ref) || 0)
+      });
+    });
+    return {
+      ingredients: ingredients,
+      batchBoxes: Math.floor(Number(card.querySelector('[data-cost-batch]').value) || 10),
+      otherPerBox: Math.floor(Number(card.querySelector('[data-cost-other]').value) || 0)
+    };
+  }
+  function loadCosting() {
+    return dfetch('/api/costing/suggest').then(function (r) { return r.json(); }).then(function (d) {
+      costingSuggest = d;
+      if (!costingDraft) {
+        return dfetch('/api/costing').then(function (r2) { return r2.json(); }).then(function (d2) {
+          costingDraft = (d2 && d2.costing) || {};
+          buildCostingCards();
+          updateCostingResults();
+        });
+      }
+      updateCostingResults();
+    }).catch(function () { /* gagal diam-diam: modal tetap seperti sebelumnya */ });
+  }
+  $('costingList').addEventListener('click', function (e) {
+    var addBtn = e.target.closest('[data-cost-add]');
+    if (addBtn) {
+      var addId = addBtn.getAttribute('data-cost-add');
+      var body = document.querySelector('#cost-card-' + addId + ' [data-ing-body]');
+      var draft = readCostingCard(addId);
+      draft.ingredients.push({ name: '', qty: 0, unit: 'g', price: 0, priceQty: 1, refPrice: null });
+      costingDraft[addId] = draft;
+      body.insertAdjacentHTML('beforeend', costingRowHtml(draft.ingredients[draft.ingredients.length - 1], draft.ingredients.length - 1));
+      return;
+    }
+    var delBtn = e.target.closest('[data-ing-del]');
+    if (delBtn) {
+      var row = delBtn.closest('[data-ing-row]');
+      if (row) row.remove();
+      return;
+    }
+    var saveBtn = e.target.closest('[data-cost-save]');
+    if (saveBtn) {
+      var saveId = saveBtn.getAttribute('data-cost-save');
+      var entry = readCostingCard(saveId);
+      var msg = $('costingMsg');
+      msg.hidden = true;
+      if (entry.ingredients.some(function (ing) { return !ing.name; })) {
+        msg.textContent = 'Nama bahan wajib diisi — hapus baris yang kosong atau isi namanya.';
+        msg.hidden = false;
+        return;
+      }
+      saveBtn.disabled = true;
+      dfetch('/api/costing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: saveId, entry: entry })
+      }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+        .then(function (res) {
+          saveBtn.disabled = false;
+          if (res.status === 200 && res.d && res.d.item) {
+            costingDraft[saveId] = entry;
+            var idx = (costingSuggest.items || []).findIndex(function (it) { return it.id === saveId; });
+            if (idx >= 0) costingSuggest.items[idx] = res.d.item;
+            updateCostingResults();
+            msg.textContent = 'Modal tersimpan. HPP dihitung ulang di bawah.';
+            msg.hidden = false;
+            refreshAll();
+          } else {
+            msg.textContent = (res.d && res.d.error) || 'Modal gagal disimpan.';
+            msg.hidden = false;
+          }
+        }).catch(function () {
+          saveBtn.disabled = false;
+          msg.textContent = 'Modal gagal disimpan — periksa koneksi.';
+          msg.hidden = false;
+        });
+      return;
+    }
+    var applyBtn = e.target.closest('[data-cost-apply]');
+    if (applyBtn) {
+      var parts = applyBtn.getAttribute('data-cost-apply').split(':');
+      var cakeId = parts[0], segKey = parts[1];
+      var item = (costingSuggest.items || []).find(function (it) { return it.id === cakeId; });
+      if (!item || !item.suggestions) return;
+      var segLabel = (costingSuggest.segments || []).find(function (s) { return s.key === segKey; });
+      var segName = segLabel ? segLabel.label : segKey;
+      /* Gelombang 2 (#6): saran bisa basi — cache di-refresh tiap 15 dtk,
+         tapi tab lain bisa mengubah modal di antaranya. Muat ulang saran
+         SEBELUM confirm; bila HPP/saran berubah, tampilkan angka baru
+         dan minta konfirmasi ulang dengan angka baru itu. Teks confirm
+         selalu menyertakan HPP asal saran. */
+      applyBtn.disabled = true;
+      dfetch('/api/costing/suggest').then(function (r) { return r.json(); }).then(function (fresh) {
+        applyBtn.disabled = false;
+        var freshItem = fresh && (fresh.items || []).find(function (it) { return it.id === cakeId; });
+        if (!freshItem || !freshItem.suggestions) {
+          var msg0 = $('costingMsg');
+          msg0.textContent = 'Saran harga untuk ' + item.name + ' sudah tidak ada (modal mungkin diubah di tab lain) — muat ulang halaman, lalu coba lagi.';
+          msg0.hidden = false;
+          return;
+        }
+        costingSuggest = fresh;
+        updateCostingResults();
+        var newPrice = freshItem.suggestions[segKey];
+        var changed = freshItem.suggestions[segKey] !== item.suggestions[segKey] ||
+          freshItem.hpp !== item.hpp;
+        var confirmText;
+        if (changed) {
+          confirmText = 'Saran sudah berubah (HPP ' + fmtRp(item.hpp) + ' \u2192 ' + fmtRp(freshItem.hpp) +
+            '), harga terbaru ' + fmtRp(newPrice) + ' untuk ' + item.name +
+            ' (saran ' + segName + '). Terapkan harga terbaru ini? Harga di toko akan berubah.';
+        } else {
+          confirmText = 'Terapkan harga ' + fmtRp(newPrice) + ' untuk ' + item.name +
+            ' (saran ' + segName + ', HPP ' + fmtRp(freshItem.hpp) + ')? Harga di toko akan berubah.';
+        }
+        if (!window.confirm(confirmText)) return;
+        applyBtn.disabled = true;
+        var prices = {};
+        prices[cakeId] = newPrice;
+        dfetch('/api/prices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ prices: prices })
+        }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+          .then(function (res) {
+            applyBtn.disabled = false;
+            var msg = $('costingMsg');
+            if (res.status === 200) {
+              msg.textContent = 'Harga ' + item.name + ' diubah jadi ' + fmtRp(newPrice) + ' — sudah tampil di toko.';
+              msg.hidden = false;
+              refreshAll();
+            } else {
+              msg.textContent = (res.d && res.d.error) || 'Harga gagal diterapkan.';
+              msg.hidden = false;
+            }
+          })
+          /* R3-43: gagal jaringan tidak boleh mematikan tombol selamanya. */
+          .catch(function () {
+            applyBtn.disabled = false;
+            var msg = $('costingMsg');
+            msg.textContent = 'Harga gagal diterapkan — periksa koneksi.';
+            msg.hidden = false;
+          });
+      }).catch(function () {
+        applyBtn.disabled = false;
+        var msg = $('costingMsg');
+        msg.textContent = 'Saran terbaru gagal dimuat — periksa koneksi, lalu coba lagi.';
+        msg.hidden = false;
+      });
+      return;
+    }
+  });
+
+  /* B16: aksi yang gagal (koneksi putus, server error) tidak boleh
+     mematikan tombol selamanya — helper ini mengaktifkan lagi tombolnya
+     dan menampilkan pesan gagal yang terlihat (alert, pola yang sama
+     dengan hasil tukar poin/reward di bawah). */
+  function actionFailed(btn, what) {
+    if (btn) btn.disabled = false;
+    alert(what + ' gagal — periksa koneksi, lalu coba lagi.');
+  }
+
+  /* #3 (selidiki): refresh 15 detik tanpa penjaga bisa tumpang-tindih
+     bila koneksi lambat — respons lama bisa menimpa data yang lebih
+     baru (mis. status pesanan sempat kembali ke lama sesaat setelah
+     Setujui). Penjaga refreshInFlight: siklus dilewati bila refresh
+     sebelumnya belum selesai. */
+  var refreshInFlight = false;
   function refreshAll() {
-    loadStatus();
-    loadAgentHealth();
-    loadAgentKey();
-    loadAgentLog();
-    loadDailySummary();
-    loadVisits();
-    loadReport();
-    loadOrders();
-    loadPromos();
-    loadStock();
-    loadPrices();
-    loadPushStatus();
-    loadSuggestions();
-    loadAlerts();
-    loadVouchers();
-    loadCustomers();
-    loadSubscriptions();
-    loadInactive();
-    loadReviewsDash();
-    loadZones();
-    loadShopSettings();
-    loadCakePhotos();
+    if (refreshInFlight) return;
+    refreshInFlight = true;
+    var jobs = [];
+    [loadStatus, loadAgentHealth, loadAgentKey, loadAgentLog,
+      loadDailySummary, loadWeeklySummary, loadVisits, loadReport,
+      loadOrders, loadPromos, loadStock, loadPrices, loadCosting,
+      loadPushStatus, loadSuggestions, loadAlerts, loadVouchers,
+      loadCustomers, loadSubscriptions, loadInactive, loadReviewsDash,
+      loadZones, loadShopSettings, loadCakePhotos].forEach(function (fn) {
+      try {
+        var p = fn();
+        if (p && typeof p.catch === 'function') jobs.push(p.catch(function () {}));
+        else if (p) jobs.push(p);
+      } catch (e) { /* satu loader gagal sinkron = siklus tetap jalan */ }
+    });
+    /* R3-14: reset penjaga di finally — siklus refresh berikutnya
+       tetap jalan walau satu siklus gagal / ada job yang reject. */
+    var allJobs = Promise.all(jobs);
+    var resetFlag = function () { refreshInFlight = false; };
+    if (allJobs && typeof allJobs.finally === 'function') allJobs.finally(resetFlag);
+    else allJobs.then(resetFlag, resetFlag);
   }
 
   // Restok +10 dari bagian "Perlu Restok" (delegasi: kartu dirender ulang tiap refresh).
@@ -1639,7 +2321,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: id, qty: 10 })
-    }).then(function () { refreshAll(); });
+    }).then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Restok'); });
   });
   // Buat voucher baru (kode otomatis jadi huruf besar).
   $('vCreateBtn').addEventListener('click', function () {
@@ -1662,6 +2344,9 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           msg.textContent = (res.d && res.d.error) || 'Voucher gagal dibuat.';
           msg.hidden = false;
         }
+      }).catch(function () {
+        msg.textContent = 'Voucher gagal dibuat — periksa koneksi, lalu coba lagi.';
+        msg.hidden = false;
       });
   });
   // Aktif/nonaktifkan voucher.
@@ -1670,7 +2355,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     if (!btn) return;
     btn.disabled = true;
     dfetch('/api/vouchers/' + encodeURIComponent(btn.getAttribute('data-voucher-toggle')) + '/toggle', { method: 'POST' })
-      .then(function () { refreshAll(); });
+      .then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Ubah status voucher'); });
   });
   // Voucher reward 20% sekali pakai untuk pelanggan setia.
   $('loyalList').addEventListener('click', function (e) {
@@ -1689,7 +2374,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
             alert((res.d && res.d.error) || 'Tukar poin gagal.');
           }
           refreshAll();
-        });
+        }).catch(function () { actionFailed(redeemBtn, 'Tukar poin'); });
       return;
     }
     var btn = e.target.closest('[data-reward]');
@@ -1702,7 +2387,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     }).then(function (r) { return r.json(); }).then(function (d) {
       if (d.voucher) alert('Voucher reward dibuat: ' + d.voucher.code + ' (diskon 20%, sekali pakai).');
       refreshAll();
-    });
+    }).catch(function () { actionFailed(btn, 'Buat voucher reward'); });
   });
   // Batalkan langganan.
   $('subsList').addEventListener('click', function (e) {
@@ -1710,7 +2395,28 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     if (!btn) return;
     btn.disabled = true;
     dfetch('/api/subscriptions/' + encodeURIComponent(btn.getAttribute('data-sub-cancel')) + '/cancel', { method: 'POST' })
-      .then(function () { refreshAll(); });
+      .then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Batalkan langganan'); });
+  });
+  // R2-20: penagihan langganan hari ini (dipicu pemilik, dengan konfirmasi).
+  $('subsBillBtn').addEventListener('click', function () {
+    var btn = $('subsBillBtn');
+    var res = $('subsBillResult');
+    if (!window.confirm('Buat pesanan untuk semua langganan aktif yang jatuh hari ini? Pesanan dibuat sebagai perlu-persetujuan; langganan yang sudah dibuat hari ini atau stoknya tidak cukup dilewati.')) return;
+    btn.disabled = true;
+    res.hidden = true;
+    dfetch('/api/subscriptions/bill', { method: 'POST' })
+      .then(function (r) { return r.json().then(function (d) { return { ok: r.ok, d: d }; }); })
+      .then(function (x) {
+        btn.disabled = false;
+        if (!x.ok) { res.textContent = 'Gagal: ' + ((x.d && x.d.error) || 'tidak diketahui'); res.hidden = false; return; }
+        var d = x.d || {};
+        var lines = ['Penagihan ' + (d.day || 'hari ini') + ': ' + (d.createdCount || 0) + ' pesanan dibuat, ' + (d.skippedCount || 0) + ' dilewati.'];
+        (d.created || []).forEach(function (c) { lines.push('Dibuat: ' + c.name + ' — ' + c.qty + ' box (' + c.id + ').'); });
+        (d.skipped || []).forEach(function (s) { lines.push('Dilewati: ' + s.name + ' — ' + s.reason); });
+        res.textContent = lines.join(' ');
+        res.hidden = false;
+        refreshAll();
+      }).catch(function () { btn.disabled = false; actionFailed(btn, 'Buat pesanan langganan'); });
   });
   // Sembunyikan/tampilkan ulasan.
   $('reviewListDash').addEventListener('click', function (e) {
@@ -1718,7 +2424,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     if (!btn) return;
     btn.disabled = true;
     dfetch('/api/reviews/' + encodeURIComponent(btn.getAttribute('data-review-toggle')) + '/toggle', { method: 'POST' })
-      .then(function () { refreshAll(); });
+      .then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Ubah ulasan'); });
   });
   // Tambah zona antar (nama area + ongkir diisi pemilik sendiri).
   $('zCreateBtn').addEventListener('click', function () {
@@ -1739,6 +2445,9 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           msg.textContent = (res.d && res.d.error) || 'Zona gagal ditambahkan.';
           msg.hidden = false;
         }
+      }).catch(function () {
+        msg.textContent = 'Zona gagal ditambahkan — periksa koneksi, lalu coba lagi.';
+        msg.hidden = false;
       });
   });
   // Hapus zona antar.
@@ -1747,7 +2456,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     if (!btn) return;
     btn.disabled = true;
     dfetch('/api/zones/' + encodeURIComponent(btn.getAttribute('data-zone-delete')) + '/delete', { method: 'POST' })
-      .then(function () { refreshAll(); });
+      .then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Hapus zona'); });
   });
 
   // Kontrol tahap pesanan (Fitur 8): pemilik bebas menekan tahap mana pun,
@@ -1762,7 +2471,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ status: status })
-    }).then(function () { refreshAll(); });
+    }).then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Ubah tahap pesanan'); });
   });
 
   $('promoList').addEventListener('click', function (e) {
@@ -1772,7 +2481,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     var action = btn.getAttribute('data-promo-action');
     btn.disabled = true;
     dfetch('/api/promos/' + encodeURIComponent(id) + '/' + action, { method: 'POST' })
-      .then(function () { refreshAll(); });
+      .then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Promo'); });
   });
 
   $('ordersList').addEventListener('click', function (e) {
@@ -1785,26 +2494,30 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ approve: approve })
-    }).then(function (r) { return r.json(); }).then(function () { refreshAll(); });
+    }).then(function (r) { return r.json(); }).then(function () { refreshAll(); })
+      .catch(function () { actionFailed(btn, approve ? 'Setujui pesanan' : 'Tolak pesanan'); });
   });
 
   /* ---------- Cetak Nota pesanan ---------- */
   // Nota dibangun dari data pesanan yang sudah dimuat (lastOrders) — semua
   // harga memakai harga saat pesanan dibuat (bukan harga terbaru).
-  // DP = 50% dari total, sisa dibayar di hari H. Label "(dibayar)" hanya
-  // muncul bila ada foto bukti transfer (o.proofUrl) — pesanan yang belum
-  // ada buktinya hanya tertulis "DP 50%".
+  // Toko TIDAK mengenal DP: pelanggan transfer total penuh lalu kirim
+  // bukti bayar. Bila ada bukti bayar (o.proofUrl) nota menampilkan
+  // "Lunas"; bila belum ada bukti, nota jujur menulis
+  // "Belum ada bukti bayar" — jangan pernah menagih "sisa".
   function notaHtml(o) {
-    var dp = Math.round(o.total / 2);
-    var sisa = o.total - dp;
-    var when = new Date(o.createdAt).toLocaleString('id-ID');
+    /* R3-51: tanggal nota pakai zona WIB (satu-satunya titik tanggal
+       dashboard yang ketinggalan tanpa timeZone). */
+    var when = new Date(o.createdAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
     var rows = '';
     (o.items || []).forEach(function (it) {
+      /* Selidikan (2): field numerik hilang (undefined) tidak boleh
+         jadi "RpNaN" — semua angka nota memakai (n || 0). */
       var harga = (it.priceBefore && it.priceBefore !== it.price)
-        ? '<s>' + fmt(it.priceBefore) + '</s> ' + fmt(it.price)
-        : fmt(it.price);
+        ? '<s>' + fmt(it.priceBefore || 0) + '</s> ' + fmt(it.price || 0)
+        : fmt(it.price || 0);
       rows += '<tr><td>' + esc(it.name) + ' × ' + it.qty + '<br><small>' + harga + ' / box</small></td>'
-        + '<td class="r">' + fmt(it.subtotal) + '</td></tr>';
+        + '<td class="r">' + fmt(it.subtotal || 0) + '</td></tr>';
     });
     var h = '<div class="nota">'
       + '<h3>Kedai Kue Nia</h3>'
@@ -1818,12 +2531,15 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       + '<tr><td>Untuk</td><td class="r">' + esc(o.fulfilLabel || (o.fulfil === 'tomorrow' ? 'Besok' : 'Hari ini')) + '</td></tr>'
       + '<tr><td>Status</td><td class="r">' + esc(statusLabel(o.status)) + '</td></tr>'
       + '</table><hr><table>' + rows + '</table><hr><table>'
-      + '<tr><td>Subtotal</td><td class="r">' + fmt(o.subtotal) + '</td></tr>'
-      + (o.voucher ? '<tr><td>Diskon voucher ' + esc(o.voucher.code) + ' (' + o.voucher.discountPct + '%)</td><td class="r">-' + fmt(o.voucher.discountAmount || 0) + '</td></tr>' : '')
-      + ((o.delivery && o.delivery.method === 'antar') ? '<tr><td>Ongkir (' + esc(o.delivery.zoneName) + ')</td><td class="r">' + (o.delivery.freeShipping ? 'Gratis' : fmt(o.delivery.fee)) + '</td></tr>' : '')
-      + '<tr class="nota-total"><td>Total</td><td class="r">' + fmt(o.total) + '</td></tr>'
-      + '<tr><td>DP 50%' + (o.proofUrl ? ' (dibayar)' : '') + '</td><td class="r">' + fmt(dp) + '</td></tr>'
-      + '<tr class="nota-total"><td>Sisa (hari H)</td><td class="r">' + fmt(sisa) + '</td></tr>'
+      + '<tr><td>Subtotal</td><td class="r">' + fmt(o.subtotal || 0) + '</td></tr>'
+      /* R2-35: baris voucher hanya bila diskonnya > 0 — bila diskon
+         tier yang menang, voucher tersimpan dengan discountAmount 0
+         dan baris "-Rp0" membingungkan pelanggan. */
+      + ((o.voucher && (o.voucher.discountAmount || 0) > 0) ? '<tr><td>Diskon voucher ' + esc(o.voucher.code) + ' (' + o.voucher.discountPct + '%)</td><td class="r">-' + fmt(o.voucher.discountAmount || 0) + '</td></tr>' : '')
+      + ((o.tierDiscount || 0) > 0 ? '<tr><td>Diskon member' + (o.tier ? ' (' + esc(o.tier) + ')' : '') + '</td><td class="r">-' + fmt(o.tierDiscount) + '</td></tr>' : '')
+      + ((o.delivery && o.delivery.method === 'antar') ? '<tr><td>Ongkir (' + esc(o.delivery.zoneName) + ')</td><td class="r">' + (o.delivery.freeShipping ? 'Gratis' : fmt(o.delivery.fee || 0)) + '</td></tr>' : '')
+      + '<tr class="nota-total"><td>Total</td><td class="r">' + fmt(o.total || 0) + '</td></tr>'
+      + '<tr><td>Status bayar</td><td class="r">' + (o.proofUrl ? 'Lunas' : 'Belum ada bukti bayar') + '</td></tr>'
       + '</table><hr>'
       + '<p class="nota-foot">Terima kasih sudah order di Kedai Kue Nia!<br>Simpan nota ini sebagai bukti pesanan.</p>'
       + '</div>';
@@ -1903,7 +2619,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id: id, qty: 10 })
-    }).then(function () { refreshAll(); });
+    }).then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Restok'); });
   });
   // Restok Semua: semua kue kembali ke 20 box, tanpa konfirmasi —
   // ini hanya menambah stok, tidak menghapus pesanan.
@@ -1912,11 +2628,12 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ all: true })
-    }).then(function () { refreshAll(); });
+    }).then(function () { refreshAll(); }).catch(function () { alert('Restok Semua gagal — periksa koneksi, lalu coba lagi.'); });
   });
   $('resetBtn').addEventListener('click', function () {
-    if (!window.confirm('Reset demo? Stok kembali 20 box per kue dan semua pesanan dihapus.')) return;
-    dfetch('/api/reset', { method: 'POST' }).then(function () { refreshAll(); });
+    if (!window.confirm('Reset demo? Stok kembali 20 box per kue, semua pesanan dihapus, dan langganan push ikut dihapus (perangkat harus mengaktifkan ulang notifikasi).')) return;
+    dfetch('/api/reset', { method: 'POST' }).then(function () { refreshAll(); })
+      .catch(function () { alert('Reset gagal — periksa koneksi, lalu coba lagi.'); });
   });
 
   /* ---- Notifikasi pesanan (Web Push) ----
@@ -1938,7 +2655,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     return dfetch('/api/push/status').then(function (r) { return r.json(); }).then(function (d) {
       var n = d.subscriptions || 0;
       $('pushStatus').textContent = n > 0
-        ? 'Aktif — ' + n + ' perangkat terdaftar.' + (d.lastSentAt ? ' Terakhir terkirim: ' + new Date(d.lastSentAt).toLocaleString('id-ID') + '.' : '')
+        ? 'Aktif — ' + n + ' perangkat terdaftar.' + (d.lastSentAt ? ' Terakhir terkirim: ' + new Date(d.lastSentAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) + '.' : '')
         : 'Belum ada perangkat terdaftar. Tekan "Aktifkan Notifikasi Pesanan" di perangkat ini untuk mendaftar.';
     }).catch(function () {
       $('pushStatus').textContent = 'Status notifikasi tidak bisa dimuat (server tidak tersedia — di situs statis GitHub Pages, push tidak bisa jalan).';
@@ -1960,10 +2677,13 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         return;
       }
       return navigator.serviceWorker.register('/sw.js').then(function (reg) {
-        return dfetch('/api/push/public-key').then(function (r) { return r.json(); }).then(function (d) {
+        /* D-B1 (ronde 6): /api/push/public-key baca-saja — kunci VAPID
+           dibuat dulu lewat /api/push/activate (owner) sebelum subscribe. */
+        return dfetch('/api/push/activate', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (a) {
+          if (!a.publicKey) throw new Error((a && a.error) || 'Kunci push tidak tersedia.');
           return reg.pushManager.subscribe({
             userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(d.publicKey)
+            applicationServerKey: urlBase64ToUint8Array(a.publicKey)
           });
         });
       }).then(function (sub) {
@@ -1982,6 +2702,53 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       });
     }).catch(function (e) {
       msg.textContent = 'Gagal mengaktifkan notifikasi (' + (e && e.message ? e.message : 'error') + '). Coba lagi, atau periksa apakah situs ini dibuka lewat server (bukan file statis).';
+    });
+  });
+  /* R3-44: berhenti langganan push di perangkat ini — hapus langganan
+     dari server berdasarkan endpoint, lalu hapus juga di browser
+     (pushManager.unsubscribe) supaya tidak langsung terdaftar lagi. */
+  $('pushDisableBtn').addEventListener('click', function () {
+    var msg = $('pushMsg');
+    msg.hidden = true;
+    var done = function (text) { msg.textContent = text; msg.hidden = false; loadPushStatus(); };
+    var unsubBrowser = function () {
+      try {
+        if (!('serviceWorker' in navigator) || !navigator.serviceWorker.getRegistration) return Promise.resolve();
+        return navigator.serviceWorker.getRegistration().then(function (reg) {
+          if (!reg || !reg.pushManager || !reg.pushManager.getSubscription) return;
+          return reg.pushManager.getSubscription().then(function (sub) {
+            if (sub) return sub.unsubscribe();
+          });
+        }).catch(function () { /* server sudah dihapus — abaikan */ });
+      } catch (e) { return Promise.resolve(); }
+    };
+    var endpoint = null;
+    var serverPromise;
+    if ('serviceWorker' in navigator && navigator.serviceWorker.getRegistration) {
+      serverPromise = navigator.serviceWorker.getRegistration().then(function (reg) {
+        if (!reg || !reg.pushManager || !reg.pushManager.getSubscription) return null;
+        return reg.pushManager.getSubscription();
+      }).then(function (sub) {
+        if (!sub) return null;
+        endpoint = sub.endpoint;
+        return dfetch('/api/push/unsubscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: endpoint })
+        }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); });
+      });
+    } else {
+      serverPromise = Promise.resolve(null);
+    }
+    serverPromise.then(function (res) {
+      return unsubBrowser().then(function () { return res; });
+    }).then(function (res) {
+      if (!res) { done('Perangkat ini belum terdaftar untuk notifikasi push.'); return; }
+      if (res.status === 200) done('Notifikasi push dimatikan di perangkat ini.');
+      else if (res.status === 404) done('Langganan push perangkat ini sudah tidak terdaftar di server.');
+      else done((res.d && res.d.error) || 'Gagal menonaktifkan notifikasi.');
+    }).catch(function () {
+      done('Tidak bisa menonaktifkan notifikasi (server tidak tersedia).');
     });
   });
   $('pushTestBtn').addEventListener('click', function () {
@@ -2010,7 +2777,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     'zona': 'Zona Antar & Ongkir', 'loyal': 'Pelanggan Setia',
     'langganan': 'Langganan',
     'inactive': 'Pelanggan Lama', 'reviews': 'Ulasan Pelanggan',
-    'saran': 'Saran Agen', 'jejak': 'Jejak Agen', 'chat': 'Tanya Agen', 'pengaturan': 'Pengaturan'
+    'saran': 'Saran Produksi', 'jejak': 'Jejak Agen', 'chat': 'Tanya Agen', 'pengaturan': 'Pengaturan',
+    'agen': 'Agen AI', 'toko': 'Pengaturan Toko', 'hitung-harga': 'Hitung Harga'
   };
   function showPage(id) {
     var pages = document.querySelectorAll('.page');
@@ -2048,7 +2816,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     { page: 'dashboard', target: '#alertsList', title: 'Stok berkurang', text: 'Stok yang menipis langsung diperingatkan di sini.' },
     { page: 'saran', target: '#productionList', title: 'Saran produksi', text: 'Agen menyarankan berapa box yang perlu dibuat besok.' },
     { page: 'jejak', target: '#agentLogList', title: 'Jejak Agen', text: 'Semua yang dikerjakan agen tercatat di sini, termasuk yang butuh persetujuan manusia.' },
-    { page: 'pengaturan', target: '#agentHealthSection', title: 'Status agen', text: 'Status agen selalu jujur: Gemini aktif, mode aturan, atau key bermasalah.' }
+    { page: 'agen', target: '#agentHealthSection', title: 'Status agen', text: 'Status agen selalu jujur: Gemini aktif, mode aturan, atau key bermasalah.' }
   ];
   var tourIndex = -1;
   function clearTourHighlight() {
@@ -2116,12 +2884,23 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
      Prioritas kunci (server): kunci dashboard dipakai duluan, kunci env
      FadeHost hanya cadangan. Kunci invalid DITOLAK server (400) dan tidak
      disimpan; input sengaja tidak dikosongkan supaya bisa dikoreksi. */
+  var lastAgentKey = null;
   function loadAgentKey() {
     var statusEl = $('agentKeyStatus');
     if (!statusEl) return Promise.resolve();
     return dfetch('/api/agent-key').then(function (r) { return r.json(); }).then(function (d) {
+      lastAgentKey = d;
       var delBtn = $('agentKeyDeleteBtn');
       if (delBtn) delBtn.disabled = !(d && d.source === 'dashboard');
+      /* Tombol Hapus "gamau" saat sumber kunci = env: bukan rusak, tapi
+         memang tidak ada kunci dashboard untuk dihapus. Jelaskan itu. */
+      var envNote = $('agentKeyEnvNote');
+      if (envNote) {
+        if (d && d.configured && d.source === 'env') {
+          envNote.hidden = false;
+          envNote.textContent = 'Kunci yang terpasang berasal dari FadeHost (env GEMINI_API_KEY) — tombol Hapus tidak bisa menghapusnya. Untuk mencopot kunci env, hapus variabel GEMINI_API_KEY di panel FadeHost, lalu Redeploy.';
+        } else { envNote.hidden = true; }
+      }
       statusEl.classList.remove('ok', 'bad');
       if (!d || !d.configured) {
         statusEl.textContent = 'Belum ada kunci — agen jalan dengan aturan toko.';
@@ -2132,6 +2911,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       if (d.health === 'gemini-aktif') statusEl.classList.add('ok');
       else if (d.health === 'key-bermasalah') statusEl.classList.add('bad');
     }).catch(function () {
+      lastAgentKey = null;
       statusEl.textContent = 'Status kunci tidak bisa dimuat — periksa koneksi ke server.';
     });
   }
@@ -2139,7 +2919,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     var msg = $('agentKeyMsg');
     msg.textContent = text;
     msg.hidden = false;
-    msg.className = kind === 'ok' ? 'ok' : 'err';
+    msg.className = kind === 'ok' ? 'ok' : (kind === 'warn' ? 'warn' : 'err');
   }
   $('agentKeyToggleBtn').addEventListener('click', function () {
     var input = $('agentKeyInput');
@@ -2159,7 +2939,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       var show = input.type === 'password';
       input.type = show ? 'text' : 'password';
       this.innerHTML = show ? EYE_OFF_SVG : EYE_OPEN_SVG;
-      this.setAttribute('aria-label', show ? 'Sembunyikan PIN' : 'Lihat PIN');
+      var isKey = (this.getAttribute('data-target') || '').toLowerCase().indexOf('key') !== -1;
+      this.setAttribute('aria-label', show ? 'Sembunyikan ' + (isKey ? 'kunci' : 'PIN') : 'Lihat ' + (isKey ? 'kunci' : 'PIN'));
       this.setAttribute('aria-pressed', show ? 'true' : 'false');
     });
   }
@@ -2179,6 +2960,10 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           setAgentKeyMsg('Kunci tersimpan & aktif — agen Gemini siap dipakai.', 'ok');
           loadAgentKey();
           loadAgentHealth();
+        } else if (res.d && res.d.status === 'busy') {
+          setAgentKeyMsg((res.d && res.d.error) || 'Server Google sibuk — coba lagi sebentar. Kunci tidak disimpan dulu.', 'warn');
+          loadAgentKey();
+          loadAgentHealth();
         } else {
           setAgentKeyMsg((res.d && res.d.error) || 'Kunci ditolak Google — periksa lagi kunci API-nya, kunci tidak disimpan.', 'err');
         }
@@ -2196,6 +2981,135 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         loadAgentHealth();
       }).catch(function () {
         setAgentKeyMsg('Gagal menghapus kunci — periksa koneksi ke server.', 'err');
+      });
+  });
+
+  /* ---- Modal Pengaturan API Key (palet dashboard terang; fitur +
+     struktur disamakan dengan aplikasi referensi, BUKAN warna gelapnya) ----
+     Uji = tes kunci di kolom TANPA menyimpan (POST /api/agent-key/test).
+     Simpan & Tutup = simpan (tes ulang saat simpan) lalu tutup bila lolos;
+     kalau gagal, modal tetap terbuka + pesan error. Hanya baris Gemini —
+     Nia AI tidak memakai YouTube/ElevenLabs. */
+  function setModalBadge(kind, text) {
+    var b = $('apiKeyModalBadge');
+    b.className = 'ak-badge ' + (kind || 'none');
+    b.textContent = text;
+  }
+  function showModalErr(text, kind) {
+    var el = $('apiKeyModalErr');
+    if (!text) { el.hidden = true; el.textContent = ''; el.className = 'ak-err'; return; }
+    el.textContent = text;
+    el.hidden = false;
+    el.className = 'ak-err' + (kind === 'ok' ? ' ok' : (kind === 'busy' ? ' busy' : ''));
+  }
+  function modalBadgeFromKey(d) {
+    if (!d || !d.configured) return ['none', 'Belum diatur'];
+    if (d.health === 'gemini-aktif') return ['ok', 'TERVERIFIKASI'];
+    if (d.health === 'server-sibuk') return ['busy', 'Server sibuk'];
+    return ['bad', 'INVALID'];
+  }
+  function syncApiKeyModal() {
+    var d = lastAgentKey;
+    var badge = modalBadgeFromKey(d);
+    setModalBadge(badge[0], badge[1]);
+    var delBtn = $('apiKeyModalDeleteBtn');
+    var delNote = $('apiKeyModalDelNote');
+    if (d && d.configured && d.source === 'dashboard') {
+      delBtn.disabled = false;
+      delNote.textContent = 'Kunci dashboard terpasang ' + (d.masked || '') + ' — tombol Hapus akan menghapus kunci ini.';
+    } else if (d && d.configured && d.source === 'env') {
+      delBtn.disabled = true;
+      delNote.textContent = 'Kunci terpasang berasal dari FadeHost (env GEMINI_API_KEY) — Hapus Kunci tidak bisa menghapusnya. Hapus variabel GEMINI_API_KEY di panel FadeHost untuk mencopotnya.';
+    } else {
+      delBtn.disabled = true;
+      delNote.textContent = 'Tidak ada kunci dashboard — kunci dari env FadeHost (kalau ada) tetap dipakai sebagai cadangan.';
+    }
+    $('apiKeyModalInput').value = '';
+    showModalErr('', '');
+  }
+  function openApiKeyModal() {
+    $('apiKeyModal').hidden = false;
+    syncApiKeyModal();
+    loadAgentKey().then(function () { syncApiKeyModal(); });
+    setTimeout(function () { $('apiKeyModalInput').focus(); }, 50);
+  }
+  function closeApiKeyModal() { $('apiKeyModal').hidden = true; }
+  $('agentKeyOpenModalBtn').addEventListener('click', openApiKeyModal);
+  $('apiKeyModalCloseBtn').addEventListener('click', closeApiKeyModal);
+  $('apiKeyModal').addEventListener('click', function (e) { if (e.target === this) closeApiKeyModal(); });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && $('apiKeyModal') && !$('apiKeyModal').hidden) closeApiKeyModal();
+  });
+  $('apiKeyModalTestBtn').addEventListener('click', function () {
+    var key = ($('apiKeyModalInput').value || '').trim();
+    if (!key) { showModalErr('Tempel dulu kunci API Gemini — kolom masih kosong.', 'bad'); return; }
+    setModalBadge('checking', 'Memeriksa…');
+    showModalErr('', '');
+    $('apiKeyModalTestBtn').disabled = true;
+    dfetch('/api/agent-key/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        $('apiKeyModalTestBtn').disabled = false;
+        if (res.d && res.d.ok && res.d.status === 'valid') {
+          setModalBadge('ok', 'TERVERIFIKASI');
+          showModalErr('Kunci valid — siap disimpan.', 'ok');
+        } else if (res.d && res.d.status === 'busy') {
+          setModalBadge('busy', 'Server sibuk');
+          showModalErr((res.d && res.d.message) || 'Server Google sibuk — coba lagi sebentar.', 'busy');
+        } else {
+          setModalBadge('bad', 'INVALID');
+          showModalErr((res.d && res.d.message) || 'Kunci ditolak Google.', 'bad');
+        }
+      }).catch(function () {
+        $('apiKeyModalTestBtn').disabled = false;
+        setModalBadge('none', 'Belum diatur');
+        showModalErr('Gagal koneksi ke server — kunci belum diuji, coba lagi.', 'bad');
+      });
+  });
+  $('apiKeyModalSaveBtn').addEventListener('click', function () {
+    var key = ($('apiKeyModalInput').value || '').trim();
+    if (!key) { showModalErr('Tempel dulu kunci API Gemini — kolom masih kosong.', 'bad'); return; }
+    setModalBadge('checking', 'Memeriksa…');
+    showModalErr('', '');
+    dfetch('/api/agent-key', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key: key })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        if (res.status === 200 && res.d && res.d.ok) {
+          closeApiKeyModal();
+          $('agentKeyInput').value = '';
+          setAgentKeyMsg('Kunci tersimpan & aktif — agen Gemini siap dipakai.', 'ok');
+          loadAgentKey();
+          loadAgentHealth();
+        } else if (res.d && res.d.status === 'busy') {
+          setModalBadge('busy', 'Server sibuk');
+          showModalErr((res.d && res.d.error) || 'Server Google sibuk — coba lagi sebentar. Kunci tidak disimpan dulu.', 'busy');
+          loadAgentKey();
+          loadAgentHealth();
+        } else {
+          setModalBadge('bad', 'INVALID');
+          showModalErr((res.d && res.d.error) || 'Kunci ditolak Google — periksa lagi kunci API-nya, kunci tidak disimpan.', 'bad');
+        }
+      }).catch(function () {
+        setModalBadge('none', 'Belum diatur');
+        showModalErr('Gagal koneksi ke server — kunci belum disimpan, coba lagi.', 'bad');
+      });
+  });
+  $('apiKeyModalDeleteBtn').addEventListener('click', function () {
+    dfetch('/api/agent-key', { method: 'DELETE' })
+      .then(function (r) { return r.json(); })
+      .then(function () {
+        $('apiKeyModalInput').value = '';
+        showModalErr('Kunci dashboard dihapus — agen kembali ke mode aturan.', 'ok');
+        loadAgentKey().then(function () { syncApiKeyModal(); });
+        loadAgentHealth();
+      }).catch(function () {
+        showModalErr('Gagal menghapus kunci — periksa koneksi ke server.', 'bad');
       });
   });
 
@@ -2292,6 +3206,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       }).catch(function () { setAuthMsg('authChangeMsg', 'Gagal koneksi ke server — coba lagi.', 'err'); });
   });
   $('authLogoutBtn').addEventListener('click', function () {
+    /* B18: hentikan polling 15 detik saat keluar. */
+    if (refreshTimer) { clearInterval(refreshTimer); refreshTimer = null; }
     dfetch('/api/dashboard-auth/logout', { method: 'POST' }).catch(function () { /* tetap keluar walau server tidak menjawab */ })
       .then(function () { clearToken(); showAuthGate('login'); });
   });
@@ -2299,6 +3215,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   /* ---- Tes Agen (sidebar + halaman Pengaturan) ---- */
   $('agentTestBtnSide').addEventListener('click', testAgent);
   $('agentTestBtn').addEventListener('click', testAgent);
+  $('homeAgentTestBtn').addEventListener('click', testAgent);
 
   bootAuth();
   staggerIn($('page-dashboard'));

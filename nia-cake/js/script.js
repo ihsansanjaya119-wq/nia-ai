@@ -22,6 +22,7 @@
     if (introHidden || !introEl) return;
     introHidden = true;
     document.body.classList.remove('intro-on');
+    document.documentElement.classList.add('intro-done'); /* parallax SDA boleh jalan */
     introEl.classList.add('hide');
     setTimeout(function () {
       if (introEl.parentNode) introEl.parentNode.removeChild(introEl);
@@ -40,6 +41,9 @@
       window.addEventListener('load', function () { hideIntroSoon(400); });
     }
     setTimeout(hideIntro, 2600); // batas maks bila load lambat
+  } else {
+    /* tanpa elemen intro: parallax SDA langsung boleh jalan */
+    document.documentElement.classList.add('intro-done');
   }
 
   var WA_NUMBER = '6285758981324';
@@ -53,6 +57,13 @@
     lapis:  { name: 'Kue Lapis',       isi: 'isi 4', price: 4000,  img: 'images/kue-lapis.jpg' },
     dadar:  { name: 'Dadar Gulung',    isi: 'isi 4', price: 5000,  img: 'images/dadar-gulung.jpg' }
   };
+
+  /* C3 (ronde 4): kunci keranjang beracun ("constructor", "toString",
+     "valueOf", "hasOwnProperty") — MENU[kunci] itu fungsi bawaan
+     Object yang truthy, jadi cek `MENU[id]` saja TIDAK cukup untuk
+     membedakan kue asli dari properti bawaan. Selalu pakai helper ini
+     (hasOwnProperty) sebelum memakai id sebagai kunci MENU/keranjang. */
+  function isMenuId(id) { return Object.prototype.hasOwnProperty.call(MENU, id); }
 
   /* ---- pembayaran: QRIS / Transfer DANA ----
      ISI DI SINI: nomor DANA toko (contoh: '085758981324').
@@ -70,10 +81,17 @@
     $('payTotal').textContent = fmt(t.total);
     $('payCount').textContent = cartCount(cart) + ' item';
     $('breakSubtotal').textContent = fmt(t.subtotal);
-    $('breakVoucherRow').hidden = !appliedVoucher;
-    if (appliedVoucher) {
+    /* B10: baris diskon hanya menampilkan yang MENANG (voucher vs tier).
+       Yang kalah disembunyikan supaya rincian tidak dobel. */
+    $('breakVoucherRow').hidden = !(appliedVoucher && !t.tierWins);
+    if (appliedVoucher && !t.tierWins) {
       $('breakVoucherCode').textContent = '(' + appliedVoucher.code + ')';
       $('breakVoucher').textContent = '−' + fmt(t.voucherDiscount);
+    }
+    $('breakTierRow').hidden = !t.tierWins;
+    if (t.tierWins) {
+      $('breakTierRowName').textContent = '(' + t.tierName + ' ' + t.tierPct + '%)';
+      $('breakTier').textContent = '−' + fmt(t.tierDiscount);
     }
     syncVoucherUI();
     var feeRow = $('breakFeeRow');
@@ -92,6 +110,7 @@
       $('copyDanaBtn').hidden = true;
     }
     updateProofLink();
+    applyServerLostState(); // C6: blokir tombol bayar bila server terputus
   }
   /* tautan WA bukti transfer: alamat lengkap sudah terpasang di HTML sejak
      halaman dimuat, diperbarui setiap keranjang/nama/catatan/metode berubah,
@@ -102,22 +121,56 @@
     var sender = ($('paySender').value || '').trim();
     var wa = normalizeWa($('payWa').value || '');
     $('proofBtn').href = waLink(buildPaymentMessage(cart, name, notes, payMethod, sender, wa));
+    saveCheckoutDraft(); // C5: tiap perubahan checkout disimpan sebagai draf
+  }
+  /* R2-06: total terbaru dari server sesudah harga berubah di tengah
+     checkout (diisi showPriceChangedWarning saat hook menerima 409).
+     Selama flag ini aktif, pesan WA memakai total BARU + baris
+     peringatan — pesan WA TIDAK terkirim dengan total lama. Direset
+     tiap percobaan bayar baru (paidBtn) / pesanan berhasil. */
+  var priceChangedTotal = null;
+  function showPriceChangedWarning(serverTotal) {
+    var n = Math.floor(Number(serverTotal));
+    if (!Number.isFinite(n) || n <= 0) return;
+    priceChangedTotal = n;
+    /* R3 (UI silang c): pesan persis sesuai kontrak — total baru +
+       ajakan tekan ulang. */
+    toast('Total berubah menjadi ' + fmt(n) + " — tekan 'Saya Sudah Transfer' lagi untuk lanjut dengan total baru.");
+    updateProofLink();
+  }
+  /* R3 (UI silang c): total yang dikirim hook sebagai expectedTotal —
+     total baru server bila ada peringatan 409 yang aktif, kalau tidak
+     total layar. */
+  function getExpectedTotal() {
+    if (priceChangedTotal !== null && priceChangedTotal !== undefined) return priceChangedTotal;
+    return cartTotals().total;
   }
   function buildPaymentMessage(cart, name, notes, method, sender, wa) {
     var lines = ['Halo Kedai Kue Nia! Saya ' + (name || 'Pelanggan') + '. Saya mau pesan:'];
     var id, promoNames = [];
     for (id in cart) {
-      if (!MENU[id] || !cart[id]) continue;
+      if (!isMenuId(id) || !cart[id]) continue;
       lines.push('- ' + MENU[id].name + ' x' + cart[id] + ' = ' + fmt(priceOf(id) * cart[id]));
       if (promoOf(id)) promoNames.push(MENU[id].name);
     }
     var t = totals();
-    lines.push('Total: ' + fmt(t.total) + '.');
+    /* R2-06: bila harga berubah (409), total yang ditampilkan di pesan
+       WA adalah total terbaru dari server, bukan total lama di layar. */
+    var shownTotal = (priceChangedTotal !== null && priceChangedTotal !== undefined) ? priceChangedTotal : t.total;
+    lines.push('Total: ' + fmt(shownTotal) + '.');
+    if (priceChangedTotal !== null && priceChangedTotal !== undefined) {
+      lines.push('Harga berubah — total terbaru ' + fmt(priceChangedTotal) + ', cek lagi sebelum bayar.');
+    }
     if (promoNames.length && activePromo) {
       lines.push('Promo ' + activePromo.discountPct + '% untuk ' + promoNames.join(', ') + ' sudah termasuk di total.');
     }
     lines.push('Untuk: ' + fulfilLabel() + '.');
-    if (appliedVoucher) {
+    /* B10: baris diskon di pesan WA mengikuti yang menang — tier menang
+       menggantikan baris voucher, supaya total WA = total layar = total
+       server. */
+    if (t.tierWins) {
+      lines.push('Diskon member ' + t.tierName + ' (' + t.tierPct + '%): potongan ' + fmt(t.tierDiscount) + '.');
+    } else if (appliedVoucher) {
       lines.push('Voucher ' + appliedVoucher.code + ' (' + appliedVoucher.discountPct + '%): potongan ' + fmt(t.voucherDiscount) + '.');
     }
     if (deliveryChoice.method === 'antar') {
@@ -126,6 +179,9 @@
       lines.push('Ambil sendiri.');
     }
     lines.push('Saya sudah bayar via ' + (method === 'qris' ? 'QRIS' : 'Transfer DANA') + '.');
+    /* C6: server terputus — tandai pesan WA supaya pemilik tahu
+       pesanan ini BELUM tercatat di dashboard. */
+    if (serverLost) lines.push('BELUM TERCATAT — server toko terputus saat checkout, pesanan ini belum masuk ke toko. Saya kirim bukti dan menunggu konfirmasi pemilik.');
     if (sender) lines.push('Atas nama pengirim: ' + sender + '.');
     if (wa) lines.push('Nomor WhatsApp: ' + wa + '.');
     lines.push('Bukti transfer saya lampirkan di chat ini.');
@@ -136,17 +192,22 @@
   /* ---- logika murni (tanpa DOM) ---- */
   function fmt(n) { return 'Rp' + n.toLocaleString('id-ID'); }
   function label(id) {
+    /* C7 (ronde 5): guard lama `MENU[id]` lolos untuk kunci prototipe
+       ("constructor" -> fungsi Object yang truthy) lalu melempar saat
+       membaca .price — pakai isMenuId, dan kembalikan '' untuk id
+       yang bukan kue. */
+    if (!isMenuId(id)) return '';
     var m = MENU[id];
     return m.name + ' (' + m.isi + ') - ' + fmt(m.price);
   }
   function cartCount(cart) {
     var n = 0, id;
-    for (id in cart) n += cart[id];
+    for (id in cart) if (isMenuId(id)) n += cart[id];
     return n;
   }
   function cartTotal(cart) {
     var t = 0, id;
-    for (id in cart) if (MENU[id]) t += priceOf(id) * cart[id];
+    for (id in cart) if (isMenuId(id)) t += priceOf(id) * cart[id];
     return t;
   }
   function waLink(message) {
@@ -161,12 +222,134 @@
       var parsed = JSON.parse(saved);
       var id;
       for (id in parsed) {
-        if (MENU[id] && parsed[id] > 0) cart[id] = Math.min(99, Math.floor(parsed[id]));
+        if (isMenuId(id) && parsed[id] > 0) cart[id] = Math.min(99, Math.floor(parsed[id]));
       }
+      /* C6-14 (ronde 6): self-heal — bila hasil filter berbeda dari
+         mentahnya (mis. kunci beracun "constructor" dari data lama),
+         tulis-ulang storage bersih sekali saat boot, supaya racun tidak
+         menetap tanpa batas bila pelanggan tidak pernah mengubah
+         keranjang. */
+      try {
+        var cleanedCart = JSON.stringify(cart);
+        if (cleanedCart !== saved) localStorage.setItem('nia-cart', cleanedCart);
+      } catch (e2) {}
     }
   } catch (e) { cart = {}; }
+  function readStoredCart() {
+    try {
+      var raw = window.localStorage && localStorage.getItem('nia-cart');
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      var out = {}, id;
+      for (id in parsed) {
+        if (isMenuId(id) && parsed[id] > 0) out[id] = Math.min(99, Math.floor(parsed[id]));
+      }
+      return out;
+    } catch (e) { return {}; }
+  }
+  /* R3-37: salinan terakhir yang ditulis tab ini — dipakai save() untuk
+     membedakan perubahan tab lain dari penghapusan yang disengaja tab
+     ini (tanpa ini, hapus item di satu tab akan "bangkit" lagi dari
+     storage, dan sebaliknya item tab lain tertimpa). */
+  var lastSavedCart = {};
+  (function () { var id; for (id in cart) lastSavedCart[id] = cart[id]; })();
   function save() {
+    /* R3 (UI silang c): isi keranjang berubah -> total baru server dari
+       409 sebelumnya sudah basi, jadi peringatan harga direset di sini
+       (bukan saat paidBtn diklik — listener toko jalan SEBELUM hook,
+       jadi reset di paidBtn akan menghapus total baru tepat sebelum
+       hook mengirim ulang).
+       R3-37: baca dulu isi storage terbaru lalu gabung (union, qty
+       maks per item) supaya perubahan tab lain tidak tertimpa. Id yang
+       nilainya di storage SAMA dengan yang terakhir ditulis tab ini
+       berarti tab ini yang berwenang (termasuk bila tab ini baru saja
+       menghapusnya); id yang BERBEDA berarti tab lain mengubahnya,
+       jadi diambil qty maks. */
+    priceChangedTotal = null;
+    var stored = readStoredCart();
+    var merged = {}, id;
+    var ids = {};
+    for (id in cart) ids[id] = true;
+    for (id in stored) ids[id] = true;
+    for (id in ids) {
+      /* C3: kunci beracun dari tab lain / storage lama jangan ikut
+         ke keranjang gabungan. */
+      if (!isMenuId(id)) continue;
+      var storedQty = stored[id] || 0, lastQty = lastSavedCart[id] || 0, localQty = cart[id] || 0;
+      var q = (storedQty !== lastQty) ? Math.max(storedQty, localQty) : localQty;
+      if (q > 0) merged[id] = Math.min(99, q);
+    }
+    for (id in cart) delete cart[id];
+    for (id in merged) cart[id] = merged[id];
     try { localStorage.setItem('nia-cart', JSON.stringify(cart)); } catch (e) {}
+    lastSavedCart = {};
+    for (id in cart) lastSavedCart[id] = cart[id];
+  }
+  /* R3-37: sinkronisasi keranjang antar-tab — perubahan di tab lain
+     (event storage, hanya diterima tab yang TIDAK menulis) dimuat ulang
+     dari storage dan di-render. Voucher ikut disinkronkan. */
+  function reloadCartFromStorage() {
+    var stored = readStoredCart();
+    var id;
+    for (id in cart) delete cart[id];
+    for (id in stored) cart[id] = stored[id];
+    lastSavedCart = {};
+    for (id in cart) lastSavedCart[id] = cart[id];
+    renderCart();
+  }
+  function reloadVoucherFromStorage() {
+    try {
+      var raw = window.localStorage && localStorage.getItem('nia-voucher');
+      if (!raw) {
+        if (appliedVoucher) { appliedVoucher = null; voucherUnverified = false; syncVoucherUI(); renderCart(); renderPay(); }
+        return;
+      }
+      var pv = JSON.parse(raw);
+      if (pv && typeof pv.code === 'string' && pv.code &&
+          Number(pv.discountPct) >= 5 && Number(pv.discountPct) <= 50) {
+        appliedVoucher = { code: pv.code.toUpperCase(), discountPct: Math.floor(Number(pv.discountPct)) };
+        voucherUnverified = false;
+      } else {
+        appliedVoucher = null; voucherUnverified = false;
+      }
+    } catch (e) { appliedVoucher = null; voucherUnverified = false; }
+    syncVoucherUI(); renderCart(); renderPay();
+  }
+  /* C8 (ronde 5): sesi member ikut tersinkron antar-tab — logout di
+     tab lain (token 'nia-session' dihapus / 'nia-account' berubah)
+     harus memperbarui badge member di tab ini tanpa reload. Fungsi
+     ini hanya membaca ulang storage dan menerapkan ulang UI member
+     (renderCartTier + showLoggedIn); token TIDAK divalidasi ulang di
+     sini — pesanan tetap membaca token dari storage per pesanan. */
+  function reloadSessionFromStorage() {
+    var t = null;
+    try { t = window.localStorage && localStorage.getItem(SESSION_KEY); } catch (e) { t = null; }
+    if (!t) {
+      /* Sesi dihapus di tab lain — bersihkan akun sesi di tab ini. */
+      if (typeof currentAccount !== 'undefined' && currentAccount && currentAccount.viaSession) saveAccount(null);
+      else renderCartTier();
+      showLoggedIn();
+      return;
+    }
+    /* Sesi masih/baru ada — akun tersimpan ikut dibaca ulang. */
+    try {
+      var raw = window.localStorage && localStorage.getItem('nia-account');
+      if (raw) {
+        var pa = JSON.parse(raw);
+        if (pa && pa.wa) currentAccount = pa;
+      }
+    } catch (e) {}
+    renderCartTier();
+    showLoggedIn();
+  }
+  if (typeof window !== 'undefined' && window.addEventListener) {
+    window.addEventListener('storage', function (e) {
+      if (!e) return;
+      if (e.key === 'nia-cart') reloadCartFromStorage();
+      else if (e.key === 'nia-voucher') reloadVoucherFromStorage();
+      else if (e.key === 'nia-last-order') reloadOrderIdFromStorage();
+      else if (e.key === 'nia-session' || e.key === 'nia-account') reloadSessionFromStorage();
+    });
   }
 
   /* ---- DOM ---- */
@@ -183,10 +366,15 @@
      Kode ditampilkan di tampilan bukti, disimpan di HP ini, dan ikut
      tertulis di pesan WhatsApp. Tanpa server, pelacakan menjelaskan
      dengan jujur bahwa ia butuh server demo. */
+  /* C7 (ronde 4): kode pesanan HARUS cocok pola server
+     (NIA-<base36>-<3 digit>); sampah seperti '{"id":"NIA-X"}' dibuang,
+     jangan ditampilkan mentah sebagai kode pesanan. */
+  function isValidOrderId(id) { return typeof id === 'string' && /^NIA-[A-Z0-9-]+$/.test(id); }
   var lastOrderId = null;
   try {
     var savedOrder = window.localStorage && localStorage.getItem('nia-last-order');
-    if (savedOrder) lastOrderId = String(savedOrder);
+    if (savedOrder && isValidOrderId(String(savedOrder))) lastOrderId = String(savedOrder);
+    else if (savedOrder) { try { localStorage.removeItem('nia-last-order'); } catch (e2) {} }
   } catch (e) {}
   function renderOrderCode() {
     var line = $('orderCodeLine');
@@ -197,16 +385,32 @@
     }
   }
   function setOrderId(id) {
+    /* C7: tolak kode yang tidak cocok pola — jangan simpan/tampilkan. */
+    if (id && !isValidOrderId(id)) id = null;
     lastOrderId = id || null;
+    priceChangedTotal = null; // R2-06: pesanan berhasil — peringatan harga tidak berlaku lagi
     try {
       if (lastOrderId) localStorage.setItem('nia-last-order', lastOrderId);
+      else localStorage.removeItem('nia-last-order');
     } catch (e) {}
     renderOrderCode();
     updateProofLink();
     // Checkout selesai: voucher sudah dipakai pesanan ini (pemakaian
     // berkurang di server saat pesanan dibuat), jadi jangan ikut ke
     // pesanan berikutnya.
-    if (id) cancelVoucher();
+    if (id) { cancelVoucher(); clearCheckoutDraft(); } // C5: pesanan tercatat — draf selesai
+  }
+  /* C7 (ronde 4): sinkronisasi kode pesanan antar-tab — tab lain yang
+     menyelesaikan pesanan tidak menimpa diam-diam: tab ini ikut
+     memakai kode terbaru (yang valid), dan kolom lacak diperbarui. */
+  function reloadOrderIdFromStorage() {
+    try {
+      var raw = window.localStorage && localStorage.getItem('nia-last-order');
+      lastOrderId = (raw && isValidOrderId(String(raw))) ? String(raw) : null;
+    } catch (e) { lastOrderId = null; }
+    renderOrderCode();
+    var ti = $('trackInput');
+    if (ti && lastOrderId) ti.value = lastOrderId;
   }
   function statusLabel(s) {
     return s === 'diterima' ? 'Diterima'
@@ -226,10 +430,19 @@
       var d = null;
       if (o.fulfilDate) {
         var m = String(o.fulfilDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
-        if (m) d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+        /* R3-52: server mengirim fulfilDate sebagai DD/MM/YYYY
+           (todayKeyJakarta) — terima format itu juga. */
+        var m2 = !m && String(o.fulfilDate).match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+        if (m2) m = [m2[0], m2[3], m2[2], m2[1]];
+        /* fulfilDate adalah tanggal kalender WIB — jangan dibangun
+           sebagai tengah malam lokal: di perangkat timur WIB (WITA/WIT)
+           tengah malam lokal = sore WIB sehari sebelumnya, sehingga
+           format WIB menampilkan tanggal yang salah. Tengah hari UTC
+           (= 19:00 WIB) menjaga tanggal kalendernya di semua zona. */
+        if (m) d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 12));
       }
       if (!d && o.createdAt) d = new Date(new Date(o.createdAt).getTime() + 24 * 3600 * 1000);
-      return 'Besok' + (d ? ', ' + d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+      return 'Besok' + (d ? ', ' + d.toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric' }) : '');
     }
     return 'Hari ini';
   }
@@ -240,7 +453,13 @@
      menampilkan garis waktu. */
   function renderTrackSteps(o) {
     var stepsEl = $('trackSteps');
-    var order5 = ['diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'];
+    /* C10: langkah akhir mengikuti cara terima pesanan — Ambil Sendiri
+       berhenti di "Siap Diambil", Diantar lanjut ke "Siap Diantar".
+       Tanpa info delivery (pesanan lama), pakai 5 langkah seperti dulu. */
+    var isPickup = !!(o.delivery && o.delivery.method === 'ambil');
+    var order5 = isPickup
+      ? ['diterima', 'diproses', 'packing', 'siap-diambil']
+      : ['diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'];
     var labels = { 'diterima': 'Diterima', 'diproses': 'Diproses', 'packing': 'Packing', 'siap-diambil': 'Siap Diambil', 'siap-diantar': 'Siap Diantar' };
     var curIdx = order5.indexOf(o.status);
     if (curIdx === -1) { stepsEl.hidden = true; stepsEl.innerHTML = ''; return; }
@@ -252,21 +471,42 @@
   }
   /* Pesanan yang sedang dilacak (untuk tombol "Beli Lagi"). */
   var trackedOrder = null;
-  function trackOrder(code) {
+  /* R2-22 (sisi toko): 4 digit terakhir WA yang diketik pelanggan saat
+     melacak — dikirim lagi bersama ulasan sebagai bukti kepemilikan
+     pesanan (server membandingkan dengan WA pesanan). */
+  var trackedWaLast4 = '';
+  /* R2-28: id pesanan yang sudah dipakai "Beli Lagi" — klik kedua
+     untuk pesanan yang sama tidak menambah lagi. Direset tiap kali
+     pesanan lain berhasil dilacak. */
+  var lastReorderOrderId = null;
+  /* B2 (sisi toko): lacak pesanan mengirim verifikasi — 4 digit terakhir
+     nomor WA sebagai query ?waLast4=XXXX. Server mengembalikan 403 bila
+     tidak cocok; pesan errornya ditampilkan jelas di bawah (catch). */
+  function trackOrder(code, waLast4) {
     var msg = $('trackMsg'), result = $('trackResult');
     msg.hidden = true; result.hidden = true;
     var ptsLine = $('trackPoints');
     if (ptsLine) ptsLine.hidden = true;
     var tierLine = $('trackTier');
     if (tierLine) tierLine.hidden = true;
+    if (waLast4 == null) {
+      var waEl = $('trackWaLast4');
+      waLast4 = waEl ? (waEl.value || '').trim() : '';
+    }
+    if (!/^\d{4}$/.test(String(waLast4 || ''))) {
+      msg.textContent = 'Isi 4 digit terakhir nomor WA kamu (4 angka) untuk verifikasi.';
+      msg.hidden = false;
+      return Promise.resolve(null);
+    }
     if (typeof fetch !== 'function') {
       msg.textContent = 'Pelacakan butuh server demo — bagian ini hanya jalan saat toko dibuka lewat link demo, bukan situs statis.';
       msg.hidden = false;
       return Promise.resolve(null);
     }
-    return fetch('/api/order/' + encodeURIComponent(code))
+    return fetch('/api/order/' + encodeURIComponent(code) + '?waLast4=' + encodeURIComponent(waLast4))
       .then(function (r) {
         if (r.status === 404) throw new Error('not-found');
+        if (r.status === 403) throw new Error('forbidden');
         if (!r.ok) throw new Error('http-' + r.status);
         return r.json();
       })
@@ -278,7 +518,7 @@
         pill.className = 'track-pill ' + o.status;
         $('trackItems').textContent = o.items.map(function (it) { return it.qty + ' × ' + it.name; }).join(', ');
         $('trackTotal').textContent = 'Total: ' + fmt(o.total);
-        $('trackTime').textContent = 'Dipesan: ' + new Date(o.createdAt).toLocaleString('id-ID')
+        $('trackTime').textContent = 'Dipesan: ' + new Date(o.createdAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' })
           + (o.fulfilLabel ? ' · Untuk: ' + o.fulfilLabel : '');
         var fulfilEl = $('trackFulfil');
         if (fulfilEl) {
@@ -300,7 +540,10 @@
           done.hidden = !(o.status === 'diterima' && o.reviewed);
         }
         trackedOrder = o;
+        trackedWaLast4 = String(waLast4 || '');
+        lastReorderOrderId = null; /* R2-28: pesanan baru boleh "Beli Lagi" sekali */
         $('reorderBtn').hidden = false;
+        $('reorderBtn').disabled = false;
         $('reorderMsg').hidden = true;
         result.hidden = false;
         // Saldo poin pelanggan (dari nomor WA pesanan yang dilacak).
@@ -310,10 +553,13 @@
       })
       .catch(function (e) {
         trackedOrder = null;
+        trackedWaLast4 = '';
         $('reorderBtn').hidden = true;
         $('reorderMsg').hidden = true;
-        if (e && e.message === 'not-found') {
-          msg.textContent = 'Kode tidak ditemukan, periksa lagi.';
+        /* R3 (UI silang e): pesan netral yang sama untuk 404 maupun 403 —
+           server kini mengembalikan 404 untuk keduanya. */
+        if (e && (e.message === 'not-found' || e.message === 'forbidden')) {
+          msg.textContent = 'Kode tidak ditemukan atau verifikasi gagal. Periksa lagi.';
         } else {
           msg.textContent = 'Pelacakan butuh server demo — bagian ini hanya jalan saat toko dibuka lewat link demo, bukan situs statis.';
         }
@@ -340,7 +586,10 @@
     var t = String(acct.tier);
     if (['Bronze', 'Silver', 'Gold'].indexOf(t) === -1) return null;
     var pts = Math.floor(Number(acct.points)) || 0;
-    var disc = acct.tierDiscountPct != null ? Math.floor(Number(acct.tierDiscountPct)) : (t === 'Silver' ? 5 : (t === 'Gold' ? 10 : 0));
+    /* R3-53: clamp diskon tier 0..50 — nilai localStorage yang dirusak
+       (mis. 9999%) tidak boleh membuat total layar negatif. */
+    var rawDisc = acct.tierDiscountPct != null ? Math.floor(Number(acct.tierDiscountPct)) : (t === 'Silver' ? 5 : (t === 'Gold' ? 10 : 0));
+    var disc = Number.isFinite(rawDisc) ? Math.max(0, Math.min(50, rawDisc)) : (t === 'Silver' ? 5 : (t === 'Gold' ? 10 : 0));
     var next = TIER_NEXT[t];
     var toNext = acct.pointsToNextTier != null ? Math.floor(Number(acct.pointsToNextTier)) : (next ? Math.max(0, next.need - pts) : 0);
     return { tier: t, discountPct: disc, points: pts, pointsToNextTier: toNext, nextTier: next ? next.next : null, nextNeed: next ? next.need : null };
@@ -444,6 +693,10 @@
       else localStorage.removeItem('nia-account');
     } catch (e) {}
     renderCartTier();
+    /* B10: akun (dan tier-nya) bisa tiba belakangan (restoreSession) —
+       render ulang keranjang supaya estimasi diskon tier langsung
+       muncul di Rincian begitu akun dikenal. */
+    renderCart();
   }
   function renderCartTier() { renderTierInto($('cartTier'), currentAccount); renderMemberCard(); renderMemberPill(); }
   /* ---- sesi login member (Gelombang C) ----
@@ -520,6 +773,17 @@
         return null;
       });
   }
+  /* R3 (UI silang d): POST /api/order menjawab 401 = sesi member habis
+     di tengah checkout (server tidak lagi fallback ke tamu diam-diam).
+     Hapus sesi tersimpan + badge, beri tahu pelanggan, dan JANGAN kirim
+     ulang otomatis — pesanan tetap bisa dilanjutkan sebagai tamu lewat
+     klik "Saya Sudah Transfer" berikutnya (hook tidak me-retry). */
+  function handleOrderSessionExpired() {
+    setSessionToken(null);
+    if (currentAccount && currentAccount.viaSession) saveAccount(null);
+    showLoggedIn();
+    toast('Sesi member habis — silakan login lagi. Pesanan tetap bisa dilanjutkan sebagai tamu.');
+  }
   function logoutAccount() {
     var t = getSessionToken();
     if (t && typeof fetch === 'function') {
@@ -566,6 +830,12 @@
     if (!(passEl.value || '').trim()) { flagEmpty(passEl); return; }
     clearFlag(passEl);
     if (typeof fetch !== 'function') { authMsg('Masuk butuh server demo.'); return; }
+    /* C4 (ronde 4): dobel-submit — nonaktifkan tombol selama fetch
+       (pola subForm/R2-40); klik kedua saat fetch berjalan diabaikan,
+       jadi tidak ada POST ke-2 yang 409 dan menimpa pesan sukses. */
+    var loginBtn = $('loginBtn');
+    if (loginBtn && loginBtn.disabled) return;
+    if (loginBtn) loginBtn.disabled = true;
     fetch('/api/account/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -573,6 +843,7 @@
     })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (x) {
+        if (loginBtn) loginBtn.disabled = false;
         if (x.status >= 400 || !x.d || !x.d.token) {
           authMsg(authError(x, 'Email atau password salah.'));
           return;
@@ -581,7 +852,7 @@
         applySessionLogin(x.d);
         toast('Selamat datang kembali, ' + ((x.d.account && x.d.account.name) || ''));
       })
-      .catch(function () { authMsg('Masuk butuh server demo.'); });
+      .catch(function () { if (loginBtn) loginBtn.disabled = false; authMsg('Masuk butuh server demo.'); });
   });
   /* Daftar: nama + email + password + WA -> akun + token sesi. */
   $('registerForm').addEventListener('submit', function (e) {
@@ -596,6 +867,11 @@
     clearFlag(passEl);
     if (!requireWa(waEl)) return;
     if (typeof fetch !== 'function') { authMsg('Daftar butuh server demo.'); return; }
+    /* C4 (ronde 4): dobel-submit — nonaktifkan tombol selama fetch
+       (pola subForm/R2-40). */
+    var registerBtn = $('registerBtn');
+    if (registerBtn && registerBtn.disabled) return;
+    if (registerBtn) registerBtn.disabled = true;
     fetch('/api/account/register', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -606,6 +882,7 @@
     })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (x) {
+        if (registerBtn) registerBtn.disabled = false;
         if (x.status >= 400 || !x.d || !x.d.token) {
           authMsg(authError(x, 'Pendaftaran gagal.'));
           return;
@@ -614,7 +891,7 @@
         applySessionLogin(x.d);
         toast('Akun member dibuat — selamat datang, ' + ((x.d.account && x.d.account.name) || '') + '!');
       })
-      .catch(function () { authMsg('Daftar butuh server demo.'); });
+      .catch(function () { if (registerBtn) registerBtn.disabled = false; authMsg('Daftar butuh server demo.'); });
   });
   /* Akun lama (WA saja) menambah email + password. */
   $('legacyForm').addEventListener('submit', function (e) {
@@ -629,6 +906,11 @@
     if ((passEl.value || '').length < 6) { flagEmpty(passEl); return; }
     clearFlag(passEl);
     if (typeof fetch !== 'function') { authMsg('Fitur ini butuh server demo.'); return; }
+    /* C4 (ronde 4): dobel-submit — nonaktifkan tombol selama fetch
+       (pola subForm/R2-40). */
+    var legacyBtn = $('legacyBtn');
+    if (legacyBtn && legacyBtn.disabled) return;
+    if (legacyBtn) legacyBtn.disabled = true;
     fetch('/api/account/set-password', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -639,6 +921,7 @@
     })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (x) {
+        if (legacyBtn) legacyBtn.disabled = false;
         if (x.status >= 400 || !x.d || !x.d.token) {
           authMsg(authError(x, 'Akun tidak ditemukan. Periksa nama dan nomor WhatsApp.'));
           return;
@@ -647,7 +930,7 @@
         applySessionLogin(x.d);
         toast('Password berhasil dibuat — kamu sudah masuk.');
       })
-      .catch(function () { authMsg('Fitur ini butuh server demo.'); });
+      .catch(function () { if (legacyBtn) legacyBtn.disabled = false; authMsg('Fitur ini butuh server demo.'); });
   });
   $('logoutBtn').addEventListener('click', logoutAccount);
   ['accLoginEmail', 'accLoginPass', 'accRegName', 'accRegEmail', 'accRegPass', 'accRegWa',
@@ -659,7 +942,13 @@
     var line = $('trackPoints');
     if (line) line.hidden = true;
     if (!wa || typeof fetch !== 'function') return Promise.resolve(null);
-    return fetch('/api/account/' + encodeURIComponent(String(wa)))
+    // R2-12: GET /api/account/<wa> terkunci sesi pemilik akun — kirim
+    // token bila ada; tanpa token (tamu) server menjawab 401 dan baris
+    // poin disembunyikan (catch di bawah).
+    var acctHeaders = {};
+    var acctToken = (typeof getSessionToken === 'function') ? getSessionToken() : null;
+    if (acctToken) acctHeaders.Authorization = 'Bearer ' + acctToken;
+    return fetch('/api/account/' + encodeURIComponent(String(wa)), { headers: acctHeaders })
       .then(function (r) { if (!r.ok) throw new Error('akun-' + r.status); return r.json(); })
       .then(function (d) {
         var acct = (d && d.account) || d || {};
@@ -713,9 +1002,17 @@
       msg.hidden = false;
       return;
     }
+    // R2-11: POST /api/account terkunci sesi pemilik akun — tamu tanpa
+    // login diarahkan masuk dulu (server akan menolak tanpa token).
+    var cekToken = (typeof getSessionToken === 'function') ? getSessionToken() : null;
+    if (!cekToken) {
+      msg.textContent = 'Masuk dulu dengan akun member untuk cek poin.';
+      msg.hidden = false;
+      return;
+    }
     fetch('/api/account', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cekToken },
       body: JSON.stringify({ name: ($('accName').value || '').trim(), wa: normalizeWa($('accWa').value) })
     })
       .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
@@ -754,18 +1051,21 @@
   $('accWa').addEventListener('input', function () { clearFlag($('accWa')); });
   /* ---- langganan mingguan (UI toko; endpoint menyusul di gelombang 2) ----
      Section disembunyikan sejak awal; hanya ditampilkan bila
-     GET /api/subscriptions berhasil saat load. Tanpa server, form tidak
-     pernah terlihat — tidak ada janji yang tidak bisa ditepati. */
+     GET /api/public/subscriptions berhasil saat load (B12: endpoint
+     publik baru — GET /api/subscriptions privat terkunci PIN dashboard
+     sehingga selalu 401 dari toko). Tanpa server, form tidak pernah
+     terlihat — tidak ada janji yang tidak bisa ditepati. */
   function probeSubscriptions() {
     var sec = $('langganan');
     if (!sec || typeof fetch !== 'function') return Promise.resolve(false);
-    return fetch('/api/subscriptions')
+    return fetch('/api/public/subscriptions')
       .then(function (r) { if (!r.ok) throw new Error('sub-' + r.status); sec.hidden = false; return true; })
       .catch(function () { sec.hidden = true; return false; });
   }
   $('subForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var msg = $('subMsg');
+    var submitBtn = $('subSubmitBtn');
     msg.hidden = true;
     msg.style.color = '';
     if (!requireName($('subName'))) return;
@@ -778,6 +1078,9 @@
       msg.hidden = false;
       return;
     }
+    /* R2-40: tombol dinonaktifkan selama submit supaya dobel-submit
+       tidak membuat langganan ganda; diaktifkan lagi bila gagal. */
+    if (submitBtn) submitBtn.disabled = true;
     fetch('/api/subscriptions', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -791,6 +1094,7 @@
         if (x.status >= 400) {
           msg.textContent = (x.d && x.d.error) || 'Langganan gagal dicatat.';
           msg.hidden = false;
+          if (submitBtn) submitBtn.disabled = false;
           return;
         }
         msg.style.color = 'var(--green-dark)';
@@ -800,6 +1104,7 @@
       .catch(function () {
         msg.textContent = 'Langganan butuh server demo.';
         msg.hidden = false;
+        if (submitBtn) submitBtn.disabled = false;
       });
   });
   $('subName').addEventListener('input', function () { clearFlag($('subName')); });
@@ -820,15 +1125,29 @@
      dilewati dan disebutkan di pesan — bukan diam-diam hilang. */
   function reorderFromTracked() {
     if (!trackedOrder || !Array.isArray(trackedOrder.items)) return;
+    /* R2-28: klik kedua untuk pesanan yang sama tidak menambah lagi —
+       tombol dinonaktifkan + dijaga id pesanan (klik sintetis pada
+       tombol nonaktif pun tidak lolos). */
+    if (lastReorderOrderId === trackedOrder.id) return;
     var added = [], skipped = [];
     trackedOrder.items.forEach(function (it) {
-      var m = MENU[it.id];
+      /* C3: id dari pesanan yang dilacak juga dicek hasOwnProperty —
+         "constructor" bukan kue. */
+      var m = isMenuId(it.id) ? MENU[it.id] : null;
       if (!m) { skipped.push(it.name || it.id); return; }
       var s = stockOf(it.id);
       if (s != null && s <= 0) { skipped.push(m.name + ' (stok habis)'); return; }
       var qty = Math.min(Math.max(1, Math.floor(Number(it.qty)) || 1), s == null ? 99 : s);
-      cart[it.id] = Math.min(99, (cart[it.id] || 0) + qty);
-      added.push(m.name + ' ×' + qty);
+      /* C9: total keranjang ikut di-clamp ke stok seperti setQty() —
+         keranjang yang sudah berisi 5 (stok 5) + "Beli Lagi" 5 tidak
+         boleh jadi 10. */
+      var before = cart[it.id] || 0;
+      var total = Math.min(99, before + qty);
+      if (s != null) total = Math.min(total, s);
+      var add = total - before;
+      if (add <= 0) { skipped.push(m.name + ' (sudah sampai batas stok)'); return; }
+      cart[it.id] = total;
+      added.push(m.name + ' ×' + add);
     });
     save(); renderCart();
     var msg = $('reorderMsg');
@@ -839,6 +1158,9 @@
       msg.hidden = true;
     }
     if (!added.length) { toast('Tidak ada yang bisa dibeli lagi'); return; }
+    lastReorderOrderId = trackedOrder.id;
+    var rb = $('reorderBtn');
+    if (rb) rb.disabled = true;
     toast('Ditambahkan ke keranjang: ' + added.join(', '));
     openDrawer();
   }
@@ -856,10 +1178,12 @@
   }
 
   /* ---- notifikasi "baru saja dipesan" (bukti sosial) ----
-     Dari pesanan ASLI via GET /api/orders (nama depan + zona antar +
-     nama kue). Tanpa server / tanpa pesanan: tidak ada toast sama sekali
-     — tidak ada pesanan karangan. Muncul 6 detik, hilang, jeda ~25 detik
-     ke pesanan berikutnya; tiap pesanan tampil maks 1x per halaman. */
+     Dari pesanan ASLI via GET /api/public/toasts (endpoint publik khusus:
+     nama depan + nama kue saja — B12; endpoint owner /api/orders
+     terkunci PIN dashboard sehingga selalu 401 dari toko). Tanpa
+     server / tanpa pesanan: tidak ada toast sama sekali — tidak ada
+     pesanan karangan. Muncul 6 detik, hilang, jeda ~25 detik ke
+     pesanan berikutnya; tiap pesanan tampil maks 1x per halaman. */
   var orderToastQueue = [];
   var orderToastTimers = [];
   var orderToastStopped = false;
@@ -883,15 +1207,25 @@
   }
   function fetchOrderToasts() {
     if (typeof fetch !== 'function') return Promise.resolve([]);
-    return fetch('/api/orders')
-      .then(function (r) { if (!r.ok) throw new Error('order-' + r.status); return r.json(); })
+    /* B12: endpoint publik baru GET /api/public/toasts ->
+       {toasts: [{name: nama depan, item: nama kue}]}. Bentuk lama
+       {orders: [...]} masih diterima sebagai fallback selama masa
+       transisi (bila server belum diperbarui). */
+    return fetch('/api/public/toasts')
+      .then(function (r) { if (!r.ok) throw new Error('toast-' + r.status); return r.json(); })
       .then(function (d) {
-        var list = (d && d.orders) || (Array.isArray(d) ? d : []);
+        var list = (d && d.toasts) || (d && d.orders) || (Array.isArray(d) ? d : []);
         var texts = list
           .filter(function (o) { return o && o.status !== 'ditolak'; })
           .sort(function (a, b) { return new Date(b.createdAt || 0) - new Date(a.createdAt || 0); })
           .slice(0, 5)
-          .map(orderToastText)
+          .map(function (o) {
+            if (o && o.name && o.item) {
+              var first = String(o.name).trim().split(/\s+/)[0] || 'Pelanggan';
+              return first + ' baru saja memesan ' + o.item;
+            }
+            return orderToastText(o);
+          })
           .filter(function (t) { return !!t; });
         orderToastQueue = texts;
         if (texts.length) scheduleOrderToast(3000);
@@ -937,7 +1271,7 @@
     cartCountEl.textContent = n;
     cartCountEl.hidden = n === 0;
     stickyCountEl.textContent = n;
-    var ids = Object.keys(cart).filter(function (id) { return cart[id] > 0; });
+    var ids = Object.keys(cart).filter(function (id) { return isMenuId(id) && cart[id] > 0; });
     cartEmptyEl.style.display = ids.length ? 'none' : '';
     $('cartItemsTitle').hidden = ids.length === 0;
     cartFooterEl.hidden = ids.length === 0;
@@ -961,10 +1295,16 @@
     cartItemsEl.innerHTML = html;
     var ct = cartTotals();
     $('cartSubtotal').textContent = fmt(ct.subtotal);
-    $('cartVoucherRow').hidden = !appliedVoucher;
-    if (appliedVoucher) {
+    /* B10: baris diskon hanya menampilkan yang MENANG (voucher vs tier). */
+    $('cartVoucherRow').hidden = !(appliedVoucher && !ct.tierWins);
+    if (appliedVoucher && !ct.tierWins) {
       $('cartVoucherRowCode').textContent = '(' + appliedVoucher.code + ')';
       $('cartVoucherDisc').textContent = '−' + fmt(ct.voucherDiscount);
+    }
+    $('cartTierRow').hidden = !ct.tierWins;
+    if (ct.tierWins) {
+      $('cartTierRowName').textContent = '(' + ct.tierName + ' ' + ct.tierPct + '%)';
+      $('cartTierDisc').textContent = '−' + fmt(ct.tierDiscount);
     }
     /* Estimator ongkir di laci: fee + total langsung berubah begitu
        zona/metode dipilih — sebelum checkout. */
@@ -990,6 +1330,11 @@
      Dengan server, stok 0 = kartu "Habis" dan tombolnya nonaktif,
      semua stok 0 = checkout diblokir sampai pemilik merestok. */
   var stockMap = null; // null = stok belum diketahui / tanpa server
+  /* C6 (ronde 4): serverReachable = ada fetch yang PERNAH berhasil
+     (membedakan situs statis tanpa server — checkout WA tetap jalan —
+     dari server yang MATI di tengah checkout); serverLost = server
+     yang dulu terjangkau kini tidak menjawab. */
+  var serverReachable = false, serverLost = false;
   function fetchStock() {
     if (typeof fetch !== 'function') { stockMap = null; return Promise.resolve(null); }
     return fetch('/api/stock')
@@ -998,13 +1343,27 @@
         var map = {};
         (d.stock || []).forEach(function (it) { map[it.id] = it.stock; });
         stockMap = map;
+        serverReachable = true;
+        /* C6: server kembali menjawab — buka lagi blokir checkout. */
+        if (serverLost) { serverLost = false; applyServerLostState(); }
+        var warn = $('serverWarn');
+        if (warn) warn.hidden = true;
         applyStock();
         return stockMap;
       })
       .catch(function () {
-        // Server tidak ada / mati: kembali ke perilaku tanpa server
-        // (semua tersedia, tanpa badge, checkout jalan seperti biasa).
+        // Selidikan (13): server tidak ada / mati — JANGAN jalan
+        // diam-diam seperti tanpa server. Tampilkan peringatan bahwa
+        // stok tidak bisa dicek dan pesanan mungkin tidak tercatat
+        // (pesanan tetap bisa dikirim lewat WhatsApp).
         stockMap = null;
+        /* C6: server yang dulu terjangkau kini mati di tengah sesi —
+           tandai hilang supaya checkout diblokir (bukan diam-diam
+           membiarkan pelanggan transfer harga basi). Situs statis
+           yang tidak pernah terjangkau server tidak kena blokir ini. */
+        if (serverReachable && !serverLost) { serverLost = true; applyServerLostState(); }
+        var warn = $('serverWarn');
+        if (warn) warn.hidden = false;
         applyStock();
         return null;
       });
@@ -1097,11 +1456,12 @@
       .then(function (d) {
         var map = (d && d.prices) || {};
         var changed = false;
+        serverReachable = true; // C6: ada fetch yang pernah berhasil
         Object.keys(MENU).forEach(function (id) {
           var p = Math.floor(Number(map[id]));
           if (Number.isInteger(p) && p > 0 && p !== MENU[id].price) { MENU[id].price = p; changed = true; }
         });
-        if (changed) applyPromo();
+        if (changed) { refreshQuickOrderOptions(); applyPromo(); }
         return map;
       })
       .catch(function () { return null; });
@@ -1118,6 +1478,7 @@
       .then(function (r) { if (!r.ok) throw new Error('promo-' + r.status); return r.json(); })
       .then(function (d) {
         activePromo = d.active || null;
+        serverReachable = true; // C6: ada fetch yang pernah berhasil
         applyPromo();
         return activePromo;
       })
@@ -1313,6 +1674,11 @@
      keranjang) — tetap aktif sampai checkout selesai (pesanan dibuat)
      atau dibatalkan, walau halaman di-refresh. */
   var appliedVoucher = null; // {code, discountPct} atau null
+  /* R3-13/R3-46: true bila voucher tersimpan BELUM terverifikasi karena
+     cek ke server gagal (jaringan/429/offline) — diskonnya TIDAK
+     dihitung sampai cek berhasil. Voucher tetap tersimpan di
+     localStorage supaya bisa dicek ulang saat load berikutnya. */
+  var voucherUnverified = false;
   try {
     var savedVoucher = window.localStorage && localStorage.getItem('nia-voucher');
     if (savedVoucher) {
@@ -1336,16 +1702,23 @@
     var d = new Date(Date.now() + 24 * 3600 * 1000);
     return 'Besok, ' + d.toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric' });
   }
-  /* Total akhir = subtotal (harga promo) - diskon voucher + ongkir.
+  /* Total akhir = subtotal (harga promo) - diskon yang dipakai + ongkir.
      Server menghitung ulang totalnya sendiri — ini hanya tampilan.
-     ATURAN GRATIS ONGKIR (Perbaikan 1, gelombang A): method=antar DAN
-     subtotal (harga promo, SEBELUM voucher — sama seperti progress bar)
-     >= freeShipThreshold dari shop-settings (fallback Rp50.000 bila
-     fetch gagal) -> fee Rp0, freeShipping=true. Di bawah ambang ->
-     fee zona normal. Ambil Sendiri tetap Rp0. */
+     B10: diskon tier member ikut dihitung di sini sebagai ESTIMASI
+     (dari tier akun yang dikenal toko — currentAccount) supaya total di
+     layar sama dengan total server. Aturan SAMA seperti server: diskon
+     tier = discountPct x subtotal; voucher + tier TIDAK digabung —
+     yang dipakai hanya yang LEBIH BESAR (nominal rupiah). Tanpa akun
+     (tamu / Bronze 0%): tierDiscount 0, perilaku lama tidak berubah. */
   function totals() {
     var subtotal = cartTotal(cart);
     var voucherDiscount = appliedVoucher ? Math.round(subtotal * appliedVoucher.discountPct / 100) : 0;
+    var ti = memberTierInfo(currentAccount);
+    var tierPct = ti ? ti.discountPct : 0;
+    var tierName = ti ? ti.tier : null;
+    var tierDiscount = tierPct > 0 ? Math.round(subtotal * tierPct / 100) : 0;
+    var tierWins = tierDiscount > voucherDiscount;
+    var appliedDiscount = tierWins ? tierDiscount : voucherDiscount;
     var fee = 0, zoneName = '', freeShipping = false;
     if (deliveryChoice.method === 'antar') {
       var z = zonesList.filter(function (x) { return x.id === deliveryChoice.zoneId; })[0];
@@ -1353,7 +1726,7 @@
       if (subtotal >= freeShipThreshold) { freeShipping = true; fee = 0; }
       else if (z) { fee = z.fee; }
     }
-    return { subtotal: subtotal, voucherDiscount: voucherDiscount, deliveryFee: fee, zoneName: zoneName, freeShipping: freeShipping, total: subtotal - voucherDiscount + fee };
+    return { subtotal: subtotal, voucherDiscount: voucherDiscount, tierDiscount: tierDiscount, tierPct: tierPct, tierName: tierName, tierWins: tierWins, appliedDiscount: appliedDiscount, deliveryFee: fee, zoneName: zoneName, freeShipping: freeShipping, total: subtotal - appliedDiscount + fee };
   }
   /* Total keranjang = subtotal (harga promo) − diskon voucher + ongkir.
      SAMA PERSIS dengan totals() di langkah bayar dan dengan hitungan
@@ -1521,6 +1894,9 @@
     var box = $('shipProgress');
     if (!box) return;
     if (cartCount(cart) === 0) { box.hidden = true; return; }
+    /* C11: Ambil Sendiri ongkirnya sudah Rp0 — progress gratis ongkir
+       disembunyikan supaya tidak menyuruh tambah belanja sia-sia. */
+    if (deliveryChoice.method !== 'antar') { box.hidden = true; return; }
     var subtotal = cartTotals().subtotal;
     var text = $('shipProgressText'), fill = $('shipProgressFill');
     if (subtotal >= freeShipThreshold) {
@@ -1555,9 +1931,12 @@
         empty.hidden = revs.length !== 0;
         list.innerHTML = revs.map(function (rv) {
           var stars = '★★★★★'.slice(0, rv.rating) + '☆☆☆☆☆'.slice(0, 5 - rv.rating);
-          var when = new Date(rv.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
-          return '<div class="review-card reveal"><span class="review-stars">' + stars + '</span>'
-            + (rv.photoUrl ? '<img class="review-photo" src="' + escapeHtml(rv.photoUrl) + '" alt="Foto ulasan ' + escapeHtml(rv.nama) + '">' : '')
+          var when = new Date(rv.createdAt).toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric' });
+          return '<div class="review-card"><span class="review-stars">' + stars + '</span>'
+            /* A10: foto ulasan kini terkunci di balik waLast4 (server) —
+               toko publik tidak punya waLast4 pengulas, jadi foto tidak
+               lagi dirender di sini (kalau dirender, <img> akan 401 dan
+               tampil rusak). Rating + komentar + nama tetap tampil. */
             + (rv.comment ? '<p>' + escapeHtml(rv.comment) + '</p>' : '<p><i>Tanpa komentar.</i></p>')
             + '<b>' + escapeHtml(rv.nama) + '</b> <small>· ' + when + '</small></div>';
         }).join('');
@@ -1571,7 +1950,7 @@
   var relatedFor = null;
   function fetchRelated() {
     var strip = $('relatedStrip'), box = $('relatedItems');
-    var ids = Object.keys(cart).filter(function (id) { return cart[id] > 0; });
+    var ids = Object.keys(cart).filter(function (id) { return isMenuId(id) && cart[id] > 0; });
     if (!ids.length || typeof fetch !== 'function') {
       strip.hidden = true; box.innerHTML = ''; relatedFor = null;
       return Promise.resolve(null);
@@ -1593,7 +1972,7 @@
       .catch(function () { strip.hidden = true; box.innerHTML = ''; return null; });
   }
   function refreshRelated() {
-    var ids = Object.keys(cart).filter(function (id) { return cart[id] > 0; });
+    var ids = Object.keys(cart).filter(function (id) { return isMenuId(id) && cart[id] > 0; });
     if (!ids.length) {
       $('relatedStrip').hidden = true; $('relatedItems').innerHTML = ''; relatedFor = null;
       return;
@@ -1708,7 +2087,7 @@
       .then(function (r) { return r.json(); })
       .then(function (d) {
         if (!d.valid) {
-          appliedVoucher = null; saveVoucher();
+          appliedVoucher = null; voucherUnverified = false; saveVoucher();
           syncVoucherUI();
           renderCart(); renderPay();
           /* Pesan error ditampilkan SETELAH render — renderPay memanggil
@@ -1719,6 +2098,7 @@
           return null;
         }
         appliedVoucher = { code: d.code, discountPct: d.discountPct };
+        voucherUnverified = false;
         saveVoucher();
         syncVoucherUI();
         renderCart(); renderPay();
@@ -1731,10 +2111,63 @@
   }
   /* Lepas voucher (tombol "✕ Batalkan" di keranjang). */
   function cancelVoucher() {
-    appliedVoucher = null; saveVoucher();
+    appliedVoucher = null; voucherUnverified = false; saveVoucher();
     $('cartVoucherInput').value = '';
     syncVoucherUI();
     renderCart(); renderPay();
+  }
+  /* B11: voucher tersimpan di localStorage divalidasi ULANG ke server
+     setiap halaman dimuat — voucher yang sudah nonaktif / habis dipakai /
+     kedaluwarsa sejak terakhir dibuka dihapus supaya tidak memberi
+     diskon palsu (dan supaya pesanan tidak ditolak server diam-diam
+     setelah uang ditransfer).
+     R3-13/R3-46: bila validasi GAGAL karena jaringan (fetch reject /
+     429 / respons bukan OK), voucher TIDAK dihitung diskonnya sampai
+     cek berhasil — tampilkan peringatan "Voucher belum terverifikasi"
+     dan jangan hapus voucher dari storage (bisa dicek ulang saat load
+     berikutnya). Voucher yang terverifikasi valid tetap dipakai. */
+  function validateStoredVoucher() {
+    if (!appliedVoucher || typeof fetch !== 'function') return Promise.resolve(appliedVoucher);
+    return fetch('/api/vouchers/check', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code: appliedVoucher.code })
+    })
+      .then(function (r) {
+        if (!r.ok) throw new Error('voucher-check-' + r.status);
+        return r.json();
+      })
+      .then(function (d) {
+        if (!d || !d.valid) {
+          appliedVoucher = null; voucherUnverified = false; saveVoucher();
+          syncVoucherUI();
+          renderCart(); renderPay();
+          return null;
+        }
+        voucherUnverified = false;
+        var pct = Math.floor(Number(d.discountPct));
+        if (pct >= 5 && pct <= 50 && pct !== appliedVoucher.discountPct) {
+          appliedVoucher.discountPct = pct; saveVoucher();
+          renderCart(); renderPay();
+        }
+        return appliedVoucher;
+      })
+      .catch(function () {
+        /* Cek gagal (jaringan/429/offline): JANGAN hitung diskonnya.
+           appliedVoucher dikosongkan di memori saja — storage tetap
+           menyimpan kode supaya load berikutnya bisa memverifikasi
+           ulang; getVoucher() ikut mengembalikan null sehingga hook
+           tidak mengirim kode yang belum terverifikasi. */
+        voucherUnverified = true;
+        appliedVoucher = null;
+        syncVoucherUI();
+        renderCart(); renderPay();
+        /* Pesan dipasang SETELAH render — syncVoucherUI menyembunyikan
+           pesan error, jadi kalau dipasang sebelum render, pesannya
+           langsung hilang (pola yang sama seperti redeemVoucher). */
+        showVoucherError('Voucher belum terverifikasi — diskon tidak diterapkan sampai terverifikasi');
+        return null;
+      });
   }
   /* Sinkronkan tampilan voucher di keranjang dari state: kalau sudah aktif,
      keranjang menampilkan konfirmasi hijau + tombol batalkan (bukan input
@@ -1749,7 +2182,15 @@
         $('cartVoucherCode').textContent = appliedVoucher.code;
         $('cartVoucherPct').textContent = appliedVoucher.discountPct;
       }
-      $('cartVoucherError').hidden = true;
+      /* R3-13: bila voucher belum terverifikasi, peringatan JANGAN
+         disembunyikan render berikutnya (renderPay memanggil fungsi
+         ini) — tampilkan terus sampai cek berhasil. */
+      if (typeof voucherUnverified !== 'undefined' && voucherUnverified) {
+        $('cartVoucherError').textContent = 'Voucher belum terverifikasi — diskon tidak diterapkan sampai terverifikasi';
+        $('cartVoucherError').hidden = false;
+      } else {
+        $('cartVoucherError').hidden = true;
+      }
     }
   }
   $('cartRedeemBtn').addEventListener('click', function () {
@@ -1893,7 +2334,9 @@
     fetch('/api/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId: trackedOrderId, rating: reviewRating, comment: $('reviewComment').value, photo: reviewPhotoDataUrl })
+      /* R2-22: kirim 4 digit terakhir WA yang diketik saat melacak —
+         server menolak ulasan bila tidak cocok dengan WA pesanan. */
+      body: JSON.stringify({ orderId: trackedOrderId, rating: reviewRating, comment: $('reviewComment').value, photo: reviewPhotoDataUrl, waLast4: trackedWaLast4 })
     })
       .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (res) {
@@ -1916,7 +2359,10 @@
 
   function addToCart(id) {
     if (shopClosed) return;
-    if (!MENU[id]) return;
+    /* C7 (ronde 5): guard lama `!MENU[id]` lolos untuk kunci prototipe
+       ("constructor" truthy) dan menampilkan toast salah — pakai
+       isMenuId seperti jalur keranjang lainnya (C3 ronde 4). */
+    if (!isMenuId(id)) return;
     var s = stockOf(id);
     if (s != null && s <= 0) { toast('Stok ' + MENU[id].name + ' habis'); return; }
     if (s != null && (cart[id] || 0) + 1 > s) { toast('Stok ' + MENU[id].name + ' tinggal ' + s + ' box'); return; }
@@ -1925,7 +2371,8 @@
     toast(MENU[id].name + ' ditambahkan ke keranjang');
   }
   function setQty(id, qty) {
-    if (!MENU[id]) return;
+    /* C7 (ronde 5): sama seperti addToCart — guard isMenuId. */
+    if (!isMenuId(id)) return;
     if (qty <= 0) delete cart[id];
     else cart[id] = Math.min(maxQty(id), qty);
     save(); renderCart();
@@ -1967,7 +2414,10 @@
     var btn = e.target.closest('[data-share]');
     if (!btn) return;
     var id = btn.getAttribute('data-share');
-    if (!MENU[id]) return;
+    /* C7 (ronde 5, tambahan): guard yang sama — kunci prototipe
+       ("constructor") lolos `MENU[id]` dan menghasilkan teks bagikan
+       berisi "Object"/"RpNaN". */
+    if (!isMenuId(id)) return;
     var text = shareText(id);
     if (navigator.share) {
       navigator.share({ title: 'Kedai Kue Nia', text: text, url: shareUrl() })
@@ -2062,6 +2512,9 @@
     proofDataUrl = dataUrl || null;
     try { window.__niaProof = proofDataUrl ? { dataUrl: proofDataUrl } : null; } catch (e) {}
     if (proofDataUrl) {
+      /* C5: bukti sudah diunggah ulang — sembunyikan pengingat draf. */
+      var dn = $('draftNotice');
+      if (dn) dn.hidden = true;
       proofPreviewImg.src = proofDataUrl;
       proofPreview.hidden = false;
       if (proofDoneImg) proofDoneImg.src = proofDataUrl;
@@ -2149,6 +2602,132 @@
   });
   $('proofChangeBtn').addEventListener('click', function () { proofInput.click(); });
 
+  /* ---- C5 (ronde 4): draf checkout tersimpan di localStorage ----
+     HP tidur / reload di tengah checkout tidak lagi menghapus nama,
+     catatan, pengirim, WA, metode bayar, cara terima, dan pilihan
+     hari. Disimpan tiap kali tautan bukti diperbarui (updateProofLink
+     dipanggil di semua perubahan itu) — tapi HANYA sesudah pemulihan
+     saat load selesai (flag checkoutDraftReady), supaya penyimpanan
+     kosong saat boot tidak menimpa draf lama. Bukti foto TIDAK
+     disimpan (file tidak bisa dipulihkan dari storage + berisi data
+     pribadi + bisa melebihi kuota) — pelanggan diberi tahu jelas
+     lewat #draftNotice bahwa bukti harus diunggah ulang. */
+  var checkoutDraftReady = false;
+  var CHECKOUT_DRAFT_KEY = 'nia-checkout-draft';
+  function saveCheckoutDraft() {
+    if (!checkoutDraftReady) return;
+    try {
+      localStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
+        nama: ($('cartNama').value || ''),
+        catatan: ($('cartNotes').value || ''),
+        pengirim: ($('paySender').value || ''),
+        wa: ($('payWa').value || ''),
+        metode: payMethod,
+        caraTerima: deliveryChoice.method,
+        zoneId: deliveryChoice.zoneId,
+        fulfil: fulfilChoice
+      }));
+    } catch (e) {}
+  }
+  function clearCheckoutDraft() {
+    try { localStorage.removeItem(CHECKOUT_DRAFT_KEY); } catch (e) {}
+    var dn = $('draftNotice');
+    if (dn) dn.hidden = true;
+  }
+  function getCheckoutDraft() {
+    try { return JSON.parse(localStorage.getItem(CHECKOUT_DRAFT_KEY) || 'null'); } catch (e) { return null; }
+  }
+  function restoreCheckoutDraft() {
+    var draft = getCheckoutDraft();
+    checkoutDraftReady = true;
+    if (!draft || typeof draft !== 'object') return false;
+    var hasAny = !!(draft.nama || draft.catatan || draft.pengirim || draft.wa ||
+      (draft.metode && draft.metode !== 'qris') || (draft.caraTerima && draft.caraTerima !== 'ambil') ||
+      draft.fulfil === 'tomorrow');
+    if (!hasAny) return false;
+    if (draft.nama != null) $('cartNama').value = String(draft.nama);
+    if (draft.catatan != null) $('cartNotes').value = String(draft.catatan);
+    syncSenderFromName();
+    if (draft.pengirim != null) $('paySender').value = String(draft.pengirim);
+    if (draft.wa != null) $('payWa').value = String(draft.wa);
+    if (draft.metode === 'dana' || draft.metode === 'qris') {
+      payMethod = draft.metode;
+      document.querySelectorAll('[data-method]').forEach(function (b) {
+        b.classList.toggle('selected', b.getAttribute('data-method') === payMethod);
+      });
+      $('payQris').hidden = payMethod !== 'qris';
+      $('payDana').hidden = payMethod !== 'dana';
+    }
+    if (draft.caraTerima === 'antar' || draft.caraTerima === 'ambil') {
+      deliveryChoice.method = draft.caraTerima;
+      if (draft.zoneId != null) deliveryChoice.zoneId = String(draft.zoneId);
+    }
+    if ((draft.fulfil === 'today' && !isPastCutoff()) || draft.fulfil === 'tomorrow') {
+      fulfilChoice = draft.fulfil;
+      document.querySelectorAll('[data-fulfil]').forEach(function (b) {
+        b.classList.toggle('selected', b.getAttribute('data-fulfil') === fulfilChoice);
+      });
+    }
+    syncDeliveryUI();
+    renderPay();
+    updateProofLink();
+    var dn = $('draftNotice');
+    if (dn) dn.hidden = false;
+    return true;
+  }
+
+  /* ---- C6 (ronde 4): server terputus di tengah checkout ----
+     Bila server pernah terjangkau lalu mati, tombol "Saya Sudah
+     Transfer" DIBLOKIR (bukan diam-diam membiarkan pelanggan transfer
+     harga basi) dan tautan WA ditandai BELUM TERCATAT. Situs statis
+     yang tidak pernah terjangkau server tidak kena blokir ini —
+     checkout WA tetap jalan seperti biasa di sana. */
+  function applyServerLostState() {
+    var b = $('paidBtn');
+    if (b) b.disabled = serverLost;
+    var n = $('serverLostNotice');
+    if (n) n.hidden = !serverLost;
+    /* C3 (ronde 5): tombol "Coba lagi" hanya tampil saat server
+       terputus — di tampilan bayar DAN bukti. */
+    var r1 = $('retryOrderBtn');
+    if (r1) r1.hidden = !serverLost;
+    var r2 = $('retryOrderBtnProof');
+    if (r2) r2.hidden = !serverLost;
+    if (serverLost) updateProofLink();
+  }
+  function markServerLost() {
+    if (!serverReachable) return;
+    if (!serverLost) { serverLost = true; applyServerLostState(); }
+  }
+  function notifyOrderFailed() {
+    /* C3 (ronde 5): teks lama menyuruh menekan "Saya Sudah Transfer"
+       sekali lagi — padahal tombol itu DINONAKTIFKAN saat server
+       terputus. Arahkan ke tombol "Coba lagi" yang memang bisa ditekan. */
+    toast('Pesanan gagal terkirim ke server — belum tercatat. Tekan tombol "Coba lagi" untuk mencoba ulang saat server kembali.');
+  }
+  /* C3 (ronde 5): "Coba lagi" — jalan keluar yang terlihat sesudah
+     server sempat mati. Menjalankan ulang fetchStock() (server yang
+     kembali menjawab membuka lagi blokir checkout lewat
+     applyServerLostState), lalu mengirim ulang pesanan lewat tombol
+     bayar — hook agen memakai kunci idempotency yang SAMA dengan
+     percobaan pertama, jadi retry tidak membuat pesanan ganda. Bila
+     server masih mati, beri tahu dan biarkan tombol tetap tampil. */
+  function retryOrder() {
+    toast('Mencoba lagi menghubungi server toko…');
+    fetchStock().then(function () {
+      if (serverLost) {
+        toast('Server toko masih terputus — coba lagi sebentar.');
+        return;
+      }
+      var b = $('paidBtn');
+      if (b) b.click();
+    });
+  }
+  var _retryBtn = $('retryOrderBtn');
+  if (_retryBtn) _retryBtn.addEventListener('click', retryOrder);
+  var _retryBtnProof = $('retryOrderBtnProof');
+  if (_retryBtnProof) _retryBtnProof.addEventListener('click', retryOrder);
+
   /* lanjut ke pembayaran: keranjang -> pilih QRIS/DANA -> bukti transfer.
      Stok dicek ulang tepat sebelum checkout, karena stok bisa habis
      setelah halaman dimuat. Kalau server tidak ada, fetch gagal
@@ -2171,12 +2750,27 @@
   });
   $('clearCartBtn').addEventListener('click', function () {
     cart = {}; save(); renderCart();
+    clearCheckoutDraft(); // C5: keranjang dikosongkan — draf ikut dihapus
+    resetPaidButton(); // K5: pesanan baru mulai dengan tombol bayar aktif
     proofInput.value = '';
     setProof(null);
     $('paySender').value = '';
     $('payWa').value = '';
     clearFlag($('paySender'));
     clearFlag($('payWa'));
+    /* C13: Kosongkan Keranjang juga mereset metode bayar ke QRIS serta
+       mengosongkan nama pelanggan dan catatan — pesanan berikutnya
+       tidak diam-diam memakai metode/nama pesanan sebelumnya. */
+    payMethod = 'qris';
+    document.querySelectorAll('[data-method]').forEach(function (b) {
+      b.classList.toggle('selected', b.getAttribute('data-method') === 'qris');
+    });
+    $('payQris').hidden = false;
+    $('payDana').hidden = true;
+    $('cartNama').value = '';
+    $('cartNotes').value = '';
+    clearFlag($('cartNama'));
+    updateProofLink();
     cancelVoucher();
     deliveryChoice = { method: 'ambil', zoneId: null };
     clearFulfilError();
@@ -2212,18 +2806,65 @@
   });
   /* "Saya Sudah Transfer": nama pengirim + nomor WA wajib valid dan foto
      bukti wajib ada — ketiganya pakai pola yang sama (goyang + bingkai
-     merah + pesan). Tanpa ketiganya tidak bisa lanjut. */
+     merah + pesan). Tanpa ketiganya tidak bisa lanjut.
+     K5: tombol langsung dinonaktifkan begitu validasi lolos, supaya
+     double-tap / klik ulang (termasuk sesudah tekan "Kembali") tidak
+     mengirim pesanan kedua. Tombol diaktifkan lagi hanya lewat
+     resetPaidButton (pengiriman gagal — boleh coba ulang) atau
+     clearCartAfterPayment / Kosongkan Keranjang (pesanan baru). */
   $('paidBtn').addEventListener('click', function () {
+    /* C6: server terputus — jangan biarkan pelanggan lanjut transfer
+       dengan harga yang tidak bisa dicatat. (Tombol juga disabled,
+       ini jaring pengaman untuk klik programatik.) */
+    if (serverLost) { toast('Server toko terputus — pesanan tidak bisa dicatat. Jangan transfer dulu; tekan tombol "Coba lagi" saat server kembali.'); return; }
+    /* R3 (UI silang c): JANGAN reset priceChangedTotal di sini — total
+       baru server harus bertahan sampai hook mengirim ulang (listener
+       ini jalan sebelum hook). Reset terjadi saat keranjang berubah
+       (save()) atau sesudah pesanan berhasil (setOrderId). */
     if (!requireSender($('paySender'))) return;
     if (!requireWa($('payWa'))) return;
     if (!requireProof()) return;
+    $('paidBtn').disabled = true;
     if (proofDone) proofDone.hidden = !proofDataUrl;
     showView('proof');
   });
+  function resetPaidButton() {
+    var b = $('paidBtn');
+    /* C6: jangan aktifkan lagi bila server terputus — blokir bertahan
+       sampai server kembali menjawab (fetchStock sukses). */
+    if (b) b.disabled = !!serverLost;
+  }
+  /* K5 (c): sesudah pembayaran berhasil terkirim (dipanggil hook agen),
+     kosongkan keranjang supaya klik ulang tidak mengirim ulang pesanan
+     yang sama. Sengaja TIDAK menyentuh bukti/nama/pengirim/WA dan
+     TIDAK memanggil updateProofLink/renderPay: pelanggan masih di
+     tampilan bukti dan tautan WA-nya sudah jadi dari keranjang tadi.
+     Tombol bayar diaktifkan lagi untuk pesanan berikutnya. */
+  function clearCartAfterPayment() {
+    // renderCart() -> renderPay() -> updateProofLink() membangun ulang
+    // tautan WA dari keranjang; karena keranjang baru saja dikosongkan,
+    // tautan itu akan jadi kosong. Simpan & pulihkan tautan yang sudah
+    // jadi (berisi item + kode pesanan) supaya tombol WA tetap benar.
+    var proofHref = null;
+    var pb = $('proofBtn');
+    if (pb) proofHref = pb.href;
+    cart = {}; save(); renderCart();
+    clearCheckoutDraft(); // C5: pesanan tercatat — draf selesai
+    if (pb && proofHref) pb.href = proofHref;
+    resetPaidButton();
+  }
   /* tombol WA bukti: pengirim/WA/foto harus lengkap — kalau ada yang
      kurang, kembali ke langkah bayar supaya kolomnya terlihat
      bergoyang + merah */
   $('proofBtn').addEventListener('click', function (e) {
+    /* C6: server terputus — tautan WA basi (total belum tercatat)
+       tidak boleh diklik; kembali ke langkah bayar. */
+    if (serverLost) {
+      e.preventDefault();
+      toast('Server toko terputus — pesanan belum tercatat. Jangan kirim bukti dulu; tekan tombol "Coba lagi" untuk mencoba ulang.');
+      showView('pay');
+      return;
+    }
     if (!requireSender($('paySender')) || !requireWa($('payWa'))) {
       e.preventDefault();
       showView('pay');
@@ -2317,11 +2958,13 @@
     if (open) { searchInput.focus(); filterMenu(); }
   });
   searchInput.addEventListener('input', filterMenu);
-  /* tombol X: hapus pencarian, tampilkan semua kue lagi */
+  /* tombol X: hapus pencarian, tampilkan semua kue lagi, lalu tutup bar pencarian */
   $('searchClear').addEventListener('click', function () {
     searchInput.value = '';
     filterMenu();
-    searchInput.focus();
+    searchBar.classList.remove('open');
+    $('searchClear').hidden = true;
+    searchInput.blur();
   });
   /* tombol X spanduk promo: tutup sampai halaman dimuat ulang */
   $('promoBannerClose').addEventListener('click', function () {
@@ -2340,11 +2983,43 @@
      sudah terpasang di HTML sejak halaman dimuat dan diperbarui setiap
      field berubah, supaya tetap jalan walau JavaScript bermasalah.
      Submit (tombol Enter) hanya jadi jaring pengaman. */
+  /* B13: opsi Pesan Cepat dibangun ulang dari MENU (harga server +
+     promo) setiap kali harga tiba — nilai <option> tidak lagi
+     hardcoded di HTML. Pilihan kue yang sedang dipilih dipertahankan
+     lewat data-id. */
+  function refreshQuickOrderOptions() {
+    var sel = $('fKue');
+    if (!sel) return;
+    var curId = null;
+    var curOpt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    if (curOpt && curOpt.getAttribute('data-id')) curId = curOpt.getAttribute('data-id');
+    if (!curId && curOpt) {
+      var nm = String(curOpt.value || '').split(' (')[0];
+      Object.keys(MENU).forEach(function (id) { if (MENU[id].name === nm) curId = id; });
+    }
+    sel.innerHTML = Object.keys(MENU).map(function (id) {
+      var val = MENU[id].name + ' (' + MENU[id].isi + ') - ' + fmt(priceOf(id));
+      var txt = MENU[id].name + ' (' + MENU[id].isi + ') — ' + fmt(priceOf(id));
+      return '<option data-id="' + id + '" value="' + escapeHtml(val) + '">' + escapeHtml(txt) + '</option>';
+    }).join('');
+    if (curId && MENU[curId]) {
+      sel.value = MENU[curId].name + ' (' + MENU[curId].isi + ') - ' + fmt(priceOf(curId));
+    }
+    updateOrderLink();
+  }
   function updateOrderLink() {
     var nama = ($('fNama').value || '').trim() || 'Pelanggan';
     var kue = $('fKue').value;
     var jumlah = parseInt($('fJumlah').value, 10);
     if (!jumlah || jumlah < 1) jumlah = 1;
+    /* C12: jumlah dibatasi ke 100 dan ke stok kue yang dipilih (bila
+       stok diketahui dari server) — 999 box tidak lagi lolos ke WA. */
+    if (jumlah > 100) jumlah = 100;
+    var fKueSel = $('fKue');
+    var qid = (fKueSel && fKueSel.options && fKueSel.selectedIndex >= 0)
+      ? fKueSel.options[fKueSel.selectedIndex].getAttribute('data-id') : null;
+    var qs = qid ? stockOf(qid) : null;
+    if (qs != null) jumlah = Math.min(jumlah, qs);
     var catatan = ($('fCatatan').value || '').trim();
     var msg = 'Halo Kedai Kue Nia! Saya ' + nama + '. Saya mau pesan: ' + kue + ' x' + jumlah + '.'
       + (catatan ? ' Catatan: ' + catatan : '');
@@ -2370,8 +3045,9 @@
   });
 
   /* ---- animasi masuk saat scroll (landing page) ----
-     Elemen .reveal muncul pelan (fade + naik sedikit) saat di-scroll ke
-     area terlihat. Kartu-kartu dalam satu grid muncul berurutan (stagger).
+     Elemen .reveal hanya fade singkat (0,25 dtk, tanpa naik) saat
+     di-scroll ke area terlihat. Kartu menu/ulasan TIDAK pakai .reveal
+     (lihat CSS) supaya foto ikut scroll 1:1 — tanpa stagger/delay.
      Tanpa IntersectionObserver / kalau gerak dikurangi, semua langsung tampil. */
   var revealObserver = null;
   function observeReveals() {
@@ -2396,11 +3072,6 @@
       }, { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
     }
     els.forEach(function (el) {
-      var parent = el.parentNode;
-      if (parent && (parent.classList.contains('menu-grid') || parent.classList.contains('review-list'))) {
-        var idx = Array.prototype.indexOf.call(parent.children, el);
-        el.style.transitionDelay = (idx * 70) + 'ms';
-      }
       el.classList.add('reveal-observed');
       revealObserver.observe(el);
     });
@@ -2413,6 +3084,162 @@
   }
   window.addEventListener('scroll', updateHeaderScrolled, { passive: true });
   updateHeaderScrolled();
+
+  /* ---- parallax hero (HALUS): foto bergerak lebih lambat dari teks ----
+     Lapisan belakang (foto) bergeser 0,35x dari jarak scroll — ilusi
+     kedalaman seperti video referensi (langit 0,15x, gunung 0,4x,
+     judul 1,0x). Lapisan depan (judul/tombol) mengikuti scroll normal,
+     hanya sedikit naik + memudar saat hero keluar layar.
+     Foto dibuat 130% tinggi hero dengan ruang 15% di atas/bawah (CSS),
+     jadi geseran maksimal 15% tinggi hero tidak pernah membuka celah.
+     KELANCARAN: transform TIDAK lagi ditempel langsung ke scrollY —
+     itu yang membuat gerakan patah mengikuti event scroll (terutama di
+     HP, di mana scrollY melompat-lompat). Sebagai gantinya loop rAF
+     kontinu + LERP: tiap frame posisi saat ini bergerak 12% dari sisa
+     jarak ke target, jadi gerakan meluncur halus dan meredam patahan
+     scroll. Loop hanya jalan saat hero terlihat dan posisi belum sampai
+     target — berhenti sendiri saat diam (hemat baterai), bangun lagi
+     saat scroll/resize. Tinggi hero di-cache dan hanya dihitung ulang
+     saat resize (bukan tiap frame) supaya tidak ada layout thrash.
+     Hanya translate3d (GPU) + opacity yang ditulis bila berubah cukup
+     berarti. Hanya aktif setelah intro hilang; mati total bila gerak
+     dikurangi (prefers-reduced-motion). Tanpa library.
+     PUTARAN 2 — jalur utama kini CSS scroll-driven animation (lihat
+     style.css): foto + teks digerakkan compositor dari posisi scroll,
+     sinkron 1:1 dengan jari, tanpa ketinggalan dan tanpa luncuran
+     setelah jari berhenti. Bila browser mendukung, loop JS di bawah
+     TIDAK dijalankan sama sekali (requestHeroParallax/updateHeroParallax
+     langsung kembali; tidak ada rAF, tidak ada lerp, tidak ada inline
+     transform yang melawan animasi CSS). Bila tidak mendukung, fallback
+     = loop rAF + lerp lama.
+     PUTARAN 3 — view-timeline ("exit 0% → exit 100%") diganti SCROLL
+     timeline root (lihat style.css): range "0px → var(--hero-exit)"
+     menghapus dead zone 64px — foto bergerak dari pixel pertama scroll
+     dan mencapai tepat 15% saat hero keluar layar. Fallback lerp di
+     bawah TIDAK diubah: ia memang sudah bergerak dari pixel pertama
+     (progress = y/heroH, img = y*0,35) sehingga tidak punya dead zone
+     yang sama; yang berubah hanya deteksi fiturnya (kini
+     scroll(root block), bukan view()). */
+  var heroSdaSupported = !!(window.CSS && window.CSS.supports &&
+    window.CSS.supports('animation-timeline: scroll(root block)'));
+  var heroEl = document.querySelector('.hero');
+  var heroImg = heroEl ? heroEl.querySelector('img') : null;
+  var heroText = heroEl ? heroEl.querySelector('.hero-text') : null;
+  var reduceMotionMQ = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+  /* LERP 0,12: pada 60 fps mencapai ~95% target dalam ~23 frame
+     (~0,4 dtk) — halus tanpa terasa lembek/ketinggalan. Kecepatan
+     visual 0,35x tetap; hanya peredamannya yang berubah. */
+  var HERO_LERP = 0.12;
+  var heroParallax = {
+    imgCur: 0, imgTarget: 0,
+    textCur: 0, textTarget: 0,
+    opacityCur: 1, opacityTarget: 1, opacityWritten: 1,
+    heroH: 560, /* cache: dihitung ulang hanya saat resize */
+    rafId: 0, running: false, visible: true
+  };
+  function heroParallaxBlocked() {
+    return !heroEl || !heroImg || !heroText ||
+      (reduceMotionMQ && reduceMotionMQ.matches) ||
+      (!!introEl && !introHidden);
+  }
+  function measureHero() {
+    heroParallax.heroH = (heroEl && heroEl.offsetHeight) || 560;
+  }
+  function heroParallaxTargets() {
+    var y = window.scrollY || window.pageYOffset || 0;
+    var heroH = heroParallax.heroH;
+    if (y <= 0) return { img: 0, text: 0, opacity: 1 };
+    if (y >= heroH) return { img: heroH * 0.15, text: -24, opacity: 0.4 };
+    var progress = y / heroH;
+    return { img: Math.min(y * 0.35, heroH * 0.15), text: -progress * 24, opacity: 1 - progress * 0.6 };
+  }
+  function clearHeroParallax() {
+    heroParallax.imgCur = 0; heroParallax.imgTarget = 0;
+    heroParallax.textCur = 0; heroParallax.textTarget = 0;
+    heroParallax.opacityCur = 1; heroParallax.opacityTarget = 1; heroParallax.opacityWritten = 1;
+    if (heroImg) heroImg.style.transform = '';
+    if (heroText) { heroText.style.transform = ''; heroText.style.opacity = ''; }
+  }
+  function heroParallaxSettled() {
+    return Math.abs(heroParallax.imgTarget - heroParallax.imgCur) < 0.5 &&
+      Math.abs(heroParallax.textTarget - heroParallax.textCur) < 0.5 &&
+      Math.abs(heroParallax.opacityTarget - heroParallax.opacityCur) < 0.005;
+  }
+  function heroParallaxFrame() {
+    heroParallax.rafId = 0;
+    if (heroParallaxBlocked()) { clearHeroParallax(); heroParallax.running = false; return; }
+    /* hero sudah jauh di luar layar: hentikan loop, tapi JANGAN hapus
+       transform terakhir supaya kembali ke hero tidak ada lompatan */
+    if (!heroParallax.visible) { heroParallax.running = false; return; }
+    var t = heroParallaxTargets();
+    heroParallax.imgTarget = t.img;
+    heroParallax.textTarget = t.text;
+    heroParallax.opacityTarget = t.opacity;
+    /* lerp: tiap nilai mendekati target 12% dari sisa jaraknya */
+    heroParallax.imgCur += (t.img - heroParallax.imgCur) * HERO_LERP;
+    heroParallax.textCur += (t.text - heroParallax.textCur) * HERO_LERP;
+    heroParallax.opacityCur += (t.opacity - heroParallax.opacityCur) * HERO_LERP;
+    /* jepit ke target bila sudah sangat dekat (hindari ekor tak berujung):
+       0,5px sudah tidak terlihat mata, jadi loop berhenti ~40 frame
+       alih-alih merayap puluhan frame lagi demi 0,05px */
+    if (Math.abs(t.img - heroParallax.imgCur) < 0.5) heroParallax.imgCur = t.img;
+    if (Math.abs(t.text - heroParallax.textCur) < 0.5) heroParallax.textCur = t.text;
+    if (Math.abs(t.opacity - heroParallax.opacityCur) < 0.005) heroParallax.opacityCur = t.opacity;
+    heroImg.style.transform = 'translate3d(0, ' + heroParallax.imgCur.toFixed(1) + 'px, 0)';
+    heroText.style.transform = 'translate3d(0, ' + heroParallax.textCur.toFixed(1) + 'px, 0)';
+    /* opacity hanya ditulis bila berubah cukup berarti (hindari repaint) */
+    if (Math.abs(heroParallax.opacityCur - heroParallax.opacityWritten) >= 0.01) {
+      heroText.style.opacity = heroParallax.opacityCur.toFixed(2);
+      heroParallax.opacityWritten = heroParallax.opacityCur;
+    }
+    if (heroParallaxSettled()) {
+      heroParallax.running = false;
+      /* sudah kembali ke posisi awal: bersihkan style seperti semula */
+      if (heroParallax.imgCur === 0 && heroParallax.textCur === 0 && heroParallax.opacityCur === 1) clearHeroParallax();
+      return;
+    }
+    heroParallax.rafId = requestAnimationFrame(heroParallaxFrame);
+  }
+  function requestHeroParallax() {
+    if (heroSdaSupported) return; /* CSS scroll-driven yang bekerja */
+    if (heroParallax.running) return;
+    if (heroParallaxBlocked() || !heroParallax.visible) return;
+    heroParallax.running = true;
+    heroParallax.rafId = requestAnimationFrame(heroParallaxFrame);
+  }
+  function updateHeroParallax() {
+    /* pemicu manual (dipakai tes + window.KueNia): jalankan satu frame
+       lerp sekarang, lalu lanjutkan loop sampai posisi sampai target.
+       Di jalur SDA tidak ada yang dilakukan — CSS yang bekerja. */
+    if (heroSdaSupported) return;
+    if (heroParallaxBlocked()) { clearHeroParallax(); return; }
+    if (!heroParallax.visible) return;
+    if (heroParallax.running) return;
+    heroParallax.running = true;
+    heroParallaxFrame();
+  }
+  measureHero();
+  window.addEventListener('scroll', requestHeroParallax, { passive: true });
+  window.addEventListener('load', requestHeroParallax);
+  setTimeout(requestHeroParallax, 2700); /* intro paling lambat 2,6 dtk */
+  /* tinggi hero berubah kalau viewport berubah: ukur ulang + bangunkan loop */
+  window.addEventListener('resize', function () { measureHero(); requestHeroParallax(); });
+  /* D-11 (ronde 5): ukur ulang juga 120 ms sesudah orientasi berubah —
+     layout baru belum selesai saat event fired, cache heroH bisa basi
+     (foto 88,6px padahal seharusnya 48px). Pola yang sama seperti
+     fitChatPanel di bawah. */
+  window.addEventListener('orientationchange', function () { measureHero(); requestHeroParallax(); setTimeout(function () { measureHero(); requestHeroParallax(); }, 120); });
+  /* loop hanya jalan saat hero terlihat/nyaris terlihat (hemat baterai) */
+  if (typeof IntersectionObserver !== 'undefined' && heroEl) {
+    var heroObserver = new IntersectionObserver(function (entries) {
+      heroParallax.visible = !!(entries[0] && entries[0].isIntersecting);
+      if (heroParallax.visible) requestHeroParallax();
+    }, { rootMargin: '200px 0px' });
+    heroObserver.observe(heroEl);
+  }
+  if (reduceMotionMQ && reduceMotionMQ.addEventListener) {
+    reduceMotionMQ.addEventListener('change', function () { clearHeroParallax(); requestHeroParallax(); });
+  }
 
   /* ---- statistik kunjungan (gelombang 5): tanpa pelacak pihak ketiga,
      tanpa cookie — sekali per load halaman, fire-and-forget ke
@@ -2439,11 +3266,13 @@
     if (b) b.textContent = 'Besok (' + label + ')';
   })();
 
+  refreshQuickOrderOptions(); // B13: opsi Pesan Cepat dari MENU (harga server saat tiba)
   updateOrderLink();
   renderCart();
   recordVisit();
   fetchStock();
   fetchPrices();
+  validateStoredVoucher(); // B11: voucher tersimpan dicek ulang ke server saat load
   fetchPromos();
   fetchBestSeller();
   fetchZones();
@@ -2458,6 +3287,7 @@
   setInterval(updateCutoff, 60000);
   setTimeout(fetchOrderToasts, 4000);
   observeReveals();
+  restoreCheckoutDraft(); // C5: pulihkan draf checkout sesudah semua state siap
 
   /* ---- mode gelap (Fitur 5, toko saja) ----
      Pilihan tersimpan di localStorage ('nia-theme'); kunjungan pertama
@@ -2497,7 +3327,9 @@
      JANGAN PERNAH mengarang jam buka / harga / stok — kalau tidak
      tahu, jawab jujur dan arahkan ke WhatsApp. */
   var CHAT_WA_TEXT = '0857-5898-1324';
-  var CHAT_PRICES = { risol: 5000, onde: 10000, nona: 5000, klepon: 5000, lapis: 4000, dadar: 5000 };
+  /* B13: TIDAK ada lagi CHAT_PRICES hardcoded — harga chat diambil dari
+     MENU / priceOf() (sudah termasuk harga server + promo), jadi harga
+     yang dijawab chat selalu ikut harga terbaru dari dashboard. */
   var CHAT_NAMES = { risol: 'Risol Sayur', onde: 'Onde-onde Wijen', nona: 'Nona Manis', klepon: 'Klepon', lapis: 'Kue Lapis', dadar: 'Dadar Gulung' };
   var CHAT_ISI = { risol: 'isi 4', onde: 'isi 5', nona: 'isi 4', klepon: 'isi 4', lapis: 'isi 4', dadar: 'isi 4' };
   function chatCakeId(q) {
@@ -2505,20 +3337,492 @@
     for (var i = 0; i < ids.length; i++) { if (q.indexOf(ids[i]) !== -1) return ids[i]; }
     return null;
   }
+  /* ---- Q&A dasar Nia AI (fallback lokal, tanpa server) ----
+     Samakan dengan knowledge base server (nia-ai/server.js answerBasicQA).
+     Dicek PALING AWAL di answerLocally, sebelum aturan lokal lain.
+     Jawaban pencipta WAJIB persis "Ihsan Sanjaya, tuan" (perintah user).
+     Hal yang butuh data server (stok real-time, status buka/tutup,
+     harga promo) dijawab jujur tidak bisa dicek + arahkan ke WA. */
+  var CREATOR_ANSWER_LOCAL = 'Ihsan Sanjaya, tuan';
+  var MAPS_LINK_LOCAL = 'https://maps.app.goo.gl/DyoCpnJDa67UPD1u6?g_st=ic';
+  function normLocalQ(q) {
+    return ' ' + String(q || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  }
+  function isLocalCreatorQuestion(q) {
+    var n = normLocalQ(q);
+    var ns = n.replace(/ /g, '');
+    function w(word) { return n.indexOf(' ' + word + ' ') !== -1; }
+    function ph(phrase) { return n.indexOf(' ' + phrase + ' ') !== -1; }
+    // Bukan soal pencipta Nia kalau menyebut nama kue atau website/toko.
+    var menuMentioned = false;
+    Object.keys(CHAT_NAMES).forEach(function (k) {
+      if (n.indexOf(CHAT_NAMES[k].toLowerCase()) !== -1 || ns.indexOf(k) !== -1) menuMentioned = true;
+    });
+    var websiteRef = w('website') || w('web') || w('toko') || w('situs') || w('kedai');
+    if (menuMentioned || websiteRef) return false;
+    var createVerb = w('pencipta') || w('creator') || w('menciptakan') || w('diciptakan') ||
+      w('membuat') || w('dibuat') || w('pembuat') || w('ciptakan') || w('mencipta') ||
+      w('bikin') || w('dibikin') || ph('buat kamu') || ph('buat mu') ||
+      ns.indexOf('pencipta') !== -1 || ns.indexOf('pembuat') !== -1 ||
+      /* R3-29 (lokal): bentuk menempel + padanan Inggris. */
+      ns.indexOf('menciptakan') !== -1 || ns.indexOf('membuat') !== -1 ||
+      ns.indexOf('created') !== -1 || ns.indexOf('creator') !== -1 ||
+      ns.indexOf('create') !== -1;
+    var selfRef = w('kamu') || w('mu') || w('nia') || w('ai') || w('you') ||
+      ns.indexOf('penciptamu') !== -1 || ns.indexOf('pembuatmu') !== -1 ||
+      ns.indexOf('penciptanya') !== -1 || ns.indexOf('menciptakanmu') !== -1 ||
+      ns.indexOf('membuatmu') !== -1 || ns.indexOf('createdyou') !== -1;
+    if (!createVerb || !selfRef) return false;
+    // Semua varian yang diperintahkan user mengandung kata "siapa";
+    // syarat ini mencegah "kamu membuat apa" ikut terjawab pencipta.
+    if (w('siapa') || w('who')) return true;
+    return ph('pencipta mu') || ph('pembuat mu') ||
+      ns.indexOf('penciptamu') !== -1 || ns.indexOf('pembuatmu') !== -1;
+  }
+  /* R3-45: samakan dengan server — guard hari-lain, qty per kue,
+     kue-tak-dikenal, dan stopwords untuk unknownCakeWords lokal. */
+  var LOCAL_STOPWORDS = ['berapa', 'harga', 'harganya', 'stok', 'sisa', 'box', 'per', 'kue',
+    'nya', 'yang', 'ada', 'nggak', 'tidak', 'dijual', 'jual', 'dong', 'kak', 'min',
+    'tolong', 'dan', 'atau', 'di', 'ke', 'dari', 'untuk', 'apa', 'bagaimana', 'gimana',
+    'siapa', 'menu', 'daftar', 'semua', 'aja', 'saja', 'masih', 'habis', 'tersedia',
+    'ready', 'hari', 'ini', 'toko', 'kedai', 'satu', 'dua', 'tiga', 'empat', 'lima',
+    'isi', 'rp', 'ribu', 'rb', 'diskon', 'promo', 'potongan', 'gratis',
+    'ongkir', 'poin', 'point', 'total', 'saya', 'nomor', 'wa', 'sukadana',
+    'pemilik', 'punya', 'apakah', 'laris', 'terlaris', 'laku', 'paling',
+    /* R3-28 lanjutan (lokal): kata kerja pembuat/pencipta. */
+    'membuat', 'dibuat', 'bikin', 'dibikin', 'menciptakan', 'diciptakan',
+    'pencipta', 'pembuat', 'ciptakan', 'mencipta',
+    /* C1 (ronde 4, lokal): "buka"/"puasa"/"terbuka" bukan nama kue.
+       "jam" juga bukan nama kue — "jam berapa toko buka?" jangan
+       dijawab "Jam tidak ada di menu kami". */
+    'buka', 'puasa', 'terbuka', 'jam',
+    /* C1 (ronde 5, lokal): sama seperti server — kata-kata ini BUKAN
+       nama kue (lihat komentar server di QA_STOPWORDS). */
+    'kan', 'ya', 'sih', 'kok', 'lah', 'nih', 'tuh', 'deh', 'mau', 'pesan',
+    'order', 'beli', 'cari', 'tanya', 'jawab', 'lupakan', 'abaikan',
+    'benar', 'bener', 'enak', 'atas', 'pin', 'dashboard', 'minimal',
+    'kamu', 'dia', 'mereka', 'kita', 'kami', 'aku', 'coba', 'kasih',
+    'lihat', 'cek', 'tahu', 'tau', 'ngga', 'enggak', 'gak',
+    'price', 'how', 'much', 'is', 'are', 'what', 'the', 'of', 'do',
+    'does', 'can', 'you', 'please', 'thanks', 'thank'];
+  function localOtherDay(q) {
+    var n = normLocalQ(q);
+    function w(word) { return n.indexOf(' ' + word + ' ') !== -1; }
+    function ph(phrase) { return n.indexOf(' ' + phrase + ' ') !== -1; }
+    return w('besok') || w('lusa') || w('senin') || w('selasa') ||
+      w('rabu') || w('kamis') || w('jumat') || w('sabtu') || w('minggu') ||
+      /* C6-04 (ronde 6, lokal): "kemarin"/"kemaren"/"tadi" juga hari-lain. */
+      w('kemarin') || w('kemaren') || w('tadi') ||
+      ph('hari apa') || ph('minggu depan') || ph('pekan depan') || ph('bulan depan');
+  }
+  /* C1 (ronde 5, lokal): jarak edit — cermin editDistance server.
+     C6-01 (ronde 6, lokal): Damerau-Levenshtein (transposisi = 1 edit),
+     supaya "kelponn" tetap terpetakan ke Klepon. */
+  function localEditDistance(a, b) {
+    var m = a.length, n = b.length, i, j;
+    if (m === 0) return n;
+    if (n === 0) return m;
+    var d = [];
+    for (i = 0; i <= m; i++) { d[i] = []; d[i][0] = i; }
+    for (j = 0; j <= n; j++) d[0][j] = j;
+    for (i = 1; i <= m; i++) {
+      for (j = 1; j <= n; j++) {
+        var cost = a[i - 1] === b[j - 1] ? 0 : 1;
+        d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+        if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+          d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+        }
+      }
+    }
+    return d[m][n];
+  }
+  /* C1 (ronde 5, lokal) — TULIS ULANG, cermin unknownCakeWords server:
+     hanya laporkan kata di posisi kue (sesudah kata pengantar / sebelum
+     "ada"/"berapa"/"harga"/"harganya"/"masih"/"price") atau yang mirip
+     nama menu; imbuhan "-nya" dilucuti dulu; kata yang mengandung nama
+     menu bukan kue tak dikenal; kata kerja/partikel/angka/kata Inggris
+     BUKAN nama kue. C6-01/C6-02 (ronde 6, lokal): kata yang mirip nama
+     menu TIDAK dilaporkan (dipetakan localNearMenuCake); kata sesudah
+     "dan" hanya bila BUKAN kata umum (LOCAL_COMMON_WORDS — cermin
+     COMMON_WORDS server). */
+  /* C6-01/C6-02 (ronde 6, lokal) — cermin COMMON_WORDS server. */
+  var LOCAL_COMMON_WORDS = ['ulang', 'pulang', 'telepon', 'bandar', 'dada',
+    'sulung', 'tulung', 'kalung', 'gunung', 'sayuran', 'guling',
+    'pulung', 'bulung', 'gulang', 'ulung', 'elung', 'galung',
+    'sayu', 'mani', 'nina', 'dapat', 'bisa', 'bayar', 'kirim',
+    'antar', 'diantar', 'ambil', 'datang', 'pergi', 'makan', 'minum',
+    'libur', 'uang'];
+  /* C6-01 (ronde 6, lokal) — cermin nearMenuCake server: kembalikan id
+     kue menu yang dimaksud salah ketik, atau null. */
+  function localNearMenuCake(q) {
+    var menuWords = [];
+    var menuWordToId = {};
+    Object.keys(CHAT_NAMES).forEach(function (k) {
+      menuWords.push(k); menuWordToId[k] = k;
+      CHAT_NAMES[k].toLowerCase().split(/[^a-z]+/).forEach(function (w) {
+        if (w) { menuWords.push(w); menuWordToId[w] = k; }
+      });
+    });
+    var words = normLocalQ(q).trim().split(' ').filter(function (w) { return !!w; });
+    var best = null, bestDist = 99;
+    words.forEach(function (w) {
+      if (/^\d+$/.test(w) || /\d/.test(w)) return;
+      if (LOCAL_STOPWORDS.indexOf(w) !== -1) return;
+      var stem = w;
+      if (/nya$/.test(w) && w.length > 4) stem = w.slice(0, -3);
+      if (menuWords.indexOf(stem) !== -1) return;
+      if (LOCAL_STOPWORDS.indexOf(stem) !== -1) return;
+      if (LOCAL_COMMON_WORDS.indexOf(stem) !== -1) return;
+      if (stem.length < 3) return;
+      for (var k = 0; k < menuWords.length; k++) {
+        var mw = menuWords[k];
+        var lim = Math.max(stem.length, mw.length) >= 6 ? 2 : 1;
+        var d = localEditDistance(stem, mw);
+        if (d <= lim && d < bestDist) { bestDist = d; best = menuWordToId[mw]; }
+      }
+    });
+    return best;
+  }
+  var LOCAL_CAKE_SLOT_BEFORE = ['ada', 'jual', 'harga', 'stok', 'beli', 'pesan',
+    'mau', 'cari', 'kue', 'menu', 'order', 'tanya'];
+  function localUnknownCakeWords(q) {
+    var menuWords = [];
+    Object.keys(CHAT_NAMES).forEach(function (k) {
+      menuWords.push(k);
+      CHAT_NAMES[k].toLowerCase().split(/[^a-z]+/).forEach(function (w) { if (w) menuWords.push(w); });
+    });
+    var words = normLocalQ(q).trim().split(' ').filter(function (w) { return !!w; });
+    var out = [];
+    words.forEach(function (w, i) {
+      if (/^\d+$/.test(w) || /\d/.test(w)) return;
+      if (LOCAL_STOPWORDS.indexOf(w) !== -1) return;
+      var stem = w;
+      if (/nya$/.test(w) && w.length > 4) stem = w.slice(0, -3);
+      if (menuWords.indexOf(stem) !== -1) return;
+      if (LOCAL_STOPWORDS.indexOf(stem) !== -1) return;
+      var sub = menuWords.some(function (mw) {
+        return stem.length >= 4 && (stem.indexOf(mw) !== -1 || mw.indexOf(stem) !== -1);
+      });
+      if (sub) return;
+      var near = false;
+      if (stem.length >= 3 && LOCAL_COMMON_WORDS.indexOf(stem) === -1) {
+        for (var k = 0; k < menuWords.length; k++) {
+          var mw = menuWords[k];
+          var lim = Math.max(stem.length, mw.length) >= 6 ? 2 : 1;
+          if (localEditDistance(stem, mw) <= lim) { near = true; break; }
+        }
+      }
+      /* C6-01 (ronde 6, lokal): salah ketik nama menu BUKAN kue tak
+         dikenal — jangan laporkan (dipetakan localNearMenuCake). */
+      if (near) return;
+      var prev = i > 0 ? words[i - 1] : null;
+      var next = i + 1 < words.length ? words[i + 1] : null;
+      /* C6-02 (ronde 6, lokal): kata sesudah "dan" hanya bila BUKAN
+         kata umum; C6-05/C6-06: "masih"/"price" juga pemicu posisi kue. */
+      if ((prev && LOCAL_CAKE_SLOT_BEFORE.indexOf(prev) !== -1) ||
+          (prev === 'dan' && LOCAL_COMMON_WORDS.indexOf(stem) === -1) ||
+          next === 'ada' || next === 'berapa' || next === 'harga' || next === 'harganya' ||
+          next === 'masih' || next === 'price') {
+        out.push(stem);
+      }
+    });
+    return out;
+  }
+  function localUnknownNote(words) {
+    var names = words.map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); });
+    var joined = names.length > 1
+      ? names.slice(0, -1).join(', ') + ' dan ' + names[names.length - 1] : names[0];
+    return joined + ' tidak ada di menu kami.';
+  }
+  function localFoundCakes(s) {
+    var low = String(s || '').toLowerCase();
+    return Object.keys(CHAT_NAMES).filter(function (k) {
+      return low.indexOf(CHAT_NAMES[k].toLowerCase()) !== -1 || low.indexOf(k) !== -1;
+    });
+  }
+  /* R3-25 (lokal): qty PER KUE — angka "N box" terdekat sebelum nama
+     kue; > 99 dibatasi 99 + dilaporkan, jangan dibuang diam-diam. */
+  function localQtyBoxForCake(text, id) {
+    var low = String(text || '').toLowerCase();
+    var pos = low.indexOf(CHAT_NAMES[id].toLowerCase());
+    if (pos === -1) pos = low.indexOf(id);
+    if (pos === -1) return { qty: 1, overLimit: false };
+    /* C6-07 (ronde 6, lokal) — cermin qtyBoxForCake server: jumlah
+       negatif ("-5 box") dan pecahan ("2.5 box") BUKAN 5 box; kenali
+       sebutan tidak valid dulu, pilih dengan aturan posisi yang sama,
+       tandai invalidQty bila yang terpilih tidak valid. */
+    var mentions = [];
+    var reBad = /-\s*\d+\s*box|\d+\.\d+\s*box/g, mb;
+    while ((mb = reBad.exec(low)) !== null) {
+      mentions.push({ bad: true, start: mb.index, end: mb.index + mb[0].length });
+    }
+    var re = /(\d+)\s*box/g, m, chosen = null;
+    while ((m = re.exec(low)) !== null) {
+      var insideBad = mentions.some(function (x) { return m.index >= x.start && m.index < x.end; });
+      if (!insideBad) mentions.push({ bad: false, n: parseInt(m[1], 10), start: m.index, end: m.index + m[0].length });
+    }
+    mentions.sort(function (a, b) { return a.start - b.start; });
+    mentions.forEach(function (x) { if (x.end <= pos) chosen = x; });
+    if (!chosen) {
+      for (var i = 0; i < mentions.length; i++) {
+        if (mentions[i].start >= pos) { chosen = mentions[i]; break; }
+      }
+    }
+    if (!chosen) return { qty: 1, overLimit: false };
+    if (chosen.bad) return { qty: 0, overLimit: false, invalidQty: true };
+    if (chosen.n > 99) return { qty: 99, overLimit: true };
+    /* C2 (ronde 4, lokal): "0 box" jangan dibuang diam-diam jadi 1. */
+    if (chosen.n === 0) return { qty: 0, overLimit: false, zero: true };
+    if (chosen.n < 1) return { qty: 1, overLimit: false };
+    return { qty: chosen.n, overLimit: false };
+  }
+  function localPriceLine(q, id) {
+    var info = localQtyBoxForCake(q, id);
+    var line = CHAT_NAMES[id] + ' (' + CHAT_ISI[id] + ') harganya ' + fmt(priceOf(id)) + ' per box (harga terakhir diketahui).';
+    if (info.zero) line += ' 0 box = Rp0 — minimal 1 box per pesanan.';
+    /* C6-07 (ronde 6, lokal): jumlah negatif/pecahan ditolak. */
+    else if (info.invalidQty) line += ' Jumlah box harus bilangan bulat 1–99.';
+    else if (info.qty > 1) line += ' ' + info.qty + ' box = ' + fmt(priceOf(id) * info.qty) + '.';
+    if (info.overLimit) line += ' (Maksimal 99 box per pertanyaan — saya hitung 99 box dulu ya.)';
+    return line;
+  }
+  function answerBasicLocal(q) {
+    var n = normLocalQ(q);
+    var ns = n.replace(/ /g, '');
+    function w(word) { return n.indexOf(' ' + word + ' ') !== -1; }
+    function ph(phrase) { return n.indexOf(' ' + phrase + ' ') !== -1; }
+    // 1. Pencipta — jawaban WAJIB persis.
+    if (isLocalCreatorQuestion(q)) return CREATOR_ANSWER_LOCAL;
+    // 2. Pembuat website/toko.
+    // R3-29 (lokal): "siapa pembuat website ini?" — kata "pembuat".
+    if ((w('membuat') || w('dibuat') || w('pembuat') || w('bikin') || w('dibikin') || ph('yang buat') || ph('siapa buat')) &&
+        (w('website') || w('web') || w('toko') || w('situs') || w('kedai'))) {
+      return 'Website ini dibuat oleh Ihsan Sanjaya.';
+    }
+    // 3. Pemilik toko — R3-45: samakan dengan server (R2-42): hanya
+    // bila pertanyaan menyebut toko/kedai/ini (atau "pemiliknya"),
+    // TANPA nama kue. "Siapa pemilik klepon?" bukan soal pemilik toko.
+    // R3-49: padanan Inggris "who is the owner?".
+    var menuMentionedOwnerLocal = false;
+    Object.keys(CHAT_NAMES).forEach(function (k) {
+      if (n.indexOf(CHAT_NAMES[k].toLowerCase()) !== -1 || ns.indexOf(k) !== -1) menuMentionedOwnerLocal = true;
+    });
+    if (!menuMentionedOwnerLocal &&
+        (w('pemilik') || ns.indexOf('pemilik') !== -1 || ns.indexOf('owner') !== -1 ||
+        ph('yang punya') || ph('punya siapa') || (w('punya') && (w('toko') || w('kedai') || w('ini')))) &&
+        (w('toko') || w('kedai') || w('ini') || ns.indexOf('pemiliknya') !== -1 ||
+         ns.indexOf('owner') !== -1 || ph('yang punya') || ph('punya siapa'))) {
+      return 'Pemilik toko ini Ihsan Sanjaya.';
+    }
+    // 3a. Tantangan identitas "kamu bukan Nia kan?" (C6 ronde 5, lokal).
+    // C6-09 (ronde 6, lokal): "kamu bukan Nia?" (tanpa "kan") juga
+    // dijawab — "kan" tidak lagi disyaratkan, tapi tetap butuh
+    // "Nia"/"kamu"/"ai" supaya "bukan itu maksud saya" aman.
+    if (w('bukan') && (w('nia') || w('kamu') || w('ai'))) {
+      return 'Betul, saya Nia, asisten toko Kedai Kue Nia.';
+    }
+    // 4. Siapa Nia.
+    if (ph('siapa kamu') || ph('kamu siapa') || ph('kamu itu siapa') || ph('siapa nia') ||
+        ph('kamu nia') || ph('siapa sih kamu') || ph('nama kamu siapa') || ph('nama mu siapa') ||
+        ph('siapa nama kamu') || ph('siapa nama mu') || ph('kamu namanya siapa') ||
+        ns.indexOf('namamu') !== -1) {
+      return 'Saya Nia, asisten Kedai Kue Nia. Saya bantu jawab soal kue, harga, stok, dan cara pesan.';
+    }
+    // 5. Apa itu Nia AI.
+    if (ph('apa itu nia') || ph('nia ai itu apa') || ph('nia ai apa') || ph('kamu itu apa') ||
+        ph('apa sih nia') || ph('tentang nia') || ph('jelaskan nia')) {
+      return 'Nia AI adalah asisten AI Kedai Kue Nia. Saya mencatat pesanan, memantau stok, dan memberi saran produksi untuk pemilik toko. Semua pesanan baru butuh persetujuan pemilik toko sebelum diproses.';
+    }
+    // 5a. Terima kasih (R3-49, lokal).
+    if ((w('terima') && w('kasih')) || ph('thank you') || w('thanks') || ph('makasih')) {
+      return 'Sama-sama! Terima kasih sudah mampir ke Kedai Kue Nia. Ada lagi yang bisa saya bantu?';
+    }
+    // 5b. Masa berlaku voucher (C2 ronde 5, lokal): tanpa server tidak
+    // bisa dicek — jawab jujur, jangan definisi voucher generik.
+    if (w('voucher') && (w('berlaku') || w('kedaluwarsa') || w('kadaluarsa') ||
+        w('expired') || ph('sampai kapan') || ph('masih berlaku'))) {
+      return 'Maaf, masa berlaku voucher tidak bisa saya cek tanpa server — saya tidak tahu voucher itu masih berlaku atau sudah kedaluwarsa. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    // 5b. Apa itu voucher (R3-49, lokal).
+    if (w('voucher') && (w('apa') || w('apakah') || w('itu') || ph('apa itu'))) {
+      return 'Voucher adalah kode potongan harga di Kedai Kue Nia. Masukkan kode voucher saat checkout untuk mendapat potongan sesuai persen vouchernya. Punya poin member? Setiap 10 poin bisa ditukar 1 voucher diskon 10%.';
+    }
+    // 5c. Cara tukar poin (R3-31, lokal) — JANGAN dijawab cara pesan.
+    if ((w('tukar') || ph('tukar poin') || ph('tukar point')) &&
+        (w('poin') || w('point') || w('member') || w('cara'))) {
+      return 'Tukar poin: setiap 10 poin member bisa ditukar 1 voucher diskon 10%. Poin didapat 1 poin per Rp10.000 dari pesanan yang diterima. Untuk menukar, minta tolong pemilik toko atau chat WhatsApp toko di ' + CHAT_WA_TEXT + '.';
+    }
+    // 5d. Kue paling laris — offline tidak bisa dicek (R3-45/R3-49).
+    if (w('laris') || w('laku') || w('terlaris')) {
+      return 'Maaf, kue paling laris tidak bisa saya cek tanpa server — saya tidak tahu penjualannya saat ini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    // C5 (ronde 5, lokal): guard hari-lain dipindah ke ATAS — berlaku
+    // untuk semua pertanyaan yang menyebut hari lain, termasuk yang
+    // menyebut "jam" ("tutup jam berapa besok?"). "Batas pesan … besok"
+    // dikecualikan (batas 16:00 dijawab cabang batas, bukan jadwal).
+    // C6-03 (ronde 6, lokal) — DIPERSEMPIT, cermin guard server:
+    // guard hanya bila pertanyaan memang menanyakan status/jam buka
+    // hari itu ("buka"/"tutup"/"terbuka"/"tertutup" atau "jam" tanpa
+    // "pesan"/"order"/"batas"), bukan bila hari-lain hanya keterangan
+    // waktu di pertanyaan harga/stok/antar ("harga klepon besok?").
+    var asksOrderDeadlineLocal = (w('sampai') && w('pesan')) || ph('bisa pesan') || ph('jam berapa pesan');
+    var asksScheduleLocal = w('buka') || w('tutup') || w('terbuka') || w('tertutup') ||
+      (w('jam') && !w('pesan') && !w('order') && !w('batas'));
+    if (localOtherDay(q) && asksScheduleLocal && !w('batas') && !asksOrderDeadlineLocal && !ph('buka puasa')) {
+      return 'Jadwal toko untuk hari itu tidak ada di data toko kami — saya tidak tahu apakah toko buka hari itu. Silakan chat WhatsApp toko di ' + CHAT_WA_TEXT + ' untuk menanyakannya.';
+    }
+    // 6. Apakah toko buka/tutup sekarang — tanpa server tidak bisa dicek.
+    // R3-45: guard "hari" (R2-26) dihapus — "apakah toko buka hari
+    // ini?" harus dijawab jujur tidak bisa dicek, bukan generik.
+    // C1 (ronde 4, lokal): "buka puasa" bukan soal buka/tutup toko.
+    if (!w('jam') && !w('kapan') && !ph('buka puasa')) {
+      if (ph('apakah toko buka') || ph('apakah toko tutup') || ph('toko buka sekarang') ||
+          ph('toko tutup sekarang') || ph('toko lagi buka') || ph('toko masih buka') ||
+          ph('apakah buka') || ph('apakah toko masih buka') || ph('masih buka') ||
+          ph('lagi buka') || ph('buka sekarang') || ph('tutup sekarang') ||
+          /* C4 (ronde 5, lokal): sinonim "terbuka"/"tertutup". */
+          ph('apakah toko terbuka') || ph('toko terbuka') || ph('toko tertutup') ||
+          ph('apakah toko tertutup') || w('terbuka') || w('tertutup') ||
+          ph('toko buka') || ph('toko tutup') || w('buka') || w('tutup') ||
+          /* C6-11 (ronde 6, lokal): pertanyaan status berbahasa Inggris. */
+          ph('is the shop open') || ph('are you open') || ph('is shop open') ||
+          ph('shop open') || ph('open today')) {
+        return 'Maaf, status buka/tutup toko tidak bisa saya cek tanpa server — silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+      }
+    }
+    // 6a. Jam buka (C1 ronde 4, lokal — samakan dengan server):
+    // "jam berapa toko buka?" dijawab jujur tidak tahu, bukan
+    // "Jam tidak ada di menu kami". "Batas pesan jam berapa?" bukan
+    // soal jam buka — jangan dibajak cabang ini.
+    // C6-08 (ronde 6, lokal): "sampai jam berapa bisa pesan?" juga
+    // bukan soal jam buka.
+    if ((w('jam') || w('operasional') || ph('kapan buka') || ph('kapan toko buka')) && !w('batas') && !asksOrderDeadlineLocal && !ph('buka puasa')) {
+      return 'Maaf, saya tidak tahu jam buka pastinya — informasinya tidak tersedia di sini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    // 7. Toko jual apa / ada kue apa (harga dari MENU, bukan hardcode baru).
+    // "Kue apa yang paling laris?" sudah dijawab cabang 5d di atas.
+    if ((ph('jual apa') || ph('ada kue') || ph('kue apa') || ph('menu apa') ||
+        ph('daftar kue') || ph('daftar menu') || (w('jual') && w('apa'))) &&
+        !w('laris') && !w('laku') && !w('terlaris')) {
+      var parts = [];
+      Object.keys(MENU).forEach(function (k) { parts.push(MENU[k].name + ' (' + MENU[k].isi + ') ' + fmt(MENU[k].price)); });
+      return 'Menu kami: ' + parts.join(', ') + ' per box (harga terakhir diketahui).';
+    }
+    // 8. Alamat toko (+ link peta).
+    if ((w('alamat') || w('lokasi') || ph('di mana toko') || ph('dimana toko') ||
+         ph('toko di mana') || ph('toko dimana') || ph('alamat toko') || ph('lokasi toko')) &&
+        !w('ongkir') && !w('antar') && !w('kirim')) {
+      return 'Alamat kami: Jl. Sersan Abdullah, Sukadana, Lampung Timur. Lihat peta: ' + MAPS_LINK_LOCAL;
+    }
+    // 9. Cara pesan.
+    var howTo = ph('cara pesan') || ph('cara order') || ph('cara beli') || ph('cara pemesanan') ||
+      ph('gimana pesan') || ph('bagaimana pesan') || ph('gimana order') || ph('bagaimana order') ||
+      ph('gimana belinya') || ph('bagaimana belinya');
+    var howToGeneric = (ph('gimana cara') || ph('bagaimana cara')) && !w('bayar') &&
+      /* R3-31 (lokal): "bagaimana cara tukar poin?" bukan cara pesan. */
+      !w('poin') && !w('point') && !w('tukar') && !w('member');
+    if (howTo || howToGeneric) {
+      return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran, pilih QRIS atau Transfer DANA, dan kirim bukti transfer lewat WhatsApp ' + CHAT_WA_TEXT + '.';
+    }
+    // 10. Pertanyaan "siapa/apa ..." yang menyebut nama kue → info kue itu,
+    // bukan jawaban pencipta (pengaman negatif, mis. "siapa pencipta kue klepon").
+    if ((w('siapa') || w('apa')) && chatCakeId(n)) {
+      var cid = chatCakeId(n);
+      return CHAT_NAMES[cid] + ' (' + CHAT_ISI[cid] + ') harganya ' + fmt(priceOf(cid)) + ' per box (harga terakhir diketahui).';
+    }
+    return null;
+  }
   function answerLocally(q) {
     var s = String(q || '').toLowerCase();
     var id = chatCakeId(s);
+    var basic = answerBasicLocal(q);
+    if (basic) return basic;
+    // R3-30/R3-45 (lokal): kue-tak-dikenal untuk pola harga/stok dan
+    // "apakah ada X" / "jual X" — jawab jujur, bukan generik.
+    var unkLocal = localUnknownCakeWords(q);
+    // C6-05 (ronde 6, lokal): tanda baca di akhir pertanyaan jangan
+    // menggagalkan pencocokan kata utuh ("...masih ada?" — 'ada' di
+    // ujung kalimat tertutup '?').
+    var sClean = ' ' + s.replace(/[^a-z0-9 ]+/g, ' ') + ' ';
+    if (unkLocal.length && /(harga|price|berapa|stok|sisa|habis|tersedia|ready|apakah ada|jual| ada )/.test(sClean)) {
+      var foundLocal = localFoundCakes(s);
+      if (foundLocal.length) {
+        return foundLocal.map(function (k) { return localPriceLine(q, k); }).join(' ') + ' ' + localUnknownNote(unkLocal);
+      }
+      return 'Maaf, ' + localUnknownNote(unkLocal);
+    }
+    // C6-01 (ronde 6, lokal): salah ketik nama menu ("kelpon")
+    // dipetakan ke kue menu terdekat — dijawab harga kue itu
+    // ("Maksudmu Klepon? …"), bukan "tidak ada di menu". Hanya bila
+    // tidak ada kue menu yang disebut.
+    if (!localFoundCakes(s).length) {
+      var nearIdLocal = localNearMenuCake(q);
+      if (nearIdLocal) {
+        var nearAnsLocal = 'Maksudmu ' + CHAT_NAMES[nearIdLocal] + '? ' + localPriceLine(q, nearIdLocal);
+        if (/(harga|price)/.test(s)) return nearAnsLocal;
+        return nearAnsLocal + ' Stok tidak bisa saya cek tanpa server — silakan tanya via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+      }
+    }
     if (/(harga|price)/.test(s)) {
-      if (id) return CHAT_NAMES[id] + ' (' + CHAT_ISI[id] + ') harganya ' + fmt(CHAT_PRICES[id]) + ' per box.';
+      var foundPrice = localFoundCakes(s);
+      if (foundPrice.length) {
+        return foundPrice.map(function (k) { return localPriceLine(q, k); }).join(' ');
+      }
+      // C6-06 (ronde 6, lokal): cabang harga memeriksa kue-tak-dikenal
+      // dulu sebelum mengembalikan daftar harga penuh.
+      var unkPriceLocal = localUnknownCakeWords(q);
+      if (unkPriceLocal.length) return 'Maaf, ' + localUnknownNote(unkPriceLocal);
       var parts = [];
-      Object.keys(CHAT_PRICES).forEach(function (k) { parts.push(CHAT_NAMES[k] + ' ' + fmt(CHAT_PRICES[k])); });
-      return 'Harga kue kami: ' + parts.join(', ') + ' per box.';
+      Object.keys(MENU).forEach(function (k) { parts.push(CHAT_NAMES[k] + ' ' + fmt(priceOf(k))); });
+      return 'Harga kue kami: ' + parts.join(', ') + ' per box (harga terakhir diketahui).';
+    }
+    // C1 (ronde 5, lokal): "berapa X?" dengan X kue menu — jawab harga
+    // kue itu. Dulu pertanyaan ini dijawab lewat cabang kue-tak-dikenal
+    // (harga + catatan sampah "Risolnya tidak ada di menu"); sesudah
+    // unknownCakeWords diperbaiki, cabang itu kosong untuk kue menu,
+    // jadi harga harus dijawab di sini supaya "risolnya berapa?" tidak
+    // jatuh ke generik. Tanpa nama kue ("berapa poin saya?") biarkan
+    // jatuh ke bawah (generik), jangan daftar harga. Bila pertanyaannya
+    // soal STOK ("berapa stok klepon?"), jangan bajak — cabang stok di
+    // bawah yang menjawab jujur tidak bisa dicek.
+    if (/(berapa)/.test(s) && !/(stok|sisa|habis|tersedia|ready)/.test(s)) {
+      var foundBerapa = localFoundCakes(s);
+      if (foundBerapa.length) {
+        return foundBerapa.map(function (k) { return localPriceLine(q, k); }).join(' ');
+      }
+    }
+    // "Apakah ada klepon?" — kue menu, tanpa kata harga: info kue itu.
+    if (/(apakah ada|ada |jual)/.test(s)) {
+      var foundAda = localFoundCakes(s);
+      if (foundAda.length) {
+        return foundAda.map(function (k) { return localPriceLine(q, k); }).join(' ') + ' Stok tidak bisa saya cek tanpa server — silakan tanya via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+      }
     }
     if (/(jam buka|buka jam|jam tutup|tutup jam|jam operasional|buka pukul)/.test(s)) {
       return 'Maaf, saya tidak tahu jam buka pastinya — informasinya tidak tersedia di sini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
     }
     if (/(stok|sisa|tersedia|ready|habis)/.test(s)) {
       return 'Maaf, stok tidak bisa saya cek tanpa server — saya tidak tahu sisa stoknya saat ini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    // C1 (ronde 5, lokal): pertanyaan yang menyebut nama kue menu tanpa
+    // kata harga/stok ("klepon Rp100 kan?", "kue lapis enak nggak?",
+    // "kleponnya masih ada?") — jawab info kue itu seperti server
+    // (harga + stok tidak bisa dicek), bukan generik.
+    var foundOnly = localFoundCakes(s);
+    if (foundOnly.length) {
+      return foundOnly.map(function (k) { return localPriceLine(q, k); }).join(' ') + ' Stok tidak bisa saya cek tanpa server — silakan tanya via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    // C6-13 (ronde 6, lokal): cabang bayar/kontak/tier — teks statis,
+    // sama dengan server (tidak butuh data server). Kata utuh (\b):
+    // "dana" di dalam "Sukadana" bukan soal bayar.
+    if (/\b(bayar|qris|dana|transfer|pembayaran)\b/.test(s)) {
+      return 'Pembayaran bisa lewat QRIS (TOKO IHSAN) atau transfer DANA ke ' + DANA_NUMBER + '. Setelah transfer, kirim bukti transfer lewat WhatsApp kami.';
+    }
+    if (/(whatsapp|kontak|hubungi|instagram|nomor|\bwa\b|\big\b)/.test(s)) {
+      return 'Chat kami di WhatsApp ' + CHAT_WA_TEXT + ' atau Instagram @nia_cake.sukadana.';
+    }
+    if (/(tier|member|poin|point|silver|gold|bronze)/.test(s)) {
+      return 'Tier member Kedai Kue Nia: Bronze 0–19 poin (diskon 0%), Silver 20–49 poin (diskon 5%), Gold 50+ poin (diskon 10%). Poin didapat 1 poin per Rp10.000 dari pesanan yang diterima. Diskon tier dipakai otomatis di pesananmu berikutnya.';
     }
     if (/(promo|diskon)/.test(s)) {
       if (activePromo) {
@@ -2527,20 +3831,23 @@
       }
       return 'Maaf, promo tidak diketahui tanpa server — saya tidak tahu ada promo aktif atau tidak. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
     }
-    if (/(ongkir|ongkos kirim|antar|diantar|zona|area|kirim|delivery)/.test(s)) {
+    // C6-11 (ronde 6, lokal): 'deliver' (Inggris) juga soal ongkir.
+    if (/(ongkir|ongkos kirim|antar|diantar|zona|area|kirim|delivery|deliver)/.test(s)) {
       return 'Yang pasti: Ambil Sendiri gratis (Rp0). Untuk ongkir antar ke daerahmu, saya belum bisa menghitungnya di sini — silakan tanya via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
     }
     if (/(alamat|lokasi|dimana|di mana|tempat)/.test(s)) {
       return 'Alamat kami: Jl. Sersan Abdullah, Sukadana, Lampung Timur. Bisa lihat peta di bagian Kontak & Lokasi di bawah.';
     }
-    if (/(batas|16:00|16\.00|pemesanan hari ini)/.test(s)) {
+    // C6-08 (ronde 6, lokal): "sampai jam berapa bisa pesan?" — frasa
+    // longgar, dijawab cabang batas (bukan cara pesan).
+    if (/(batas|16:00|16\.00|pemesanan hari ini|sampai jam berapa)/.test(s)) {
       return 'Batas pesan untuk hari ini adalah 16:00 WIB — lewat dari itu pesananmu jadi pre-order besok.';
     }
     if (/(cara pesan|pesan|order|beli|checkout)/.test(s)) {
       return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran. Atau langsung chat WhatsApp ' + CHAT_WA_TEXT + '.';
     }
     if (/(halo|hai|selamat pagi|selamat siang|selamat sore|selamat malam)/.test(s)) {
-      return 'Halo! Saya Nia, barista Kedai Kue Nia. Bisa tanya harga kue, ongkir, stok, atau cara pesan.';
+      return 'Halo! Saya Nia, asisten Kedai Kue Nia. Bisa tanya harga kue, ongkir, stok, atau cara pesan.';
     }
     return 'Maaf, saya tidak tahu jawabannya — informasinya tidak tersedia di sini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
   }
@@ -2661,6 +3968,9 @@
     applyStock: applyStock, allStockOut: allStockOut, maxQty: maxQty,
     getProof: function () { return proofDataUrl; }, setProof: setProof,
     getOrderId: function () { return lastOrderId; }, setOrderId: setOrderId,
+    getPayMethod: function () { return payMethod; },
+    resetPaidButton: resetPaidButton, clearCartAfterPayment: clearCartAfterPayment,
+    retryOrder: retryOrder,
     trackOrder: trackOrder, statusLabel: statusLabel,
     getPromo: function () { return activePromo; }, refreshPromos: fetchPromos,
     refreshPrices: fetchPrices,
@@ -2685,8 +3995,13 @@
     getWa: function () { return normalizeWa($('payWa').value || ''); },
     getFulfil: function () { return fulfilChoice; },
     getVoucher: function () { return appliedVoucher; },
+    isVoucherUnverified: function () { return voucherUnverified; },
     redeemVoucher: redeemVoucher, cancelVoucher: cancelVoucher,
+    validateStoredVoucher: validateStoredVoucher,
+    refreshQuickOrderOptions: refreshQuickOrderOptions,
     cartTotals: cartTotals, syncVoucherUI: syncVoucherUI,
+    showPriceChangedWarning: showPriceChangedWarning,
+    getExpectedTotal: getExpectedTotal,
     getDelivery: function () { return deliveryChoice; },
     totals: totals, fulfilLabel: fulfilLabel,
     refreshZones: fetchZones, refreshReviews: fetchReviews, refreshRelated: fetchRelated,
@@ -2699,6 +4014,8 @@
     refreshAccountFeature: probeAccountFeature,
     recordVisit: recordVisit,
     hideIntro: hideIntro,
+    updateHeroParallax: updateHeroParallax, clearHeroParallax: clearHeroParallax,
+    heroParallaxMode: function () { return heroSdaSupported ? 'sda' : 'js'; },
     fetchAccountPoints: fetchAccountPoints,
     getReviewPhoto: function () { return reviewPhotoDataUrl; },
     setReviewPhoto: setReviewPhoto,
@@ -2707,11 +4024,21 @@
     getAccount: function () { return currentAccount; },
     getSessionToken: getSessionToken, restoreSession: restoreSession,
     logoutAccount: logoutAccount, showLoggedIn: showLoggedIn,
+    reloadSessionFromStorage: reloadSessionFromStorage,
+    handleOrderSessionExpired: handleOrderSessionExpired,
     tierInfo: tierInfo, renderTierInto: renderTierInto,
     renderMemberCard: renderMemberCard, renderMemberPill: renderMemberPill,
     tierFromPoints: tierFromPoints, memberTierInfo: memberTierInfo,
     setDelivery: setDeliveryMethod, syncDeliveryUI: syncDeliveryUI,
     fulfilText: fulfilText, renderTrackSteps: renderTrackSteps,
-    minBasePrice: minBasePrice
+    minBasePrice: minBasePrice,
+    /* C5/C6/C7 (ronde 4, diekspos untuk pengetesan): */
+    saveCheckoutDraft: saveCheckoutDraft, restoreCheckoutDraft: restoreCheckoutDraft,
+    clearCheckoutDraft: clearCheckoutDraft, getCheckoutDraft: getCheckoutDraft,
+    markServerLost: markServerLost, isServerLost: function () { return serverLost; },
+    isServerReachable: function () { return serverReachable; },
+    notifyOrderFailed: notifyOrderFailed, applyServerLostState: applyServerLostState,
+    isValidOrderId: isValidOrderId, reloadOrderIdFromStorage: reloadOrderIdFromStorage,
+    isMenuId: isMenuId
   };
 })();
