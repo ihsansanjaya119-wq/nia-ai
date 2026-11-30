@@ -226,7 +226,7 @@ menghitung total dengan harga diskon serta mencatat `promoApplied`.
 
 ### 5. Pemeriksaan foto bukti oleh AI (Gemini vision)
 Saat pesanan dengan foto bukti dibuat, server memeriksa gambar itu dengan
-**Gemini vision (model gemini-2.0-flash)**: gambar dikirim sebagai `inlineData`
+**Gemini vision (model gemini-3.8-flash, konstanta `GEMINI_MODEL` di server.js)**: gambar dikirim sebagai `inlineData`
 base64 + pertanyaan "apakah ini terlihat seperti bukti transfer? Jawab BUKTI
 atau BUKAN". Hasilnya disimpan di pesanan sebagai `proofCheck`
 (`kemungkinan-bukti` / `bukan-bukti` / `tidak-dicek` + catatan) dan tampil di
@@ -503,6 +503,16 @@ atomik, tunggu maks 10 detik, lock basi > 30 detik diambil alih) supaya dua
 proses yang berbagi `DATA_DIR` yang sama tidak oversell. Ini lock di
 filesystem yang sama — tidak berlaku lintas mesin; untuk scale-out
 sungguhan, pindah ke SQLite/DB transaksi.
+
+### 23a. JANGAN rename/pindahkan DATA_DIR saat server jalan (BH7-C-03, 2026-11-30)
+Server mencatat identitas folder `DATA_DIR` saat boot (device + inode).
+Bila folder itu di-rename/diganti saat server jalan, server TIDAK diam-diam
+membuat dataset baru yang kosong — semua tulis ditolak (HTTP 500) dan log
+menulis peringatan keras `PERINGATAN KERAS (BH7-C-03)`, sampai server
+di-restart. Rename saat jalan = split-brain: dataset lama dan dataset baru
+jadi dua versi yang divergen dan salah satunya akan hilang dari pandangan
+server. Kalau `DATA_DIR` harus dipindah, matikan server dulu, pindahkan,
+lalu nyalakan lagi.
 
 ### 24. Push: langganan baru aman, 401 dibersihkan, tes paralel (R2-13/14/37)
 Pengiriman push kini paralel (`Promise.allSettled`); `POST /api/push/test`

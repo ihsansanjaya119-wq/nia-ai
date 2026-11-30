@@ -234,7 +234,15 @@
         if (cleanedCart !== saved) localStorage.setItem('nia-cart', cleanedCart);
       } catch (e2) {}
     }
-  } catch (e) { cart = {}; }
+  } catch (e) {
+    cart = {};
+    /* BH7-C-05 (ronde 7): storage korup total (JSON tidak bisa di-parse)
+       juga harus dibersihkan saat boot — tanpa ini racun menetap
+       selamanya meski keranjang in-memory sudah {}. Hanya tulis-ulang
+       bila storage memang ada isinya (saved truthy); bila getItem
+       sendiri yang gagal, saved undefined dan tidak ada yang ditulis. */
+    try { if (saved) localStorage.setItem('nia-cart', '{}'); } catch (e2) {}
+  }
   function readStoredCart() {
     try {
       var raw = window.localStorage && localStorage.getItem('nia-cart');
@@ -3446,14 +3454,18 @@
      "dan" hanya bila BUKAN kata umum (LOCAL_COMMON_WORDS — cermin
      COMMON_WORDS server). */
   /* C6-01/C6-02 (ronde 6, lokal) — cermin COMMON_WORDS server. */
-  var LOCAL_COMMON_WORDS = ['ulang', 'pulang', 'telepon', 'bandar', 'dada',
+  var LOCAL_COMMON_WORDS = ['ulang', 'pulang', 'telepon', 'telpon', 'bandar', 'dada',
     'sulung', 'tulung', 'kalung', 'gunung', 'sayuran', 'guling',
     'pulung', 'bulung', 'gulang', 'ulung', 'elung', 'galung',
-    'sayu', 'mani', 'nina', 'dapat', 'bisa', 'bayar', 'kirim',
+    'sayu', 'mani', 'nina', 'noni', 'dapat', 'bisa', 'bayar', 'kirim',
     'antar', 'diantar', 'ambil', 'datang', 'pergi', 'makan', 'minum',
-    'libur', 'uang'];
-  /* C6-01 (ronde 6, lokal) — cermin nearMenuCake server: kembalikan id
-     kue menu yang dimaksud salah ketik, atau null. */
+    'libur', 'uang', 'sadar', 'tulang', 'lapas', 'kueh', 'kue',
+    /* BH7-B-07 (ronde 7, lokal) — cermin COMMON_WORDS server. */
+    'sore', 'pagi', 'siang', 'malam', 'teman', 'nama', 'orang', 'rumah',
+    'jalan', 'hp', 'kamu', 'dia', 'mereka', 'kita', 'aku'];
+  /* C6-01 (ronde 6, lokal) — cermin nearMenuCake server: kembalikan
+     DAFTAR id kue menu yang dimaksud salah ketik, atau [].
+     BH7-B-16(c): dulu satu id terbaik saja — kini SEMUA kue yang cocok. */
   function localNearMenuCake(q) {
     var menuWords = [];
     var menuWordToId = {};
@@ -3464,7 +3476,7 @@
       });
     });
     var words = normLocalQ(q).trim().split(' ').filter(function (w) { return !!w; });
-    var best = null, bestDist = 99;
+    var found = [];
     words.forEach(function (w) {
       if (/^\d+$/.test(w) || /\d/.test(w)) return;
       if (LOCAL_STOPWORDS.indexOf(w) !== -1) return;
@@ -3474,14 +3486,19 @@
       if (LOCAL_STOPWORDS.indexOf(stem) !== -1) return;
       if (LOCAL_COMMON_WORDS.indexOf(stem) !== -1) return;
       if (stem.length < 3) return;
+      var bestForWord = null, bestDistForWord = 99;
       for (var k = 0; k < menuWords.length; k++) {
         var mw = menuWords[k];
+        /* BH7-B-07 (ronde 7, lokal) — cermin server: kata generik 'kue'
+           BUKAN target pemetaan. */
+        if (mw === 'kue') continue;
         var lim = Math.max(stem.length, mw.length) >= 6 ? 2 : 1;
         var d = localEditDistance(stem, mw);
-        if (d <= lim && d < bestDist) { bestDist = d; best = menuWordToId[mw]; }
+        if (d <= lim && d < bestDistForWord) { bestDistForWord = d; bestForWord = menuWordToId[mw]; }
       }
+      if (bestForWord && found.indexOf(bestForWord) === -1) found.push(bestForWord);
     });
-    return best;
+    return found;
   }
   var LOCAL_CAKE_SLOT_BEFORE = ['ada', 'jual', 'harga', 'stok', 'beli', 'pesan',
     'mau', 'cari', 'kue', 'menu', 'order', 'tanya'];
@@ -3518,11 +3535,14 @@
       var prev = i > 0 ? words[i - 1] : null;
       var next = i + 1 < words.length ? words[i + 1] : null;
       /* C6-02 (ronde 6, lokal): kata sesudah "dan" hanya bila BUKAN
-         kata umum; C6-05/C6-06: "masih"/"price" juga pemicu posisi kue. */
-      if ((prev && LOCAL_CAKE_SLOT_BEFORE.indexOf(prev) !== -1) ||
+         kata umum; C6-05/C6-06: "masih"/"price" juga pemicu posisi kue.
+         BH7-B-06 (ronde 7, lokal) — cermin server: pengecualian kata
+         umum + stopword berlaku untuk SELURUH aturan posisi (3). */
+      if (LOCAL_COMMON_WORDS.indexOf(stem) === -1 && LOCAL_STOPWORDS.indexOf(stem) === -1 &&
+          ((prev && LOCAL_CAKE_SLOT_BEFORE.indexOf(prev) !== -1) ||
           (prev === 'dan' && LOCAL_COMMON_WORDS.indexOf(stem) === -1) ||
           next === 'ada' || next === 'berapa' || next === 'harga' || next === 'harganya' ||
-          next === 'masih' || next === 'price') {
+          next === 'masih' || next === 'price')) {
         out.push(stem);
       }
     });
@@ -3668,14 +3688,27 @@
     var asksOrderDeadlineLocal = (w('sampai') && w('pesan')) || ph('bisa pesan') || ph('jam berapa pesan');
     var asksScheduleLocal = w('buka') || w('tutup') || w('terbuka') || w('tertutup') ||
       (w('jam') && !w('pesan') && !w('order') && !w('batas'));
-    if (localOtherDay(q) && asksScheduleLocal && !w('batas') && !asksOrderDeadlineLocal && !ph('buka puasa')) {
+    /* BH7-B-10 (ronde 7, lokal) — cermin server: pertanyaan multi-klausa
+       dengan intent harga/stok/antar/pesan jangan dibajak guard
+       hari-lain / cabang status / cabang jam. */
+    var menuMentionedLocal = false;
+    Object.keys(CHAT_NAMES).forEach(function (k) {
+      if (n.indexOf(CHAT_NAMES[k].toLowerCase()) !== -1 || ns.indexOf(k) !== -1) menuMentionedLocal = true;
+    });
+    var hasOtherIntentLocal = w('harga') || w('harganya') || w('stok') || w('sisa') ||
+      w('tersedia') || w('ready') || w('ongkir') || w('antar') || w('diantar') ||
+      w('kirim') || w('pesan') || w('order') || w('beli') ||
+      (menuMentionedLocal && w('berapa'));
+    if (localOtherDay(q) && asksScheduleLocal && !w('batas') && !asksOrderDeadlineLocal && !ph('buka puasa') && !hasOtherIntentLocal) {
       return 'Jadwal toko untuk hari itu tidak ada di data toko kami — saya tidak tahu apakah toko buka hari itu. Silakan chat WhatsApp toko di ' + CHAT_WA_TEXT + ' untuk menanyakannya.';
     }
     // 6. Apakah toko buka/tutup sekarang — tanpa server tidak bisa dicek.
     // R3-45: guard "hari" (R2-26) dihapus — "apakah toko buka hari
     // ini?" harus dijawab jujur tidak bisa dicek, bukan generik.
     // C1 (ronde 4, lokal): "buka puasa" bukan soal buka/tutup toko.
-    if (!w('jam') && !w('kapan') && !ph('buka puasa')) {
+    // BH7-B-10 (ronde 7, lokal): cabang status jangan membajak pertanyaan
+    // multi-intent (cermin server).
+    if (!w('jam') && !w('kapan') && !ph('buka puasa') && !hasOtherIntentLocal) {
       if (ph('apakah toko buka') || ph('apakah toko tutup') || ph('toko buka sekarang') ||
           ph('toko tutup sekarang') || ph('toko lagi buka') || ph('toko masih buka') ||
           ph('apakah buka') || ph('apakah toko masih buka') || ph('masih buka') ||
@@ -3696,7 +3729,9 @@
     // soal jam buka — jangan dibajak cabang ini.
     // C6-08 (ronde 6, lokal): "sampai jam berapa bisa pesan?" juga
     // bukan soal jam buka.
-    if ((w('jam') || w('operasional') || ph('kapan buka') || ph('kapan toko buka')) && !w('batas') && !asksOrderDeadlineLocal && !ph('buka puasa')) {
+    // BH7-B-10 (ronde 7, lokal): cabang jam buka jangan membajak
+    // pertanyaan multi-intent (cermin server).
+    if ((w('jam') || w('operasional') || ph('kapan buka') || ph('kapan toko buka')) && !w('batas') && !asksOrderDeadlineLocal && !ph('buka puasa') && !hasOtherIntentLocal) {
       return 'Maaf, saya tidak tahu jam buka pastinya — informasinya tidak tersedia di sini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
     }
     // 7. Toko jual apa / ada kue apa (harga dari MENU, bukan hardcode baru).
@@ -3756,9 +3791,10 @@
     // ("Maksudmu Klepon? …"), bukan "tidak ada di menu". Hanya bila
     // tidak ada kue menu yang disebut.
     if (!localFoundCakes(s).length) {
-      var nearIdLocal = localNearMenuCake(q);
-      if (nearIdLocal) {
-        var nearAnsLocal = 'Maksudmu ' + CHAT_NAMES[nearIdLocal] + '? ' + localPriceLine(q, nearIdLocal);
+      var nearIdsLocal = localNearMenuCake(q);
+      if (nearIdsLocal.length) {
+        var nearAnsLocal = 'Maksudmu ' + nearIdsLocal.map(function (k) { return CHAT_NAMES[k]; }).join(' atau ') + '? ' +
+          nearIdsLocal.map(function (k) { return localPriceLine(q, k); }).join(' ');
         if (/(harga|price)/.test(s)) return nearAnsLocal;
         return nearAnsLocal + ' Stok tidak bisa saya cek tanpa server — silakan tanya via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
       }

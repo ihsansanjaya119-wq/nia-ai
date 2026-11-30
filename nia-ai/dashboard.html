@@ -493,7 +493,6 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     <div id="alertsList"><p class="empty">Memuat…</p></div>
     <p class="note">Stok ≤ 5 box = "Menipis" (kuning), stok 0 = "Habis" (merah). Tombol +10 di sini sama dengan tombol di kartu Stok.</p>
   </section>
-</div>
 <section>
     <h2>Kunjungan 7 Hari Terakhir</h2>
     <p class="note" id="visitTotal">Memuat kunjungan…</p>
@@ -927,9 +926,16 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     var d = String(n || '').replace(/\D/g, '');
     return d.length >= 4 ? d.slice(-4) : '';
   }
+  /* BH7-C-04 (ronde 7): proofUrl HANYA boleh path lokal /proofs/ —
+     seperti validator restore (server menolak proofUrl javascript:).
+     Tanpa guard ini, data lama / tulis file langsung dengan
+     proofUrl 'javascript:…' dirender sebagai <a href="javascript:…">
+     hidup di origin dashboard. Kembalikan '' bila bukan /proofs/. */
   function proofUrlWithAuth(o) {
+    var u = o && o.proofUrl;
+    if (typeof u !== 'string' || u.indexOf('/proofs/') !== 0) return '';
     var last4 = waLast4Of(o.waNumber);
-    return o.proofUrl + (last4 ? '?waLast4=' + last4 : '');
+    return u + (last4 ? '?waLast4=' + last4 : '');
   }
   function proofCheckLabel(pc) {
     if (pc.verdict === 'kemungkinan-bukti') return 'Kemungkinan bukti transfer';
@@ -1265,7 +1271,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + ((o.voucher && (o.voucher.discountAmount || 0) > 0) ? '<p class="order-items">Voucher ' + esc(o.voucher.code) + ' (' + o.voucher.discountPct + '%): potongan ' + fmt(o.voucher.discountAmount || 0) + '</p>' : '')
           + (o.delivery && o.delivery.method === 'antar' ? '<p class="order-items">Diantar ke ' + esc(o.delivery.zoneName) + (o.delivery.freeShipping ? ' (Gratis ongkir)' : ' (+' + fmt(o.delivery.fee) + ')') + '</p>' : '')
           + '<p class="order-total">Total: ' + fmt(o.total) + '</p>'
-          + (o.proofUrl
+          + (proofUrlWithAuth(o)
             ? '<p class="proof-label">Bukti transfer (klik foto untuk ukuran penuh):</p>'
             + '<a href="' + esc(proofUrlWithAuth(o)) + '" target="_blank" rel="noopener"><img class="proof-thumb" src="' + esc(proofUrlWithAuth(o)) + '" alt="Foto bukti transfer"></a>'
             : '<p class="proof-label">Bukti transfer: belum ada</p>')
