@@ -69,9 +69,18 @@
         var p = window.__niaProof;
         if (p && p.dataUrl) payload.proof = p.dataUrl;
       } catch (e) { /* abaikan */ }
+      // Sesi login member (Gelombang C): token dari localStorage ikut
+      // sebagai header Authorization supaya pesanan terikat ke akun
+      // (poin + tier dari akun). Tanpa token, pesanan tetap jalan
+      // sebagai tamu seperti biasa.
+      var orderHeaders = { 'Content-Type': 'application/json' };
+      try {
+        var tok = window.localStorage && localStorage.getItem('nia-session');
+        if (tok) orderHeaders.Authorization = 'Bearer ' + tok;
+      } catch (e) { /* abaikan */ }
       fetch('/api/order', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: orderHeaders,
         body: JSON.stringify(payload)
       }).then(function (r) {
         // Server boleh menolak (400 — mis. stok tidak cukup): itu bukan

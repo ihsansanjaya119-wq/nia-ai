@@ -2,9 +2,33 @@
 <html lang="id">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Kedai Kue Nia — Jajanan Tradisional Fresh di Sukadana</title>
-<meta name="description" content="Kedai Kue Nia di Jl. Sersan Abdullah, Sukadana, Lampung Timur. Risol, klepon, dadar gulung dan jajanan tradisional lain, dibuat fresh setiap hari. Harga mulai Rp4.000.">
+<meta name="description" content="Kedai Kue Nia di Jl. Sersan Abdullah, Sukadana, Lampung Timur — Risol, Onde-onde, Nona Manis, Klepon, Kue Lapis dan Dadar Gulung, dibuat fresh setiap hari. Harga mulai Rp4.000.">
+<meta property="og:title" content="Kedai Kue Nia — Jajanan Tradisional Fresh di Sukadana">
+<meta property="og:description" content="Risol, Onde-onde, Nona Manis, Klepon, Kue Lapis dan Dadar Gulung — jajanan tradisional fresh dari Sukadana, Lampung Timur. Harga mulai Rp4.000.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://nia-ai.fadehost.app/">
+<meta property="og:image" content="https://nia-ai.fadehost.app/images/klepon.jpg">
+<meta property="og:locale" content="id_ID">
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "Bakery",
+  "name": "Kedai Kue Nia",
+  "url": "https://nia-ai.fadehost.app/",
+  "telephone": "+6285758981324",
+  "priceRange": "Rp4000 - Rp10000",
+  "address": {
+    "@type": "PostalAddress",
+    "streetAddress": "Jl. Sersan Abdullah",
+    "addressLocality": "Sukadana",
+    "addressRegion": "Lampung Timur",
+    "postalCode": "34194",
+    "addressCountry": "ID"
+  }
+}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@600;700&family=Poppins:wght@400;500;600;700&display=swap" rel="stylesheet">
@@ -12,21 +36,37 @@
 </head>
 <body>
 
+<!-- layar intro: foto klepon memenuhi layar saat halaman pertama dibuka,
+     hilang otomatis (JavaScript) atau memudar sendiri bila JavaScript mati -->
+<div class="intro" id="intro" role="status" aria-label="Kedai Kue Nia sedang disiapkan">
+  <img class="intro-photo" src="images/klepon.jpg" alt="" aria-hidden="true">
+  <div class="intro-overlay" aria-hidden="true"></div>
+  <div class="intro-content">
+    <p class="intro-brand">Kedai Kue <span>Nia</span></p>
+    <p class="intro-sub">Jajanan Tradisional • Sukadana, Lampung Timur</p>
+    <div class="intro-bar" aria-hidden="true"><span></span></div>
+  </div>
+</div>
+
 <header>
   <div class="wrap nav">
     <a class="logo" href="#top">Kedai Kue <span>Nia</span></a>
     <!-- tombol menu HP: pakai checkbox jadi tetap jalan walau JavaScript mati -->
     <input type="checkbox" id="navCheck" class="nav-check" aria-hidden="true">
     <label for="navCheck" class="nav-toggle" aria-label="Buka menu">
-      <svg class="icon-open" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
-      <svg class="icon-close" width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>
+      <svg class="icon-open" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#4B3B32" stroke-width="2.4" stroke-linecap="round"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      <svg class="icon-close" width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="#4B3B32" stroke-width="2.4" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>
     </label>
     <div class="nav-actions">
+      <button class="icon-btn theme-toggle" id="themeToggle" type="button" aria-label="Mode gelap">
+        <svg class="icon-moon" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"/></svg>
+        <svg class="icon-sun" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+      </button>
       <button class="icon-btn" id="searchToggle" type="button" aria-label="Cari kue">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#4B3B32" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
       </button>
       <button class="icon-btn" id="cartToggle" type="button" aria-label="Lihat keranjang">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.6 12.5a1.5 1.5 0 0 0 1.5 1.2h8.9a1.5 1.5 0 0 0 1.5-1.2L21.5 7H6"/></svg>
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#4B3B32" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="20" r="1.6"/><circle cx="18" cy="20" r="1.6"/><path d="M2 3h3l2.6 12.5a1.5 1.5 0 0 0 1.5 1.2h8.9a1.5 1.5 0 0 0 1.5-1.2L21.5 7H6"/></svg>
         <span class="cart-count" id="cartCount" hidden>0</span>
       </button>
     </div>
@@ -58,6 +98,13 @@
         <a class="btn btn-caramel" href="#menu">Lihat Menu</a>
         <a class="btn btn-outline" href="#pesan">Pesan Cepat</a>
       </div>
+      <!-- pil "Member" di hero (pintu masuk utama member — badge keluar dari
+           header supaya logo + ikon selaras): tamu = "Gabung Member",
+           login = tier + poin; ketuk -> kartu member -->
+      <a class="hero-member hero-member-guest" id="heroMemberPill" href="#memberCard">
+        <svg class="hero-member-medal" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M10 9l1.2 1.2L14 7.5"/><path d="M8.6 13.4 7 21l5-2.6L17 21l-1.6-7.6"/></svg>
+        <span id="heroMemberPillText">Gabung Member</span>
+      </a>
     </div>
   </div>
 
@@ -89,12 +136,19 @@
         <h2>Menu Jajanan Tradisional</h2>
       </div>
       <p class="no-result" id="noResult" hidden>Tidak ada kue yang cocok dengan pencarianmu. Coba kata lain.</p>
+      <div class="menu-filters reveal" id="menuFilters" role="group" aria-label="Filter dan urutkan menu">
+        <button class="chip selected" type="button" data-filter="all">Semua</button>
+        <button class="chip" type="button" data-filter="cheapest">Termurah</button>
+        <button class="chip" type="button" data-filter="best">Terlaris</button>
+        <button class="chip" type="button" data-filter="promo">Promo</button>
+      </div>
+      <p class="filter-note" id="filterNote" hidden></p>
       <div class="menu-grid" id="menuGrid">
-        <article class="card reveal" data-name="risol sayur">
+        <article class="card reveal" data-name="risol sayur" data-price="5000">
           <img src="images/risol.jpg" alt="Risol Sayur isi 4">
           <div class="card-body">
             <h3>Risol Sayur</h3>
-            <p class="isi">Isi 4 · renyah di luar, sayur di dalam</p>
+            <p class="isi">Isi 4 · Kulit renyah keemasan, isian sayur wortel-buncis gurih, digoreng dadakan tiap pagi</p>
             <div class="card-foot"><span class="price">Rp5.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="risol">+ Keranjang</button>
@@ -103,11 +157,11 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="onde-onde wijen onde onde">
+        <article class="card reveal" data-name="onde-onde wijen onde onde" data-price="10000">
           <img src="images/onde-onde.jpg" alt="Onde-onde Wijen isi 5">
           <div class="card-body">
             <h3>Onde-onde Wijen</h3>
-            <p class="isi">Isi 5 · wijen gurih, kacang hijau manis</p>
+            <p class="isi">Isi 5 · Wijen sangrai harum, kacang hijau manis lembut di dalam</p>
             <div class="card-foot"><span class="price">Rp10.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="onde">+ Keranjang</button>
@@ -116,11 +170,11 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="nona manis">
+        <article class="card reveal" data-name="nona manis" data-price="5000">
           <img src="images/nona-manis.jpg" alt="Nona Manis isi 4">
           <div class="card-body">
             <h3>Nona Manis</h3>
-            <p class="isi">Isi 4 · pandan lembut, santan gurih</p>
+            <p class="isi">Isi 4 · Pandan lembut berlapis santan gurih, manisnya pas</p>
             <div class="card-foot"><span class="price">Rp5.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="nona">+ Keranjang</button>
@@ -129,11 +183,11 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="klepon">
+        <article class="card reveal" data-name="klepon" data-price="5000">
           <img src="images/klepon.jpg" alt="Klepon isi 4">
           <div class="card-body">
             <h3>Klepon</h3>
-            <p class="isi">Isi 4 · gula merah lumer, kelapa parut</p>
+            <p class="isi">Isi 4 · Gula merah asli lumer di gigitan pertama, kelapa parut segar</p>
             <div class="card-foot"><span class="price">Rp5.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="klepon">+ Keranjang</button>
@@ -142,11 +196,11 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="kue lapis lapis">
+        <article class="card reveal" data-name="kue lapis lapis" data-price="4000">
           <img src="images/kue-lapis.jpg" alt="Kue Lapis isi 4">
           <div class="card-body">
             <h3>Kue Lapis</h3>
-            <p class="isi">Isi 4 · lapis warna-warni, kenyal legit</p>
+            <p class="isi">Isi 4 · Lapis demi lapis kenyal legit, warna dari bahan alami</p>
             <div class="card-foot"><span class="price">Rp4.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="lapis">+ Keranjang</button>
@@ -155,11 +209,11 @@
             </div>
           </div>
         </article>
-        <article class="card reveal" data-name="dadar gulung">
+        <article class="card reveal" data-name="dadar gulung" data-price="5000">
           <img src="images/dadar-gulung.jpg" alt="Dadar Gulung isi 4">
           <div class="card-body">
             <h3>Dadar Gulung</h3>
-            <p class="isi">Isi 4 · pandan harum, unti kelapa manis</p>
+            <p class="isi">Isi 4 · Kulit pandan harum, unti kelapa manis legit</p>
             <div class="card-foot"><span class="price">Rp5.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="dadar">+ Keranjang</button>
@@ -187,7 +241,8 @@
     <div class="wrap about-grid reveal">
       <img src="images/dapur.jpg" alt="Dapur Kedai Kue Nia tempat kue dibuat setiap hari">
       <div>
-        <h2>Dibuat Rumahan, Seperti di Dapur Sendiri</h2>
+        <h2>Cerita Kami</h2>
+        <p class="about-sub">Dibuat rumahan, seperti di dapur sendiri</p>
         <p>Kedai Kue Nia membuat jajanan tradisional dari dapur rumahan di Sukadana. Adonan diuleni setiap pagi, kue digoreng dan dikukus di hari yang sama — tidak ada stok kemarin.</p>
         <ul>
           <li>Bahan segar dari pasar setiap pagi</li>
@@ -235,6 +290,56 @@
     </div>
   </section>
 
+  <section id="langganan" hidden>
+    <div class="wrap">
+      <div class="sec-head reveal">
+        <h2>Langganan Mingguan</h2>
+        <p>Kue favoritmu datang tiap minggu di hari yang kamu pilih — kami hubungi via WA untuk konfirmasi.</p>
+      </div>
+      <form class="order-box reveal" id="subForm">
+        <div class="field">
+          <label for="subCake">Pilih kue</label>
+          <select id="subCake">
+            <option value="risol">Risol Sayur (isi 4) — Rp5.000</option>
+            <option value="onde">Onde-onde Wijen (isi 5) — Rp10.000</option>
+            <option value="nona">Nona Manis (isi 4) — Rp5.000</option>
+            <option value="klepon">Klepon (isi 4) — Rp5.000</option>
+            <option value="lapis">Kue Lapis (isi 4) — Rp4.000</option>
+            <option value="dadar">Dadar Gulung (isi 4) — Rp5.000</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="subDay">Hari kirim</label>
+          <select id="subDay">
+            <option value="Senin">Senin</option>
+            <option value="Selasa">Selasa</option>
+            <option value="Rabu">Rabu</option>
+            <option value="Kamis">Kamis</option>
+            <option value="Jumat">Jumat</option>
+            <option value="Sabtu">Sabtu</option>
+            <option value="Minggu">Minggu</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="subQty">Jumlah (box per minggu)</label>
+          <input id="subQty" type="number" min="1" max="100" value="1">
+        </div>
+        <div class="field">
+          <label for="subName">Nama kamu</label>
+          <input id="subName" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
+          <span class="field-error-msg">Isi dulu nama kamu</span>
+        </div>
+        <div class="field">
+          <label for="subWa">Nomor WhatsApp</label>
+          <input id="subWa" type="tel" placeholder="Contoh: 081234567890" autocomplete="tel" inputmode="tel">
+          <span class="field-error-msg">Nomor WhatsApp tidak valid</span>
+        </div>
+        <button class="btn btn-caramel btn-block" id="subSubmitBtn" type="submit">Daftar Langganan</button>
+        <p class="track-msg" id="subMsg" hidden></p>
+      </form>
+    </div>
+  </section>
+
   <section id="lacak">
     <div class="wrap">
       <div class="sec-head reveal">
@@ -253,6 +358,9 @@
           <p class="track-items" id="trackItems"></p>
           <p class="track-total" id="trackTotal"></p>
           <p class="track-time" id="trackTime"></p>
+          <p class="track-fulfil" id="trackFulfil" hidden></p>
+          <p class="track-tier" id="trackTier" hidden></p>
+          <p class="track-points" id="trackPoints" hidden>Poin kamu: <b id="trackPointsVal">0</b> poin</p>
           <div class="track-steps" id="trackSteps" hidden></div>
           <button class="btn btn-caramel btn-block" id="reorderBtn" type="button" hidden>Beli Lagi</button>
           <p class="track-msg" id="reorderMsg" hidden></p>
@@ -265,6 +373,17 @@
               <label for="reviewComment">Komentar (boleh kosong, maks 200 karakter)</label>
               <input id="reviewComment" type="text" maxlength="200" placeholder="Contoh: Kleponnya enak banget!">
             </div>
+            <div class="field">
+              <label for="reviewPhotoInput">Foto kue / pesananmu (boleh kosong)</label>
+              <input id="reviewPhotoInput" type="file" accept="image/*">
+            </div>
+            <div class="proof-preview" id="reviewPhotoPreview" hidden>
+              <img id="reviewPhotoPreviewImg" alt="Pratinjau foto ulasan">
+              <div>
+                <p class="proof-preview-ok">Foto ulasan sudah dipilih.</p>
+                <button class="link-back" id="reviewPhotoRemoveBtn" type="button">Hapus foto</button>
+              </div>
+            </div>
             <button class="btn btn-caramel btn-block" id="reviewSubmitBtn" type="button">Kirim Ulasan</button>
             <p class="track-msg" id="reviewMsg" hidden></p>
           </div>
@@ -272,6 +391,117 @@
         </div>
         <p class="order-note">Kode pesanan muncul setelah kamu menekan "Saya Sudah Transfer" — dan tersimpan di HP ini untuk pesanan terakhir.</p>
       </form>
+      <!-- kartu member: tier + poin menuju tier berikutnya bila sudah masuk;
+           ajakan daftar + tabel tier singkat bila belum ada akun -->
+      <div class="order-box reveal member-card" id="memberCard">
+        <h3 class="box-title">Member Kedai Kue Nia</h3>
+        <p class="member-card-body" id="memberCardBody" hidden></p>
+        <div id="memberCardGuest">
+          <p class="order-note">Belum punya akun member? Daftar dulu — 1 poin untuk setiap Rp10.000 belanja, poin bisa ditukar voucher.</p>
+          <a class="btn btn-caramel btn-block" href="#accountBox">Daftar Member</a>
+          <div class="tier-list" aria-label="Tingkatan member">
+            <div class="tier-row"><span class="tier-badge tier-bronze">Bronze</span><span>0–19 poin</span><b>Diskon 0%</b></div>
+            <div class="tier-row"><span class="tier-badge tier-silver">Silver</span><span>20–49 poin</span><b>Diskon 5%</b></div>
+            <div class="tier-row"><span class="tier-badge tier-gold">Gold</span><span>50+ poin</span><b>Diskon 10%</b></div>
+          </div>
+          <p class="order-note">Diskon tier dihitung server saat checkout.</p>
+        </div>
+      </div>
+      <div class="order-box reveal" id="accountBox" hidden>
+        <h3 class="box-title">Akun Member</h3>
+        <p class="order-note">Satu poin untuk setiap Rp10.000 belanja. Daftar sekali — buka lagi tetap masuk, poin dan tier ikut akunmu.</p>
+        <div id="accountLoggedIn" hidden>
+          <p class="account-loggedin" id="accountLoggedInText"></p>
+          <p class="account-tier" id="accountLoggedInTier" hidden></p>
+          <button class="btn btn-outline btn-block" id="logoutBtn" type="button">Keluar</button>
+        </div>
+        <div id="accountForms">
+          <div class="acct-tabs" role="group" aria-label="Akun member">
+            <button class="acct-tab selected" type="button" data-acct-mode="login">Masuk</button>
+            <button class="acct-tab" type="button" data-acct-mode="register">Daftar</button>
+            <button class="acct-tab" type="button" data-acct-mode="legacy">Akun Lama</button>
+            <button class="acct-tab" type="button" data-acct-mode="points">Cek Poin</button>
+          </div>
+          <p class="track-msg" id="authMsg" hidden></p>
+          <form id="loginForm" class="acct-panel" data-acct-panel="login">
+            <div class="field">
+              <label for="accLoginEmail">Email</label>
+              <input id="accLoginEmail" type="email" placeholder="Contoh: ihsan@email.com" autocomplete="email" inputmode="email">
+              <span class="field-error-msg">Format email tidak valid</span>
+            </div>
+            <div class="field">
+              <label for="accLoginPass">Password</label>
+              <input id="accLoginPass" type="password" placeholder="Password akunmu" autocomplete="current-password">
+              <span class="field-error-msg">Isi dulu password kamu</span>
+            </div>
+            <button class="btn btn-caramel btn-block" id="loginBtn" type="submit">Masuk</button>
+          </form>
+          <form id="registerForm" class="acct-panel" data-acct-panel="register" hidden>
+            <div class="field">
+              <label for="accRegName">Nama kamu</label>
+              <input id="accRegName" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
+              <span class="field-error-msg">Isi dulu nama kamu</span>
+            </div>
+            <div class="field">
+              <label for="accRegEmail">Email</label>
+              <input id="accRegEmail" type="email" placeholder="Contoh: ihsan@email.com" autocomplete="email" inputmode="email">
+              <span class="field-error-msg">Format email tidak valid</span>
+            </div>
+            <div class="field">
+              <label for="accRegPass">Password (minimal 6 karakter)</label>
+              <input id="accRegPass" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password">
+              <span class="field-error-msg">Password minimal 6 karakter</span>
+            </div>
+            <div class="field">
+              <label for="accRegWa">Nomor WhatsApp</label>
+              <input id="accRegWa" type="tel" placeholder="Contoh: 081234567890" autocomplete="tel" inputmode="tel">
+              <span class="field-error-msg">Nomor WhatsApp tidak valid</span>
+            </div>
+            <button class="btn btn-caramel btn-block" id="registerBtn" type="submit">Daftar Member</button>
+            <p class="order-note">WA dipakai sebagai kontak pesanan. Pesananmu yang dulu (WA sama) ikut pindah ke akun ini.</p>
+          </form>
+          <form id="legacyForm" class="acct-panel" data-acct-panel="legacy" hidden>
+            <p class="order-note">Pernah pesan pakai WA saja (belum punya email)? Isi WA + nama yang sama seperti pesananmu, lalu email dan password baru — poinmu ikut pindah.</p>
+            <div class="field">
+              <label for="accLegacyWa">Nomor WhatsApp</label>
+              <input id="accLegacyWa" type="tel" placeholder="Contoh: 081234567890" autocomplete="tel" inputmode="tel">
+              <span class="field-error-msg">Nomor WhatsApp tidak valid</span>
+            </div>
+            <div class="field">
+              <label for="accLegacyName">Nama kamu</label>
+              <input id="accLegacyName" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
+              <span class="field-error-msg">Isi dulu nama kamu</span>
+            </div>
+            <div class="field">
+              <label for="accLegacyEmail">Email baru</label>
+              <input id="accLegacyEmail" type="email" placeholder="Contoh: ihsan@email.com" autocomplete="email" inputmode="email">
+              <span class="field-error-msg">Format email tidak valid</span>
+            </div>
+            <div class="field">
+              <label for="accLegacyPass">Password baru (minimal 6 karakter)</label>
+              <input id="accLegacyPass" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password">
+              <span class="field-error-msg">Password minimal 6 karakter</span>
+            </div>
+            <button class="btn btn-caramel btn-block" id="legacyBtn" type="submit">Buat Password</button>
+          </form>
+          <form id="accountForm" class="acct-panel" data-acct-panel="points" hidden>
+          <div class="field">
+            <label for="accName">Nama kamu</label>
+            <input id="accName" type="text" placeholder="Contoh: Ihsan" autocomplete="name">
+            <span class="field-error-msg">Isi dulu nama kamu</span>
+          </div>
+          <div class="field">
+            <label for="accWa">Nomor WhatsApp</label>
+            <input id="accWa" type="tel" placeholder="Contoh: 081234567890" autocomplete="tel" inputmode="tel">
+            <span class="field-error-msg">Nomor WhatsApp tidak valid</span>
+          </div>
+          <button class="btn btn-caramel btn-block" id="accountBtn" type="submit">Cek Poin Saya</button>
+          <p class="track-msg" id="accountMsg" hidden></p>
+          <p class="account-result" id="accountResult" hidden></p>
+          <p class="account-tier" id="accountTier" hidden></p>
+          </form>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -283,7 +513,11 @@
         <div class="contact-item">
           <h3>Alamat</h3>
           <p>Jl. Sersan Abdullah, Sukadana, Lampung Timur</p>
-          <a class="btn btn-outline" href="https://www.openstreetmap.org/search?query=Jl.%20Sersan%20Abdullah%20Sukadana%20Lampung%20Timur" target="_blank" rel="noopener">Petunjuk Arah</a>
+          <div class="map-wrap reveal">
+            <iframe src="https://maps.google.com/maps?q=WGVV%2B8CC%20Sukadana&amp;output=embed" title="Peta lokasi Kedai Kue Nia" loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen></iframe>
+            <a class="map-overlay" href="https://maps.app.goo.gl/DyoCpnJDa67UPD1u6?g_st=ic" target="_blank" rel="noopener" aria-label="Buka lokasi di Google Maps"></a>
+          </div>
+          <a class="btn btn-outline" href="https://maps.app.goo.gl/DyoCpnJDa67UPD1u6?g_st=ic" target="_blank" rel="noopener">Petunjuk Arah</a>
         </div>
         <div class="contact-item">
           <h3>WhatsApp &amp; Instagram</h3>
@@ -309,7 +543,7 @@
   <div class="drawer-head">
     <h2>Keranjang Belanja</h2>
     <button class="icon-btn" id="cartClose" type="button" aria-label="Tutup keranjang">
-      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#3E2723" stroke-width="2" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>
+      <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#4B3B32" stroke-width="2.4" stroke-linecap="round"><path d="M5 5l14 14M19 5L5 19"/></svg>
     </button>
   </div>
   <div id="cartView">
@@ -345,7 +579,20 @@
         <div class="cart-breakdown" id="cartBreakdown">
           <div class="break-row"><span>Subtotal</span><b id="cartSubtotal">Rp0</b></div>
           <div class="break-row" id="cartVoucherRow" hidden><span>Diskon voucher <span id="cartVoucherRowCode"></span></span><b id="cartVoucherDisc">−Rp0</b></div>
+          <div class="break-row" id="cartFeeRow" hidden><span>Ongkir <span id="cartFeeZone"></span></span><b id="cartFee">Rp0</b></div>
         </div>
+      </div>
+      <div class="dsec">
+        <p class="dsec-title">Pengiriman</p>
+        <div class="method-row">
+          <button class="method-btn selected" type="button" data-delivery="ambil">Ambil Sendiri (Gratis)</button>
+          <button class="method-btn" type="button" data-delivery="antar">Diantar</button>
+        </div>
+        <div class="field" id="cartZoneField" hidden>
+          <label for="cartZoneSelect">Pilih area antar</label>
+          <select id="cartZoneSelect"></select>
+        </div>
+        <p class="zone-empty-msg" id="cartZoneEmptyMsg" hidden>Belum ada zona antar yang diatur — pilih Ambil Sendiri, atau tanya ongkir ke toko via <a href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20tanya%20ongkir%20antar." target="_blank" rel="noopener">WhatsApp</a>.</p>
       </div>
       <div class="dsec">
         <p class="dsec-title">Nama &amp; Catatan</p>
@@ -360,6 +607,7 @@
         </div>
       </div>
       <div class="dsec dsec-actions">
+        <p class="cart-tier" id="cartTier" hidden></p>
         <div class="cart-total"><span>Total</span><b id="cartTotal">Rp0</b></div>
         <button class="btn btn-green btn-block" id="checkoutBtn" type="button">Lanjut ke Pembayaran</button>
         <button class="btn btn-outline btn-block" id="clearCartBtn" type="button">Kosongkan Keranjang</button>
@@ -383,9 +631,11 @@
       <div class="dsec">
         <p class="dsec-title">Untuk</p>
         <div class="method-row">
-          <button class="method-btn selected" type="button" data-fulfil="today">Hari ini</button>
+          <button class="method-btn selected" type="button" data-fulfil="today" id="fulfilTodayBtn">Hari ini</button>
           <button class="method-btn" type="button" data-fulfil="tomorrow" id="fulfilTomorrowBtn">Besok</button>
         </div>
+        <p class="fulfil-error" id="fulfilError" hidden>Sudah lewat 16:00 — pilih Besok</p>
+        <p class="cutoff-note" id="cutoffNote" hidden></p>
       </div>
       <div class="dsec">
         <p class="dsec-title">Pengiriman</p>
@@ -398,6 +648,7 @@
           <select id="zoneSelect"></select>
           <span class="field-error-msg" id="zoneError">Pilih dulu area antarnya</span>
         </div>
+        <p class="zone-empty-msg" id="zoneEmptyMsg" hidden>Belum ada zona antar yang diatur — pilih Ambil Sendiri, atau tanya ongkir ke toko via <a href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20tanya%20ongkir%20antar." target="_blank" rel="noopener">WhatsApp</a>.</p>
       </div>
       <div class="dsec">
         <p class="dsec-title">Cara Bayar</p>
@@ -473,6 +724,20 @@
     </div>
   </div>
 </aside>
+
+<!-- tombol chat "Tanya Nia": cupcake khas toko kue (bukan gelembung/robot AI),
+     12px di atas tombol WA mengambang -->
+<button class="chat-float" id="chatToggle" type="button" aria-label="Tanya Nia">
+  <svg class="chat-cupcake" width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="3.8" r="1.2" fill="currentColor" stroke="none"/><path d="M4.5 11C4.5 8.2 6.5 6.6 8.4 7 9 5 10.4 4 12 4s3 1 3.6 3c1.9-.6 3.9 1 3.9 4H4.5z"/><path d="M5.5 12.5h13l-1.4 6.3a2 2 0 0 1-2 1.6H8.9a2 2 0 0 1-2-1.6L5.5 12.5z"/><path d="M10 14.5v3.6M12.2 14.5v4M14.4 14.5v3.6"/></svg>
+</button>
+<div class="chat-panel" id="chatPanel" hidden role="dialog" aria-label="Chat Tanya Nia">
+  <div class="chat-head"><span class="chat-avatar" aria-hidden="true"><svg class="chat-cupcake" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="3.8" r="1.2" fill="currentColor" stroke="none"/><path d="M4.5 11C4.5 8.2 6.5 6.6 8.4 7 9 5 10.4 4 12 4s3 1 3.6 3c1.9-.6 3.9 1 3.9 4H4.5z"/><path d="M5.5 12.5h13l-1.4 6.3a2 2 0 0 1-2 1.6H8.9a2 2 0 0 1-2-1.6L5.5 12.5z"/><path d="M10 14.5v3.6M12.2 14.5v4M14.4 14.5v3.6"/></svg></span><span class="chat-head-text"><b>Nia</b><span class="chat-head-sub">Barista Kedai Kue Nia · balasan otomatis</span></span><button class="chat-close" id="chatClose" type="button" aria-label="Tutup chat">×</button></div>
+  <div class="chat-history" id="chatHistory"></div>
+  <div class="chat-input-row">
+    <input id="chatInput" type="text" placeholder="Tanya harga, ongkir, stok…" autocomplete="off" enterkeyhint="send" aria-label="Tulis pertanyaanmu">
+    <button class="btn btn-caramel chat-send" id="chatSend" type="button">Kirim</button>
+  </div>
+</div>
 
 <!-- tombol WhatsApp mengambang: tautan asli, selalu terlihat -->
 <a class="wa-float" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia%2C%20saya%20mau%20tanya-tanya%20dulu." target="_blank" rel="noopener" aria-label="Chat WhatsApp Kedai Kue Nia">

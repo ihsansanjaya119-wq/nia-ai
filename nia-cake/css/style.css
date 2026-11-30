@@ -7,6 +7,7 @@
   --caramel: #C98A5E; --caramel-dark: #A96F47; --white: #ffffff;
   --green: #5E8C61; --green-dark: #476B4A; --line: #EAD9C2; --shadow: 0 6px 24px rgba(75,59,50,.08);
   --red: #C0392B; --red-soft: #FDF0EE;
+  --serif: 'Playfair Display', Georgia, 'Times New Roman', serif;
 }
 * { margin: 0; padding: 0; box-sizing: border-box; }
 html { scroll-behavior: smooth; }
@@ -29,21 +30,26 @@ a { color: inherit; }
 .btn-outline:hover { background: var(--brown); color: var(--cream); }
 .btn-block { width: 100%; }
 
-/* tombol ikon di header: cari & keranjang */
+/* tombol ikon di header: cari & keranjang — lingkaran krem dengan garis
+   halus supaya terbaca sebagai tombol, bukan sekadar gambar garis */
 .icon-btn { position: relative; display: inline-flex; align-items: center; justify-content: center;
-  width: 46px; height: 46px; border-radius: 50%; border: none; background: transparent; cursor: pointer; }
-.icon-btn:hover { background: var(--cream2); }
+  width: 46px; height: 46px; border-radius: 50%; border: 1px solid var(--line);
+  background: var(--cream2); cursor: pointer; }
+.icon-btn:hover { background: var(--sage); }
 .icon-btn:active { transform: scale(.94); }
-.cart-count { position: absolute; top: 2px; right: 0; min-width: 20px; height: 20px; padding: 0 5px;
-  border-radius: 999px; background: var(--caramel); color: #fff; font-size: 12px; font-weight: 700;
-  display: flex; align-items: center; justify-content: center; }
+.cart-count { position: absolute; top: 0; right: 0; min-width: 20px; height: 20px; padding: 0 5px;
+  border-radius: 999px; background: var(--caramel-dark); color: #fff; font-size: 12px; font-weight: 700;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 0 0 2px var(--cream); }
 .cart-count[hidden] { display: none; }
 
 /* header */
 header { position: sticky; top: 0; z-index: 50; background: rgba(252,248,241,.97);
   border-bottom: 1px solid var(--line); }
+/* begitu di-scroll, header jadi solid penuh + bayangan halus */
+header.scrolled { background: var(--cream); box-shadow: 0 2px 14px rgba(75,59,50,.12); }
 .nav { display: flex; align-items: center; gap: 8px; height: 64px; }
-.logo { font-family: 'Playfair Display', serif; font-size: 22px; font-weight: 700; text-decoration: none; margin-right: auto; order: 1; }
+.logo { font-family: var(--serif); font-size: 22px; font-weight: 700; text-decoration: none; margin-right: auto; order: 1; }
 .nav nav { order: 2; }
 .nav-actions { order: 3; }
 .nav-toggle { order: 4; }
@@ -58,7 +64,8 @@ header { position: sticky; top: 0; z-index: 50; background: rgba(252,248,241,.97
   bottom: 3px; width: 26px; height: 2px; border-radius: 2px; background: var(--caramel); opacity: .75; }
 .nav-cta { min-height: 44px; padding: 10px 20px; font-size: 15px; }
 .nav-check { position: absolute; opacity: 0; pointer-events: none; }
-.nav-toggle { display: none; background: none; border: none; cursor: pointer; padding: 12px; }
+.nav-toggle { display: none; background: var(--cream2); border: 1px solid var(--line);
+  border-radius: 50%; cursor: pointer; padding: 9px; }
 .nav-toggle svg { display: block; }
 /* garis tiga berubah jadi silang saat menu terbuka (murni CSS, jalan tanpa JavaScript) */
 .nav-toggle .icon-close { display: none; }
@@ -80,8 +87,8 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 
 /* hero — gaya landing page cafe: foto besar, tipografi besar, teks masuk
    pelan saat halaman dimuat (fade + naik sedikit, berurutan) */
-.hero { position: relative; }
-.hero img { width: 100%; height: clamp(480px, 74vh, 640px); object-fit: cover; }
+.hero { position: relative; min-height: 92vh; }
+.hero img { width: 100%; height: clamp(560px, 92vh, 900px); object-fit: cover; }
 .hero::after { content: ""; position: absolute; inset: 0;
   background: linear-gradient(to top, rgba(75,59,50,.78), rgba(75,59,50,.18) 55%, rgba(75,59,50,.05)); }
 .hero-text { position: absolute; left: 0; right: 0; bottom: 0; z-index: 2; color: #fff; padding-bottom: 44px; }
@@ -90,12 +97,18 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 .hero-text > *:nth-child(2) { animation-delay: .15s; }
 .hero-text > *:nth-child(3) { animation-delay: .25s; }
 @keyframes heroIn { from { opacity: 0; transform: translateY(22px); } to { opacity: 1; transform: none; } }
-.hero-text h1 { font-family: 'Playfair Display', serif; font-size: clamp(38px, 7vw, 64px); line-height: 1.08; max-width: 640px; }
+/* foto hero ikut muncul pelan saat halaman dimuat (bukan saat scroll) */
+.hero img { animation: heroImgIn .9s ease both; }
+@keyframes heroImgIn { from { opacity: 0; } to { opacity: 1; } }
+.hero-text h1 { font-family: var(--serif); font-size: clamp(38px, 7vw, 64px); line-height: 1.08; max-width: 640px; }
 .hero-text h1 em { font-style: normal; color: #F3D9B8; }
 .hero-text p { margin: 14px 0 24px; font-size: 18px; max-width: 540px; opacity: .95; }
 .hero-btns { display: flex; gap: 12px; flex-wrap: wrap; }
 .hero .btn-outline { color: #fff; border-color: #fff; }
-.hero .btn-outline:hover { background: #fff; color: var(--brown); }
+/* hover: latar putih + teks cocoa EKSPLISIT — var(--brown) jadi krem di
+   mode gelap dan tidak terbaca di atas putih (pola bug yang sama
+   dengan pil Member) */
+.hero .btn-outline:hover { background: #fff; color: #4B3B32; }
 
 /* animasi masuk saat scroll: elemen .reveal baru terlihat saat di-scroll
    ke area terlihat (diatur JavaScript lewat IntersectionObserver).
@@ -105,17 +118,49 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
   transition: opacity .6s ease, transform .6s cubic-bezier(.22,.61,.36,1); will-change: opacity, transform; }
 .js .reveal.visible { opacity: 1; transform: none; }
 
+/* layar intro saat halaman pertama dibuka: foto klepon memenuhi layar,
+   overlay gelap lembut supaya teks terbaca, nama toko putih Playfair +
+   bilah loading tipis. Tampil minimal ~1,6 detik, hilang otomatis lewat
+   JavaScript (fade + hapus dari DOM); kalau JavaScript mati, animasi CSS
+   di bawah memudarkannya sendiri setelah ~3 detik — toko tidak pernah
+   terkunci di balik intro. */
+.intro { position: fixed; inset: 0; z-index: 200; display: flex;
+  align-items: center; justify-content: center; text-align: center;
+  background: var(--brown);
+  transition: opacity .5s ease, visibility .5s ease;
+  animation: introAutoHide .6s ease 2.4s forwards; }
+.intro.hide { opacity: 0; visibility: hidden; pointer-events: none; }
+.intro-photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.intro-overlay { position: absolute; inset: 0;
+  background: linear-gradient(to top, rgba(43,28,20,.82), rgba(43,28,20,.38) 55%, rgba(43,28,20,.55)); }
+.intro-content { position: relative; z-index: 2; display: flex; flex-direction: column;
+  align-items: center; gap: 10px; padding: 24px; }
+.intro-brand { font-family: var(--serif); font-size: clamp(40px, 11vw, 60px); font-weight: 700;
+  line-height: 1.05; color: #fff; text-shadow: 0 2px 18px rgba(0,0,0,.35); }
+.intro-brand span { color: #F3D9B8; }
+.intro-sub { font-size: 15px; font-weight: 500; color: rgba(255,255,255,.92); letter-spacing: .02em; }
+.intro-bar { width: min(220px, 60vw); height: 4px; margin-top: 10px; border-radius: 999px;
+  background: rgba(255,255,255,.30); overflow: hidden; }
+.intro-bar span { display: block; height: 100%; width: 0; border-radius: 999px;
+  background: var(--caramel); animation: introBar 1.6s ease forwards; }
+@keyframes introBar { to { width: 100%; } }
+@keyframes introAutoHide { to { opacity: 0; visibility: hidden; pointer-events: none; } }
+/* begitu JavaScript jalan, animasi fallback dimatikan — JS yang mengatur */
+.js .intro { animation: none; }
+/* kunci scroll badan halaman selama intro tampil (diatur JavaScript) */
+body.intro-on { overflow: hidden; }
+
 /* statistik: satu keluarga krem dengan halaman — bukan lagi papan cokelat gelap
    di tengah halaman, supaya alirannya nyatu dari hero ke menu */
 .stats { background: var(--cream2); color: var(--brown); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
 .stats .wrap { display: grid; grid-template-columns: repeat(3, 1fr); text-align: center; padding-top: 26px; padding-bottom: 26px; }
-.stats b { display: block; font-family: 'Playfair Display', serif; font-size: 32px; line-height: 1.1; color: var(--caramel-dark); }
+.stats b { display: block; font-family: var(--serif); font-size: 32px; line-height: 1.1; color: var(--caramel-dark); }
 .stats span { font-size: 14px; opacity: .85; }
 
 /* section umum */
 section { padding: 64px 0; }
 .sec-head { text-align: center; max-width: 620px; margin: 0 auto 36px; }
-.sec-head h2 { font-family: 'Playfair Display', serif; font-size: 32px; line-height: 1.2; }
+.sec-head h2 { font-family: var(--serif); font-size: 32px; line-height: 1.2; }
 .sec-head p { margin-top: 10px; color: var(--brown-soft); }
 
 /* menu */
@@ -127,9 +172,10 @@ section { padding: 64px 0; }
 .card img { width: 100%; height: 200px; object-fit: cover; transition: transform .4s ease; }
 .card:hover img { transform: scale(1.04); }
 .card-body { padding: 18px 18px 20px; display: flex; flex-direction: column; flex: 1; }
-.card-body h3 { font-size: 19px; }
-.card-body .isi { color: var(--brown-soft); font-size: 14px; margin: 2px 0 10px; }
-.card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.card-body h3 { font-family: var(--serif); font-size: 21px; line-height: 1.25; }
+.card-body .isi { color: var(--brown-soft); font-size: 14px; margin: 6px 0 12px; }
+.card-foot { display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  border-top: 1px solid var(--line); padding-top: 12px; }
 .price { font-weight: 700; font-size: 18px; color: var(--caramel-dark); }
 .card-actions { display: flex; gap: 10px; margin-top: 14px; }
 .card-actions .btn { flex: 1; min-height: 46px; padding: 10px 12px; font-size: 14px; }
@@ -159,15 +205,15 @@ section { padding: 64px 0; }
 .stock-out-notice[hidden] { display: none; }
 .no-result { text-align: center; color: var(--brown-soft); padding: 24px 0; }
 
-/* tentang */
-.about { background: var(--cream2); }
+/* tentang — section gelap cocoa di antara section krem */
+.about { background: var(--brown); color: var(--cream); }
 .about-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; }
 .about-grid img { border-radius: 18px; box-shadow: var(--shadow); width: 100%; height: 320px; object-fit: cover; }
-.about-grid h2 { font-family: 'Playfair Display', serif; font-size: 30px; line-height: 1.25; margin-bottom: 12px; }
-.about-grid p { color: var(--brown-soft); margin-bottom: 12px; }
+.about-grid h2 { font-family: var(--serif); font-size: 30px; line-height: 1.25; margin-bottom: 12px; color: var(--cream); }
+.about-grid p { color: rgba(252,248,241,.85); margin-bottom: 12px; }
 .about-grid ul { list-style: none; margin-top: 16px; }
-.about-grid li { padding: 6px 0 6px 30px; position: relative; }
-.about-grid li::before { content: "✓"; position: absolute; left: 0; color: var(--green); font-weight: 700; }
+.about-grid li { padding: 6px 0 6px 30px; position: relative; color: rgba(252,248,241,.92); }
+.about-grid li::before { content: "✓"; position: absolute; left: 0; color: var(--sage); font-weight: 700; }
 
 /* pesan cepat */
 .order-box { max-width: 560px; margin: 0 auto; background: var(--white); border: 1px solid var(--line);
@@ -188,7 +234,7 @@ section { padding: 64px 0; }
 /* kontak: TIDAK lagi papan gelap sendiri — latar sage pucat yang lembut,
    satu keluarga dengan halaman, teks cokelat terbaca jelas */
 .contact { background: var(--sage); color: var(--brown); }
-.contact h2 { font-family: 'Playfair Display', serif; font-size: 30px; margin-bottom: 8px; }
+.contact h2 { font-family: var(--serif); font-size: 30px; margin-bottom: 8px; }
 .contact p { opacity: .9; }
 .contact-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; margin-top: 28px; }
 .contact-item { background: var(--white); border: 1px solid var(--line);
@@ -196,6 +242,14 @@ section { padding: 64px 0; }
 .contact-item h3 { font-size: 16px; margin-bottom: 6px; }
 .contact-item p { font-size: 15px; opacity: .9; }
 .contact-item .btn { margin-top: 14px; }
+/* peta lokasi: lebar penuh, tinggi tetap, bingkai sesuai palet */
+/* peta menyatu di kartu Alamat: ketuk peta = buka Google Maps (overlay link) */
+.map-wrap { position: relative; margin: 14px 0; border: 1px solid var(--line); border-radius: 16px; overflow: hidden; background: var(--white); }
+.map-wrap iframe { display: block; width: 100%; height: 240px; border: 0; }
+.map-overlay { position: absolute; inset: 0; }
+
+/* sub-judul kecil di bawah h2 "Cerita Kami" */
+.about-sub { font-size: 16px; font-weight: 600; color: var(--sage); margin-bottom: 12px; }
 
 footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); font-size: 14px; }
 
@@ -210,7 +264,7 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
   transform: translateX(102%); transition: transform .3s cubic-bezier(.22,.61,.36,1); }
 .drawer.open { transform: translateX(0); }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; padding: 18px 20px; border-bottom: 1px solid var(--line); }
-.drawer-head h2 { font-family: 'Playfair Display', serif; font-size: 22px; }
+.drawer-head h2 { font-family: var(--serif); font-size: 22px; }
 .cart-empty { padding: 32px 20px; text-align: center; color: var(--brown-soft); }
 .cart-items { flex: none; overflow-y: visible; padding: 8px 20px 12px; }
 .cart-item { display: flex; gap: 12px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
@@ -252,13 +306,19 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
   -webkit-overflow-scrolling: touch; overscroll-behavior: contain; }
 #cartView[hidden], #payView[hidden], #proofView[hidden] { display: none; }
 .pay-body { padding: 20px; }
-.pay-body h3 { font-family: 'Playfair Display', serif; font-size: 22px; margin: 12px 0 6px; }
+.pay-body h3 { font-family: var(--serif); font-size: 22px; margin: 12px 0 6px; }
 .pay-summary { color: var(--brown-soft); margin-bottom: 16px; }
 .pay-summary b { color: var(--caramel-dark); font-size: 18px; }
 .method-row { display: flex; gap: 10px; margin-bottom: 16px; }
 .method-btn { flex: 1; min-height: 48px; border-radius: 12px; border: 1.5px solid var(--line);
   background: var(--white); font-family: inherit; font-size: 15px; font-weight: 600; cursor: pointer; color: var(--brown); }
 .method-btn.selected { border-color: var(--caramel); background: var(--cream2); color: var(--caramel-dark); }
+/* "Hari ini" terkunci setelah 16:00 WIB: tampak nonaktif; kalau tetap
+   dipencet, error seperti validasi nama (bingkai merah + goyang + hint) */
+.method-btn.locked { opacity: .45; cursor: not-allowed; }
+.method-btn.field-error { border-color: #C0392B; background: #FDF0EE; color: #C0392B; }
+.fulfil-error { display: none; color: #C0392B; font-size: 13px; font-weight: 600; margin: -8px 0 12px; }
+.fulfil-error.show { display: block; }
 .pay-panel { background: var(--white); border: 1px solid var(--line); border-radius: 14px;
   padding: 16px; margin-bottom: 16px; text-align: center; }
 .pay-panel p { font-size: 14px; color: var(--brown-soft); }
@@ -342,7 +402,8 @@ a.btn-disabled { opacity: .45; pointer-events: none; }
   .about-grid { grid-template-columns: 1fr; gap: 24px; }
 }
 @media (max-width: 640px) {
-  .hero img { height: 440px; }
+  .hero { min-height: 70vh; }
+  .hero img { height: 70vh; min-height: 420px; }
   .hero-text h1 { font-size: 30px; }
   .hero-text p { font-size: 15px; }
   .menu-grid { grid-template-columns: 1fr; }
@@ -358,6 +419,9 @@ a.btn-disabled { opacity: .45; pointer-events: none; }
   /* menu HP dibuka oleh checkbox — jalan tanpa JavaScript */
   .nav-check:checked ~ nav .nav-links { display: flex; }
   .sticky-order { display: block; }
+  /* chip filter di HP diatur di blok paling akhir file (lihat bawah) —
+     aturan di sini dulu ditimpa aturan dasar yang datang belakangan,
+     sehingga chip "Promo" sempat turun ke baris kedua di HP sungguhan. */
 }
 
 /* ---- 7 fitur baru: pengingat stok, pre-order, voucher, ulasan,
@@ -435,7 +499,9 @@ section[id] { scroll-margin-top: 76px; }
    semua elemen langsung tampil penuh (tidak ada yang tersembunyi) */
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
-  .hero-text > * { animation: none; }
+  .hero-text > *, .hero img { animation: none; }
+  .intro-bar span { animation: none; width: 100%; }
+  .intro { transition-duration: .2s; }
   .js .reveal { opacity: 1; transform: none; transition: none; will-change: auto; }
   .card, .review-card { transition: none; }
   .card:hover, .review-card:hover { transform: none; }
@@ -486,3 +552,222 @@ section[id] { scroll-margin-top: 76px; }
 @media (prefers-reduced-motion: reduce) {
   .wa-float, .order-toast, .ship-progress-bar span { transition: none; }
 }
+
+/* ---- tampilan premium + fitur gelombang 1 (toko) ---- */
+/* filter & urutkan menu: chip di atas grid */
+.menu-filters { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-bottom: 18px; }
+.chip { min-height: 44px; padding: 10px 20px; border-radius: 999px; border: 1.5px solid var(--line);
+  background: var(--white); font-family: inherit; font-size: 14px; font-weight: 600;
+  cursor: pointer; color: var(--brown); transition: background .12s ease, color .12s ease; }
+.chip:hover { border-color: var(--caramel); }
+.chip.selected { background: var(--green); border-color: var(--green); color: #fff; }
+.filter-note { text-align: center; color: var(--brown-soft); font-size: 14px; margin-bottom: 16px; }
+.filter-note[hidden] { display: none; }
+/* catatan batas pesan hari ini di langkah bayar */
+.cutoff-note { font-size: 13px; font-weight: 600; color: var(--caramel-dark);
+  background: var(--cream2); border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px 12px; margin-bottom: 16px; }
+.cutoff-note[hidden] { display: none; }
+.field textarea { width: 100%; min-height: 84px; padding: 12px 14px; border: 1.5px solid var(--line);
+  border-radius: 12px; font-family: inherit; font-size: 16px; background: var(--cream); color: var(--brown); resize: vertical; }
+.field textarea:focus { outline: 2px solid var(--caramel); border-color: var(--caramel); }
+/* poin pelanggan di hasil lacak + kotak cek poin */
+.track-points { font-weight: 600; margin-top: 8px; }
+.track-points b { color: var(--caramel-dark); }
+.box-title { font-family: var(--serif); font-size: 22px; margin-bottom: 6px; text-align: center; }
+#accountBox { margin-top: 20px; }
+#accountBox[hidden] { display: none; }
+.account-result { text-align: center; font-weight: 700; color: var(--green-dark); margin-top: 12px; }
+.account-result[hidden] { display: none; }
+/* langganan mingguan: tersembunyi sampai server mengonfirmasi endpointnya */
+#langganan[hidden] { display: none; }
+/* foto di kartu ulasan */
+.review-photo { width: 100%; max-height: 180px; object-fit: cover; border-radius: 12px; margin: 6px 0; }
+
+/* ---- chip filter di HP: SATU BARIS, tidak pernah wrap ----
+   Blok ini sengaja diletakkan PALING AKHIR di file supaya menang atas
+   aturan dasar .menu-filters/.chip. Penyebab bug sebelumnya: aturan
+   media query lama terletak SEBELUM aturan dasar, jadi flex-wrap: wrap
+   dan padding besar dari aturan dasar menimpanya — chip "Promo" turun
+   ke baris kedua di HP sungguhan. flex-wrap: nowrap + overflow-x: auto
+   membuat wrap mustahil berapa pun lebar layarnya; baris bisa digeser
+   bila keempat chip tidak muat. */
+@media (max-width: 640px) {
+  .menu-filters { flex-wrap: nowrap; overflow-x: auto; justify-content: flex-start;
+    gap: 8px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  .menu-filters::-webkit-scrollbar { display: none; }
+  .chip { flex-shrink: 0; white-space: nowrap; min-height: 40px; padding: 9px 13px; font-size: 13px; }
+}
+
+/* ---- Gelombang A: chat Tanya Nia, mode gelap, tier, estimator ongkir ---- */
+/* tombol chat mengambang: 12px di atas tombol WA (56px) — desktop 88px,
+   HP 152px (WA di 84px) — supaya tidak menumpuk */
+.chat-float { position: fixed; right: 20px; bottom: 88px; z-index: 65; width: 56px; height: 56px;
+  border-radius: 50%; background: var(--caramel); color: #fff; display: flex; align-items: center;
+  justify-content: center; box-shadow: 0 6px 20px rgba(169,111,71,.45); border: none; cursor: pointer; }
+.chat-float:hover { background: var(--caramel-dark); }
+.chat-float:active { transform: scale(.94); }
+.chat-panel { position: fixed; right: 20px; bottom: 156px; z-index: 66; width: min(340px, calc(100vw - 32px));
+  max-height: min(480px, calc(100vh - 220px)); background: var(--white); border: 1px solid var(--line);
+  border-radius: 16px; box-shadow: var(--shadow); display: flex; flex-direction: column; overflow: hidden; }
+.chat-panel[hidden] { display: none; }
+.chat-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px;
+  background: var(--cream2); border-bottom: 1px solid var(--line); }
+/* avatar "Nia" barista: lingkaran cocoa/krem + ikon cupcake (bukan robot AI).
+   Warna lewat variabel supaya terbalik rapi di mode gelap. */
+.chat-avatar { width: 40px; height: 40px; flex-shrink: 0; border-radius: 50%;
+  background: var(--brown); color: var(--cream); display: flex; align-items: center; justify-content: center; }
+.chat-head-text { display: flex; flex-direction: column; line-height: 1.25; min-width: 0; }
+.chat-head-text .chat-head-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.chat-head b { font-family: var(--serif); font-size: 17px; }
+.chat-head-sub { font-size: 12px; color: var(--brown-soft); }
+.chat-close { margin-left: auto; width: 30px; height: 30px; border: 0; border-radius: 50%;
+  background: transparent; color: var(--brown-soft); font-size: 20px; line-height: 1; cursor: pointer; }
+.chat-close:hover { background: var(--cream); }
+.chat-history { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px; display: flex; flex-direction: column;
+  gap: 8px; min-height: 160px; }
+.chat-msg { max-width: 85%; padding: 9px 12px; border-radius: 14px; font-size: 14px; line-height: 1.5; }
+.chat-msg.user { align-self: flex-end; background: var(--caramel); color: #fff; border-bottom-right-radius: 4px; }
+.chat-msg.bot { align-self: flex-start; background: var(--sage); color: var(--brown); border-bottom-left-radius: 4px; }
+.chat-msg.typing { color: var(--brown-soft); font-style: italic; }
+.chat-source { display: block; font-size: 11px; opacity: .75; margin-top: 4px; }
+.chat-input-row { display: flex; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--line); }
+.chat-input-row input { flex: 1; min-width: 0; min-height: 44px; padding: 10px 12px;
+  border: 1.5px solid var(--line); border-radius: 999px; font-family: inherit; font-size: 15px;
+  background: var(--cream); color: var(--brown); }
+.chat-input-row input:focus { outline: 2px solid var(--caramel); border-color: var(--caramel); }
+.chat-send { min-height: 44px; padding: 10px 18px; font-size: 14px; }
+@media (max-width: 640px) {
+  .chat-float { bottom: 152px; right: 16px; }
+  /* lembaran bawah penuh (bottom sheet) di HP: selebar layar, latar
+     opak — tidak ada chip/foto/kontrol halaman yang tembus. Tinggi
+     mengikuti visualViewport lewat JavaScript (fitChatPanel) supaya
+     panel duduk tepat di atas keyboard HP; 100dvh cadangan bila
+     visualViewport tidak tersedia. */
+  .chat-panel { left: 0; right: 0; bottom: 0; width: 100%; max-height: none;
+    height: 100dvh; border-radius: 18px 18px 0 0; border-bottom: none;
+    box-shadow: 0 -8px 32px rgba(0,0,0,.28); }
+}
+
+/* tombol mode gelap di header: bulan di mode terang, matahari di mode gelap */
+.theme-toggle .icon-sun { display: none; }
+html.dark .theme-toggle .icon-sun { display: block; }
+html.dark .theme-toggle .icon-moon { display: none; }
+
+/* badge + keterangan tier member (lacak pesanan, kotak akun, laci keranjang) */
+.tier-badge { display: inline-block; padding: 2px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 700; color: #fff; margin-right: 6px; }
+.tier-bronze { background: #8A5A38; } /* digelapkan dari #A96F47 supaya teks putih kontras >= 4.5 */
+.tier-silver { background: #66707E; } /* digelapkan dari #7C8794 supaya teks putih kontras >= 4.5 (badge header) */
+.tier-gold { background: #8A6508; } /* digelapkan dari #B8860B supaya teks putih kontras >= 4.5 */
+.track-tier, .account-tier, .cart-tier { font-size: 14px; font-weight: 600; color: var(--brown); }
+.track-tier[hidden], .account-tier[hidden], .cart-tier[hidden] { display: none; }
+.track-tier { margin-top: 8px; }
+.account-tier { text-align: center; margin-top: 8px; }
+.cart-tier { margin: 0 0 4px; }
+/* pesan "belum ada zona antar" di laci + langkah bayar (Perbaikan 2):
+   papan krem kecil dengan tautan WhatsApp nyata — bukan diam */
+.zone-empty-msg { font-size: 13px; line-height: 1.55; color: var(--brown);
+  background: var(--cream2); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 12px; margin-top: 8px; }
+.zone-empty-msg[hidden] { display: none; }
+.zone-empty-msg a { color: var(--green-dark); font-weight: 700; }
+/* kartu "Member" di bagian Lacak Pesanan (Perbaikan 4) */
+.member-card { scroll-margin-top: 80px; }
+.member-card-body { font-size: 15px; font-weight: 600; color: var(--brown); }
+.member-card-body[hidden] { display: none; }
+#memberCardGuest[hidden] { display: none; }
+.member-card .btn { margin-top: 4px; }
+.tier-list { display: flex; flex-direction: column; gap: 8px; margin: 14px 0 8px; }
+.tier-row { display: flex; align-items: center; gap: 10px; font-size: 14px; }
+.tier-row > span:nth-child(2) { flex: 1; color: var(--brown-soft); }
+.tier-row b { font-size: 13px; white-space: nowrap; }
+/* pil "Member" di hero (pintu masuk utama member setelah badge keluar
+   dari header): di bawah tombol hero, medal + teks selaras; latar
+   putih di atas foto hero. WARNA EKSPLISIT (bukan variabel tema):
+   latar putih + teks cocoa gelap #4B3B32 + medal terracotta gelap,
+   supaya tetap terbaca di mode terang MAUPUN gelap — variabel
+   --brown jadi krem di mode gelap dan tidak terbaca di atas putih.
+   Varian tier: pil tetap putih, teks + medal memakai warna tier yang
+   sudah digelapkan (kontras >= 4,5 di atas putih). */
+.hero-member { display: inline-flex; align-items: center; gap: 8px; margin-top: 16px;
+  padding: 10px 18px; border-radius: 999px; background: #fff; color: #4B3B32;
+  font-size: 14px; font-weight: 700; text-decoration: none;
+  border: 1px solid rgba(255,255,255,.9); box-shadow: 0 4px 16px rgba(0,0,0,.25); }
+.hero-member:hover { background: #fff; }
+.hero-member-medal { flex-shrink: 0; color: #8A5A38; }
+.hero-member.tier-bronze { background: #fff; border-color: #fff; color: #8A5A38; }
+.hero-member.tier-bronze .hero-member-medal { color: #8A5A38; }
+.hero-member.tier-silver { background: #fff; border-color: #fff; color: #66707E; }
+.hero-member.tier-silver .hero-member-medal { color: #66707E; }
+.hero-member.tier-gold { background: #fff; border-color: #fff; color: #8A6508; }
+.hero-member.tier-gold .hero-member-medal { color: #8A6508; }
+.hero-text > *:nth-child(4) { animation-delay: .35s; }
+@media (max-width: 400px) {
+  /* header 360px: logo satu baris (tanpa badge member lagi) — font
+     mengecil + jarak antar-ikon dirapatkan supaya muat */
+  .logo { font-size: 18px; white-space: nowrap; }
+  .nav { gap: 4px; }
+  .icon-btn { width: 44px; height: 44px; }
+  .nav-toggle { padding: 8px; }
+}
+/* keterangan "Untuk: Hari ini/Besok" di hasil lacak pesanan */
+.track-fulfil { font-size: 14px; font-weight: 600; margin-top: 6px; }
+.track-fulfil[hidden] { display: none; }
+
+/* ---- mode gelap: palet cocoa gelap, teks krem, aksen tetap ----
+   Semua warna lewat variabel, jadi seluruh section ikut gelap. Foto kue
+   dan intro tidak diubah. Aturan di bawah memperbaiki tempat yang
+   variabelnya dipakai ganda (mis. --brown sebagai latar .about) atau
+   yang kontrasnya jatuh kalau variabelnya diterangkan. */
+html.dark {
+  --cream: #2B1C14; --cream2: #3A2A20; --sage: #33261B;
+  --brown: #F6EAD8; --brown-soft: #D3BEA4;
+  --caramel: #D89B6E; --caramel-dark: #E8B98C;
+  --white: #3A2A20; --green: #5E8C61; --green-dark: #A9D3AF;
+  --line: #5B4636; --shadow: 0 6px 24px rgba(0,0,0,.45);
+  --red: #E88A7A; --red-soft: #47241F;
+}
+html.dark header { background: rgba(43,28,20,.97); }
+html.dark header.scrolled { background: #2B1C14; }
+html.dark .search-bar { background: #2B1C14; }
+html.dark .sticky-order { background: rgba(43,28,20,.97); }
+html.dark .nav-toggle { background: #3A2A20; }
+/* ikon garis header (cari, keranjang, menu) memakai stroke gelap di HTML —
+   di mode gelap harus terang supaya terlihat */
+html.dark .nav-toggle svg, html.dark .icon-btn svg { stroke: #F6EAD8; }
+/* Cerita Kami tetap section cocoa gelap (bukan ikut terang karena --brown) */
+html.dark .about { background: #241610; }
+html.dark .about-grid h2 { color: #F6EAD8; }
+html.dark .about-grid p { color: rgba(246,234,216,.85); }
+html.dark .about-grid li { color: rgba(246,234,216,.92); }
+html.dark .about-sub { color: #A9D3AF; }
+/* tombol/lencana yang latarnya variabel terang + teks putih: kembalikan
+   ke warna gelap aslinya supaya teks putih tetap terbaca */
+html.dark .btn-green:hover { background: #4C7A50; }
+html.dark .btn-caramel:hover { background: #A96F47; }
+html.dark .chat-float:hover { background: #A96F47; }
+html.dark .best-badge { background: #A96F47; }
+html.dark .track-step.now { background: #A96F47; }
+html.dark .cart-count { background: #A96F47; }
+/* validasi merah: latar merah muda terang diganti merah gelap */
+html.dark .field input.field-error, html.dark .field select.field-error { background: #47241F; color: #F6EAD8; }
+html.dark .method-btn.field-error { background: #47241F; color: #E88A7A; }
+/* pil-pil kecil yang latarnya terang di mode terang */
+html.dark .promo-countdown { background: rgba(0,0,0,.30); color: #A9D3AF; }
+html.dark .stock-info.low { background: #4A3419; color: #E8C87A; }
+html.dark .toast { background: #F6EAD8; color: #2B1C14; }
+@media (prefers-reduced-motion: reduce) {
+  .chat-float { transition: none; }
+}
+
+/* ---- akun member (Gelombang C): tab Masuk/Daftar/Akun Lama/Cek Poin ---- */
+.acct-tabs { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0 4px; }
+.acct-tab { flex: 1 1 auto; padding: 9px 6px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font: inherit; font-size: 14px; font-weight: 600; color: var(--brown); cursor: pointer; white-space: nowrap; }
+.acct-tab.selected { background: var(--caramel); border-color: var(--caramel); color: #fff; }
+.acct-panel[hidden] { display: none; }
+.account-loggedin { text-align: center; font-weight: 700; color: var(--brown); margin: 8px 0; }
+#accountLoggedIn .account-tier { text-align: center; margin: 8px 0 12px; }
+#accountLoggedIn[hidden], #accountForms[hidden] { display: none; }
+html.dark .acct-tab { border-color: #5A4636; color: #F6EAD8; }
+html.dark .acct-tab.selected { background: var(--caramel-dark); border-color: var(--caramel-dark); color: #fff; }

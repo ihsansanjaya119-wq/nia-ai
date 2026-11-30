@@ -59,6 +59,29 @@ const SEED_SETTINGS = { open: true, freeShippingThreshold: 50000, openMessage: D
 /* Foto kue pengganti (diunggah pemilik dari dashboard). */
 const CAKE_PHOTOS_DIR = path.join(DATA_DIR, 'cake-photos');
 const MAX_CAKE_PHOTO_BYTES = 12 * 1024 * 1024; // 12 MB (ukuran file foto asli)
+/* Akun pelanggan + poin (data/accounts.json), langganan mingguan
+   (data/subscriptions.json), catatan penukaran poin
+   (data/points-redemptions.json), foto ulasan
+   (data/review-photos/<id>.jpg). */
+const ACCOUNTS_FILE = path.join(DATA_DIR, 'accounts.json');
+/* Sesi login member (data/sessions.json): {token, email, createdAt,
+   expiresAt}. Token dibuat acak 32 byte, berlaku 30 hari. */
+const SESSIONS_FILE = path.join(DATA_DIR, 'sessions.json');
+const SESSION_TTL_MS = 30 * 24 * 3600 * 1000; // 30 hari
+const SUBSCRIPTIONS_FILE = path.join(DATA_DIR, 'subscriptions.json');
+const REDEMPTIONS_FILE = path.join(DATA_DIR, 'points-redemptions.json');
+const VISITS_FILE = path.join(DATA_DIR, 'visits.json');
+const REVIEW_PHOTOS_DIR = path.join(DATA_DIR, 'review-photos');
+/* Jejak agen (fitur lomba 2): log aktivitas agen, data/agent-log.json. */
+const AGENT_LOG_FILE = path.join(DATA_DIR, 'agent-log.json');
+/* Kunci API Gemini yang ditempel lewat dashboard (bukan env).
+   Ditulis mode 0600, TIDAK PERNAH dikirim utuh ke browser. */
+const GEMINI_KEY_FILE = path.join(DATA_DIR, 'gemini-key.json');
+/* Kata sandi dashboard (hash scrypt + salt, bukan kata sandi polos)
+   + sesi login dashboard (token acak, 30 hari). */
+const DASHBOARD_PASSWORD_FILE = path.join(DATA_DIR, 'dashboard-password.json');
+const DASHBOARD_SESSIONS_FILE = path.join(DATA_DIR, 'dashboard-sessions.json');
+const MAX_REVIEW_PHOTO_BYTES = 12 * 1024 * 1024; // 12 MB (sama seperti foto kue)
 
 const PORT = parseInt(process.env.PORT, 10) || 3000;
 const WA_NUMBER = '6285758981324';
@@ -145,16 +168,247 @@ function parseCakePhoto(dataUrl) {
   if (buf.length > MAX_CAKE_PHOTO_BYTES) return { error: 'Foto kue terlalu besar (maks 12 MB).' };
   return { buf: buf };
 }
+/* Validasi foto ulasan (data URL JPEG, batas 12 MB — pola sama seperti
+   foto kue; foto disimpan di data/review-photos/<id-ulasan>.jpg). */
+function parseReviewPhoto(dataUrl) {
+  if (typeof dataUrl !== 'string') return { error: 'Foto ulasan tidak valid.' };
+  const m = /^data:image\/(jpeg|jpg);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl.trim());
+  if (!m) return { error: 'Foto ulasan harus JPG.' };
+  let buf;
+  try { buf = Buffer.from(m[2], 'base64'); } catch (e) { return { error: 'Foto ulasan tidak valid.' }; }
+  if (!buf.length) return { error: 'Foto ulasan tidak valid.' };
+  if (buf.length > MAX_REVIEW_PHOTO_BYTES) return { error: 'Foto ulasan terlalu besar (maks 12 MB).' };
+  return { buf: buf };
+}
 
 function fmt(n) { return 'Rp' + Number(n).toLocaleString('id-ID'); }
-function aiMode() { return process.env.GEMINI_API_KEY ? 'gemini' : 'simulasi'; }
+function aiMode() { return effectiveGeminiKey() ? 'gemini' : 'simulasi'; }
+
+/* ---- Status agen jujur (fitur lomba 3) ----
+   aiMode() lama hanya cek key ADA/TIDAK — menipu kalau key sudah
+   kadaluarsa. Cache ini menyimpan hasil UJI NYATA ke Gemini
+   (satu panggilan kecil "OK"), berlaku 10 menit. */
+var agentHealthCache = { status: null, checkedAt: null, detail: '' };
+var AGENT_HEALTH_TTL_MS = 10 * 60 * 1000;
+/* ---- Kunci API Gemini: dashboard DIDAHULUKAN atas env ----
+   Alasan: env GEMINI_API_KEY di FadeHost saat ini berisi kunci gratisan
+   yang SUDAH KADALUWARSA. Kalau env diprioritaskan, kunci baru yang
+   ditempel user di dashboard tidak akan pernah dipakai — user tetap
+   harus utak-atik FadeHost, padahal dia minta cukup tempel di dashboard.
+   Jadi: kunci dashboard dipakai duluan; env hanya fallback kalau tidak
+   ada kunci dashboard; hapus kunci dashboard = kembali ke env. */
+var dashboardKeyCache = { key: null, mtimeMs: 0, checked: false };
+function readDashboardKey() {
+  try {
+    const st = fs.statSync(GEMINI_KEY_FILE);
+    if (dashboardKeyCache.checked && st.mtimeMs === dashboardKeyCache.mtimeMs) {
+      return dashboardKeyCache.key;
+    }
+    const raw = JSON.parse(fs.readFileSync(GEMINI_KEY_FILE, 'utf8'));
+    const k = (raw && typeof raw.key === 'string') ? raw.key.trim() : '';
+    dashboardKeyCache = { key: k || null, mtimeMs: st.mtimeMs, checked: true };
+    return dashboardKeyCache.key;
+  } catch (e) {
+    dashboardKeyCache = { key: null, mtimeMs: 0, checked: true };
+    return null;
+  }
+}
+function effectiveGeminiKey() {
+  const dk = readDashboardKey();
+  if (dk) return dk;
+  return process.env.GEMINI_API_KEY || null;
+}
+function geminiKeySource() {
+  if (readDashboardKey()) return 'dashboard';
+  if (process.env.GEMINI_API_KEY) return 'env';
+  return 'none';
+}
+function maskGeminiKey(k) {
+  if (!k) return '';
+  return '••••' + String(k).slice(-4);
+}
+function clearHealthCache() {
+  agentHealthCache = { status: null, checkedAt: null, detail: '' };
+}
+function saveDashboardKey(key) {
+  ensureDataDir();
+  fs.writeFileSync(GEMINI_KEY_FILE,
+    JSON.stringify({ key: key, savedAt: new Date().toISOString() }), { mode: 0o600 });
+  try { fs.chmodSync(GEMINI_KEY_FILE, 0o600); } catch (e) {}
+  dashboardKeyCache = { key: null, mtimeMs: 0, checked: false };
+}
+function deleteDashboardKey() {
+  try { fs.unlinkSync(GEMINI_KEY_FILE); } catch (e) {}
+  dashboardKeyCache = { key: null, mtimeMs: 0, checked: false };
+}
+function hasGeminiKey() { return !!effectiveGeminiKey(); }
+
+/* ---- Kata sandi dashboard (dibuat user sendiri di dashboard) ----
+   Hash scrypt + salt (pola sama seperti akun member), di
+   DATA_DIR/dashboard-password.json — kata sandi polos TIDAK PERNAH
+   disimpan. Tidak ada jalan pintas/reset lewat kode: kalau lupa,
+   hapus file itu lewat panel Files/Terminal FadeHost.
+   Sesi login: token acak 32 byte di DATA_DIR/dashboard-sessions.json,
+   berlaku 30 hari di perangkat itu. */
+var DASHBOARD_SESSION_TTL_MS = 30 * 24 * 3600 * 1000;
+function loadDashboardPassword() {
+  try {
+    if (!fs.existsSync(DASHBOARD_PASSWORD_FILE)) return null;
+    const p = JSON.parse(fs.readFileSync(DASHBOARD_PASSWORD_FILE, 'utf8'));
+    return (p && p.algo === 'scrypt' && p.salt && p.hash) ? p : null;
+  } catch (e) { return null; }
+}
+function saveDashboardPassword(hashObj) {
+  ensureDataDir();
+  fs.writeFileSync(DASHBOARD_PASSWORD_FILE, JSON.stringify(hashObj), { mode: 0o600 });
+  try { fs.chmodSync(DASHBOARD_PASSWORD_FILE, 0o600); } catch (e) {}
+}
+function loadDashboardSessions() {
+  const s = loadJson(DASHBOARD_SESSIONS_FILE, []);
+  return Array.isArray(s) ? s : [];
+}
+function saveDashboardSessions(s) { saveJson(DASHBOARD_SESSIONS_FILE, s); }
+function pruneDashboardSessions() {
+  const now = Date.now();
+  const kept = loadDashboardSessions().filter(function (x) {
+    return x && x.token && new Date(x.expiresAt).getTime() > now;
+  });
+  saveDashboardSessions(kept);
+  return kept;
+}
+function createDashboardSession() {
+  const sessions = pruneDashboardSessions();
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  sessions.push({ token: token, createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + DASHBOARD_SESSION_TTL_MS).toISOString() });
+  saveDashboardSessions(sessions);
+  return token;
+}
+function dashboardTokenFromReq(req) {
+  const h = req.headers && req.headers.authorization;
+  if (!h) return null;
+  const m = /^Bearer\s+(.+)$/.exec(String(h));
+  return m ? m[1].trim() : null;
+}
+function isDashboardAuthed(req) {
+  const token = dashboardTokenFromReq(req);
+  if (!token) return false;
+  const sessions = pruneDashboardSessions();
+  return sessions.some(function (s) {
+    try {
+      const a = Buffer.from(String(s.token));
+      const b = Buffer.from(token);
+      return a.length === b.length && crypto.timingSafeEqual(a, b);
+    } catch (e) { return false; }
+  });
+}
+function invalidateDashboardSessions() { saveDashboardSessions([]); }
+
+/* ---- Kode setup PIN (link rahasia, sekali pakai) ----
+   Setup PIN HANYA lewat /dashboard?setup=<kode>. Tanpa kode yang benar,
+   dashboard TIDAK PERNAH menampilkan layar pembuatan PIN (hanya login)
+   — mencegah orang lain mengunci dashboard duluan.
+   Kode aslinya TIDAK PERNAH ditulis di file/kode/repo/log — hanya hash
+   SHA-256-nya yang tersimpan di sini (kode sudah dikirim ke user lewat
+   chat). Escape hatch: env DASHBOARD_SETUP_CODE (plain) — kalau di-set,
+   server hash saat boot dan pakai itu sebagai pengganti hash bawaan
+   (untuk regenerasi kode kalau kode hilang). */
+var BUILTIN_SETUP_CODE_HASH = 'e35ad332a0ad4caa5bbc2fa52dc3054b5136d148472a64d14db684895ba439e1';
+function setupCodeHash() {
+  if (process.env.DASHBOARD_SETUP_CODE) {
+    return crypto.createHash('sha256').update(String(process.env.DASHBOARD_SETUP_CODE)).digest('hex');
+  }
+  return BUILTIN_SETUP_CODE_HASH;
+}
+function verifySetupCode(code) {
+  if (!code) return false;
+  try {
+    const h = crypto.createHash('sha256').update(String(code)).digest('hex');
+    const a = Buffer.from(h);
+    const b = Buffer.from(setupCodeHash());
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch (e) { return false; }
+}
+/* Setup boleh hanya bila kode cocok DAN belum ada PIN. Setelah PIN
+   dibuat, setup dimatikan total (kode tidak berlaku lagi). */
+function isSetupAllowed(code) {
+  return verifySetupCode(code) && !loadDashboardPassword();
+}
+/* Label lama untuk /api/status, dipetakan dari health yang teruji. */
+function healthAiLabel() {
+  if (agentHealthCache.status === 'gemini-aktif') return 'gemini';
+  if (agentHealthCache.status === 'key-bermasalah') return 'key-bermasalah';
+  if (agentHealthCache.status === 'mode-aturan') return 'simulasi';
+  return hasGeminiKey() ? 'memeriksa' : 'simulasi';
+}
+function agentHealthSnapshot() {
+  return {
+    status: agentHealthCache.status || (hasGeminiKey() ? 'memeriksa' : 'mode-aturan'),
+    checkedAt: agentHealthCache.checkedAt,
+    detail: agentHealthCache.detail || '',
+    source: geminiKeySource()
+  };
+}
+/* Boleh panggil Gemini? Ya hanya bila health 'gemini-aktif' atau belum
+   pernah dicek (dan ada key). Bila cache 'key-bermasalah' / tanpa key,
+   langsung jawab aturan — jangan buang waktu memanggil Gemini yang mati. */
+function shouldUseGemini() {
+  if (!hasGeminiKey()) return false;
+  if (agentHealthCache.status === 'key-bermasalah') return false;
+  if (agentHealthCache.status === 'mode-aturan') return false;
+  return true;
+}
+function markHealthBad(detail) {
+  agentHealthCache = {
+    status: 'key-bermasalah',
+    checkedAt: new Date().toISOString(),
+    detail: detail || 'Gemini tidak bisa dihubungi — periksa koneksi atau kunci.'
+  };
+}
+function healthErrorDetail(e) {
+  const msg = (e && e.message) || '';
+  const m = /gemini-http-(\d+)/.exec(msg);
+  if (m && ['400', '401', '403'].indexOf(m[1]) !== -1) {
+    return 'Kunci ditolak Google (kemungkinan kadaluarsa/tidak valid).';
+  }
+  return 'Gemini tidak bisa dihubungi — periksa koneksi atau kunci.';
+}
+async function checkAgentHealth(force) {
+  if (!hasGeminiKey()) {
+    agentHealthCache = { status: 'mode-aturan', checkedAt: new Date().toISOString(),
+      detail: 'Tidak ada API key Gemini — agen jalan dengan aturan toko.' };
+    return agentHealthSnapshot();
+  }
+  if (!force && agentHealthCache.status && agentHealthCache.checkedAt &&
+      Date.now() - new Date(agentHealthCache.checkedAt).getTime() < AGENT_HEALTH_TTL_MS) {
+    return agentHealthSnapshot();
+  }
+  try {
+    await callGemini('Jawab hanya dengan: OK', 8000);
+    agentHealthCache = { status: 'gemini-aktif', checkedAt: new Date().toISOString(),
+      detail: 'Kunci Gemini aktif — agen menjawab dengan Gemini.' +
+        (geminiKeySource() === 'dashboard' ? ' (Kunci dari dashboard)' : '') };
+  } catch (e) {
+    agentHealthCache = { status: 'key-bermasalah', checkedAt: new Date().toISOString(),
+      detail: healthErrorDetail(e) };
+  }
+  return agentHealthSnapshot();
+}
 
 /* ---- nomor WhatsApp (data konfirmasi pembayaran) ----
-   Hanya angka (spasi/dash/tanda kurung dihapus dulu), diawali 08 atau 62,
-   panjang 10–14 digit. Dipakai server sebagai pengaman kedua setelah
-   validasi di situs — logika yang sama dengan window.KueNia.validWa. */
+   Normalisasi (gelombang 5): semua nomor disimpan dalam format 62 —
+   "08..." -> "62...", "+62..." -> "62...", "62..." tetap — supaya akun
+   yang didaftar dengan 08 bisa dicek dengan 62 (dan sebaliknya).
+   SEMUA pemakaian nomor WA sebagai kunci (akun, langganan, pesanan,
+   customers, penukaran poin) lewat fungsi ini, jadi satu perbaikan di
+   sini memperbaiki semuanya. Hanya angka (spasi/dash/tanda kurung
+   dihapus dulu), panjang 10–14 digit. Logika yang sama dengan
+   window.KueNia.normalizeWa di situs. */
 function normalizeWaNumber(v) {
-  return String(v || '').replace(/[\s\-().]/g, '');
+  var d = String(v || '').replace(/[\s\-().]/g, '').replace(/^\+/, '');
+  if (d.indexOf('08') === 0) return '62' + d.slice(1);
+  return d;
 }
 function validWaNumber(v) {
   var d = normalizeWaNumber(v);
@@ -192,6 +446,22 @@ function stockItems(stock) {
   });
 }
 
+/* ---- Jejak agen (fitur lomba 2): log aktivitas agen ----
+   kind: 'auto' (agen bertindak sendiri), 'approval' (butuh persetujuan
+   pemilik), 'info' (informasi/pemeriksaan). Maks 100 entri, terbaru dulu. */
+function loadAgentLog() {
+  const l = loadJson(AGENT_LOG_FILE, []);
+  return Array.isArray(l) ? l : [];
+}
+function saveAgentLog(log) { saveJson(AGENT_LOG_FILE, log); }
+function logAgent(type, text, kind) {
+  try {
+    const log = loadAgentLog();
+    log.unshift({ at: new Date().toISOString(), type: type, text: String(text), kind: kind || 'info' });
+    saveAgentLog(log.slice(0, 100));
+  } catch (e) { /* log tidak boleh merusak alur utama */ }
+}
+
 /* ---- promo (data/promos.json): maksimal SATU promo aktif ---- */
 function loadPromos() {
   const p = loadJson(PROMOS_FILE, []);
@@ -225,6 +495,8 @@ function maybeProposePromo(stock) {
       status: 'diusulkan', createdAt: new Date().toISOString()
     });
     savePromos(promos);
+    logAgent('promo', 'Promo diusulkan: diskon 20% ' + MENU[bestId].name +
+      ' karena stok masih ' + bestStock + ' box.', 'auto');
   }
   return promos;
 }
@@ -286,6 +558,28 @@ function jakartaDateLong(d) {
     timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric'
   }).format(d);
 }
+/* Tanggal YYYY-MM-DD zona Asia/Jakarta (gelombang 5, statistik kunjungan).
+   todayKeyJakarta di atas memakai locale id-ID (DD/MM/YYYY) — tidak cocok
+   untuk kunci tanggal, jadi pakai formatToParts en-CA di sini. */
+function jakartaDateKey(d) {
+  var y = '', m = '', day = '';
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit'
+  }).formatToParts(d).forEach(function (p) {
+    if (p.type === 'year') y = p.value;
+    if (p.type === 'month') m = p.value;
+    if (p.type === 'day') day = p.value;
+  });
+  return y + '-' + m + '-' + day;
+}
+/* ---- kunjungan toko (data/visits.json, gelombang 5) ----
+   Tanpa pelacak pihak ketiga, tanpa cookie: hanya {date, page, ts}.
+   Maks 5000 entri, yang lebih tua dari 30 hari dibuang. */
+function loadVisits() {
+  const v = loadJson(VISITS_FILE, []);
+  return Array.isArray(v) ? v : [];
+}
+function saveVisits(v) { saveJson(VISITS_FILE, v); }
 
 /* ---- pelanggan per nomor WA (dari riwayat pesanan, tanpa yang ditolak) ---- */
 function customersFromOrders(orders) {
@@ -303,6 +597,220 @@ function customersFromOrders(orders) {
   });
   return Object.keys(map).map(function (k) { return map[k]; });
 }
+
+/* ---- akun pelanggan + poin (data/accounts.json) ----
+   Poin TIDAK disimpan sebagai angka (bisa basi) — dihitung dari pesanan
+   setiap kali dibaca: 1 poin per Rp10.000 dari total pesanan yang
+   DITERIMA (status diterima/diproses/packing/siap-diambil/siap-diantar;
+   poin masuk saat pesanan disetujui, bukan saat masih menunggu
+   persetujuan dan bukan saat ditolak). totalBoxes = jumlah box dari
+   pesanan yang sama. Penukaran poin dicatat di
+   data/points-redemptions.json dan mengurangi saldo hasil hitungan. */
+const POINT_STATUSES = ['diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'];
+function loadAccounts() {
+  const a = loadJson(ACCOUNTS_FILE, []);
+  return Array.isArray(a) ? a : [];
+}
+function saveAccounts(a) { saveJson(ACCOUNTS_FILE, a); }
+function findAccount(wa) {
+  const norm = normalizeWaNumber(wa);
+  return loadAccounts().find(function (a) { return normalizeWaNumber(a.wa) === norm; }) || null;
+}
+function loadRedemptions() {
+  const r = loadJson(REDEMPTIONS_FILE, []);
+  return Array.isArray(r) ? r : [];
+}
+function saveRedemptions(r) { saveJson(REDEMPTIONS_FILE, r); }
+function redeemedPoints(wa) {
+  const norm = normalizeWaNumber(wa);
+  let total = 0;
+  loadRedemptions().forEach(function (r) {
+    if (normalizeWaNumber(r.wa) === norm) total += r.points || 0;
+  });
+  return total;
+}
+/* Poin kotor + total box dari pesanan yang diterima (sebelum penukaran). */
+function earnedStats(wa, orders) {
+  const norm = normalizeWaNumber(wa);
+  let points = 0, totalBoxes = 0;
+  (orders || []).forEach(function (o) {
+    if (normalizeWaNumber(o.waNumber) !== norm) return;
+    if (POINT_STATUSES.indexOf(o.status) === -1) return;
+    points += Math.floor((o.total || 0) / 10000);
+    totalBoxes += o.totalQty || 0;
+  });
+  return { points: points, totalBoxes: totalBoxes };
+}
+/* Saldo poin yang bisa dipakai (perolehan − yang sudah ditukar). */
+function accountPoints(wa, orders) {
+  const s = earnedStats(wa, orders);
+  return { points: Math.max(0, s.points - redeemedPoints(wa)), totalBoxes: s.totalBoxes };
+}
+
+/* ---- member tier (Gelombang B) ----
+   Bronze 0–19 poin (diskon 0%), Silver 20–49 poin (diskon 5%),
+   Gold 50+ poin (diskon 10%). pointsToNextTier = poin yang masih
+   kurang ke tier berikutnya, null kalau sudah Gold (tier tertinggi). */
+function tierFor(points) {
+  const p = Math.max(0, Math.floor(Number(points)) || 0);
+  if (p >= 50) return { tier: 'Gold', discountPct: 10, pointsToNextTier: null };
+  if (p >= 20) return { tier: 'Silver', discountPct: 5, pointsToNextTier: 50 - p };
+  return { tier: 'Bronze', discountPct: 0, pointsToNextTier: 20 - p };
+}
+
+/* ---- akun member email + password + sesi (Gelombang C) ----
+   Password TIDAK PERNAH disimpan mentah: hash scrypt (node:crypto,
+   salt acak 16 byte per akun) di field passwordHash akun. Hash tidak
+   pernah dikirim ke client (lihat publicAccount — hanya field publik).
+   Sesi: token acak 32 byte (hex), disimpan server-side di
+   data/sessions.json, berlaku 30 hari. Token hanya lewat header
+   Authorization: Bearer — tidak pernah lewat URL. */
+function normalizeEmail(v) { return String(v || '').trim().toLowerCase(); }
+function validEmail(v) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v || '').trim());
+}
+function hashPassword(pw) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(String(pw), salt, 64);
+  return { algo: 'scrypt', salt: salt.toString('hex'), hash: hash.toString('hex') };
+}
+function verifyPassword(pw, stored) {
+  if (!stored || stored.algo !== 'scrypt' || !stored.salt || !stored.hash) return false;
+  try {
+    const hash = crypto.scryptSync(String(pw), Buffer.from(stored.salt, 'hex'), 64);
+    const expected = Buffer.from(stored.hash, 'hex');
+    if (hash.length !== expected.length) return false;
+    return crypto.timingSafeEqual(hash, expected);
+  } catch (e) { return false; }
+}
+function findAccountByEmail(email) {
+  const lower = normalizeEmail(email);
+  if (!lower) return null;
+  return loadAccounts().find(function (a) {
+    return a.email && normalizeEmail(a.email) === lower;
+  }) || null;
+}
+function loadSessions() {
+  const s = loadJson(SESSIONS_FILE, []);
+  return Array.isArray(s) ? s : [];
+}
+function saveSessions(s) { saveJson(SESSIONS_FILE, s); }
+/* Buang sesi kedaluwarsa setiap kali sesi dibaca/dibuat. */
+function pruneSessions() {
+  const now = Date.now();
+  const kept = loadSessions().filter(function (x) {
+    return x && x.token && new Date(x.expiresAt).getTime() > now;
+  });
+  saveSessions(kept);
+  return kept;
+}
+function createSession(email) {
+  const sessions = pruneSessions();
+  const token = crypto.randomBytes(32).toString('hex');
+  const now = Date.now();
+  sessions.push({
+    token: token, email: normalizeEmail(email),
+    createdAt: new Date(now).toISOString(),
+    expiresAt: new Date(now + SESSION_TTL_MS).toISOString()
+  });
+  saveSessions(sessions);
+  return token;
+}
+function deleteSession(token) {
+  if (!token) return;
+  saveSessions(loadSessions().filter(function (x) { return x.token !== token; }));
+}
+/* Akun dari header Authorization: Bearer <token>. Token kedaluwarsa
+   langsung dihapus dan dianggap tidak valid (401). */
+function sessionAccountFromReq(req) {
+  const h = req.headers && req.headers.authorization;
+  if (!h) return null;
+  const m = /^Bearer\s+([A-Za-z0-9]+)$/.exec(String(h).trim());
+  if (!m) return null;
+  const token = m[1];
+  const sessions = loadSessions();
+  const sess = sessions.find(function (x) { return x.token === token; });
+  if (!sess) return null;
+  if (new Date(sess.expiresAt).getTime() <= Date.now()) {
+    deleteSession(token);
+    return null;
+  }
+  const acct = findAccountByEmail(sess.email);
+  if (!acct) return null;
+  return { session: sess, account: acct };
+}
+/* Poin akun email: pesanan milik akun bila accountEmail-nya cocok,
+   ATAU (pesanan tamu yang belum diklaim) nomor WA-nya sama dengan WA
+   akun. Satu pesanan hanya dihitung SEKALI — klaim hanya menandai
+   accountEmail, tidak menggandakan poin (lihat claimGuestOrders). */
+function accountPointsForEmail(email, orders) {
+  const lower = normalizeEmail(email);
+  const acct = findAccountByEmail(lower);
+  if (!acct) return { points: 0, totalBoxes: 0 };
+  const waNorm = normalizeWaNumber(acct.wa);
+  let points = 0, totalBoxes = 0;
+  (orders || []).forEach(function (o) {
+    const byEmail = o.accountEmail && normalizeEmail(o.accountEmail) === lower;
+    const byWa = !o.accountEmail && normalizeWaNumber(o.waNumber) === waNorm;
+    if (!byEmail && !byWa) return;
+    if (POINT_STATUSES.indexOf(o.status) === -1) return;
+    points += Math.floor((o.total || 0) / 10000);
+    totalBoxes += o.totalQty || 0;
+  });
+  return { points: Math.max(0, points - redeemedPoints(acct.wa)), totalBoxes: totalBoxes };
+}
+/* Bentuk akun yang BOLEH dikirim ke client: tanpa passwordHash. */
+function publicAccount(acct, orders) {
+  const ap = acct.email ? accountPointsForEmail(acct.email, orders) : accountPoints(acct.wa, orders);
+  const t = tierFor(ap.points);
+  return {
+    name: acct.name, wa: normalizeWaNumber(acct.wa), email: acct.email || null,
+    points: ap.points, totalBoxes: ap.totalBoxes,
+    tier: t.tier, discountPct: t.discountPct, tierDiscountPct: t.discountPct,
+    pointsToNextTier: t.pointsToNextTier
+  };
+}
+/* Klaim pesanan tamu: semua pesanan (WA ternormalisasi sama, belum
+   terikat akun mana pun) ditandai accountEmail. Sekali saja — pesanan
+   yang sudah bertanda tidak disentuh lagi. */
+function claimGuestOrders(email, wa) {
+  const orders = loadOrders();
+  const norm = normalizeWaNumber(wa);
+  let changed = 0;
+  orders.forEach(function (o) {
+    if (!o.accountEmail && normalizeWaNumber(o.waNumber) === norm) {
+      o.accountEmail = normalizeEmail(email);
+      changed++;
+    }
+  });
+  if (changed) saveJson(ORDERS_FILE, orders);
+  return changed;
+}
+/* Login salah beruntun: 5x gagal untuk satu email -> tolak 5 menit.
+   Dihitung di memori server (hilang saat server restart — sengaja,
+   ini pengaman ringan demo, bukan pengganti rate-limit produksi). */
+const loginAttempts = {};
+function loginLocked(email) {
+  const e = loginAttempts[normalizeEmail(email)];
+  return !!(e && e.lockedUntil && e.lockedUntil > Date.now());
+}
+function recordLoginFailure(email) {
+  const key = normalizeEmail(email);
+  const e = loginAttempts[key] || { count: 0, lockedUntil: 0 };
+  if (e.lockedUntil && e.lockedUntil <= Date.now()) { e.count = 0; e.lockedUntil = 0; }
+  e.count += 1;
+  if (e.count >= 5) { e.lockedUntil = Date.now() + 5 * 60 * 1000; e.count = 0; }
+  loginAttempts[key] = e;
+}
+function clearLoginFailures(email) { delete loginAttempts[normalizeEmail(email)]; }
+
+/* ---- langganan mingguan (data/subscriptions.json) ---- */
+const SUB_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+function loadSubscriptions() {
+  const s = loadJson(SUBSCRIPTIONS_FILE, []);
+  return Array.isArray(s) ? s : [];
+}
+function saveSubscriptions(s) { saveJson(SUBSCRIPTIONS_FILE, s); }
 
 /* ---- "sering dibeli bersama" (BUKAN best seller) ----
    Hitung co-occurrence: dari semua pesanan (tanpa yang ditolak) yang
@@ -341,6 +849,67 @@ function productionSuggestions(orders, stock) {
     const suggest = s > 0 ? Math.min(s + 2, 30) : (stock[id] <= 5 ? 5 : 0);
     return { id: id, name: MENU[id].name, soldToday: s, stock: stock[id], suggest: suggest };
   });
+}
+
+/* ---- Ringkasan harian (fitur lomba 5) — fungsi murni, aturan saja ----
+   Kemarin = tanggal kalender kemarin (Asia/Jakarta); hanya pesanan yang
+   DITERIMA yang dihitung pemasukan/jumlahnya. */
+function buildDailySummary(orders, stock) {
+  const now = new Date();
+  const date = todayKeyJakarta(now);
+  const yesterdayDate = todayKeyJakarta(new Date(Date.now() - 24 * 3600 * 1000));
+  const yesterdayLong = jakartaDateLong(new Date(Date.now() - 24 * 3600 * 1000));
+  const todayLong = jakartaDateLong(now);
+  const yOrders = (orders || []).filter(function (o) {
+    return o.status === 'diterima' && todayKeyJakarta(new Date(o.createdAt)) === yesterdayDate;
+  });
+  const ordersYesterday = yOrders.length;
+  const incomeYesterday = yOrders.reduce(function (s, o) { return s + (o.total || 0); }, 0);
+  const sold = {};
+  yOrders.forEach(function (o) {
+    (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
+  });
+  let bestId = null, bestQty = 0;
+  Object.keys(MENU).forEach(function (id) {
+    if ((sold[id] || 0) > bestQty) { bestId = id; bestQty = sold[id]; }
+  });
+  const bestSellerYesterday = bestId ? { id: bestId, name: MENU[bestId].name, qty: bestQty } : null;
+  const productionToday = productionSuggestions(orders || [], stock)
+    .filter(function (p) { return p.suggest > 0; })
+    .map(function (p) { return { id: p.id, name: p.name, suggest: p.suggest }; });
+  const lowStock = Object.keys(MENU)
+    .filter(function (id) { return stock[id] <= 5; })
+    .map(function (id) { return { id: id, name: MENU[id].name, stock: stock[id] }; });
+  const lines = [];
+  if (ordersYesterday === 0) {
+    lines.push('Kemarin (' + yesterdayLong + ') belum ada pesanan.');
+  } else {
+    lines.push('Kemarin (' + yesterdayLong + ') ada ' + ordersYesterday +
+      ' pesanan diterima dengan pemasukan ' + fmt(incomeYesterday) + '.');
+  }
+  if (bestSellerYesterday) {
+    lines.push('Kue terlaris kemarin: ' + bestSellerYesterday.name +
+      ' (' + bestSellerYesterday.qty + ' box).');
+  }
+  if (productionToday.length) {
+    lines.push('Saran produksi hari ini (' + todayLong + '): ' +
+      productionToday.map(function (p) { return p.name + ' ' + p.suggest + ' box'; }).join(', ') + '.');
+  } else {
+    lines.push('Hari ini (' + todayLong + ') tidak ada saran produksi tambahan.');
+  }
+  if (lowStock.length) {
+    lines.push('Stok yang perlu direstok: ' +
+      lowStock.map(function (x) { return x.name + ' tinggal ' + x.stock + ' box'; }).join(', ') + '.');
+  } else {
+    lines.push('Semua stok masih aman (di atas 5 box).');
+  }
+  return {
+    date: date, yesterdayDate: yesterdayDate,
+    text: 'Ringkasan ' + todayLong + '. ' + lines.join(' '),
+    lines: lines,
+    stats: { ordersYesterday: ordersYesterday, incomeYesterday: incomeYesterday,
+      bestSellerYesterday: bestSellerYesterday, productionToday: productionToday, lowStock: lowStock }
+  };
 }
 
 /* ---- foto bukti transfer (data URL -> file di data/proofs/) ---- */
@@ -455,12 +1024,125 @@ function ruleChatReply(message, stock) {
   return 'Saya Nia AI, asisten toko kue Nia. Saya bisa bantu soal harga, stok, cara pesan, dan pembayaran. Mau tanya apa?';
 }
 
-/* ---- panggil Gemini (hanya kalau ada kunci; kalau gagal, pemanggil fallback) ---- */
-async function callGemini(prompt) {
-  const key = process.env.GEMINI_API_KEY;
+/* ---- Tanya Nia (Gelombang B): jawaban aturan dari data toko nyata ----
+   Dipakai saat tidak ada GEMINI_API_KEY, dan sebagai fallback kalau
+   Gemini error. TIDAK PERNAH mengarang: yang tidak ada di data toko
+   (mis. jam buka) dijawab jujur tidak tahu + arahkan ke WhatsApp. */
+function askShopContext(stock) {
+  const prices = loadPrices();
+  const promo = getActivePromo();
+  const zones = loadZones();
+  const settings = loadSettings();
+  const menuLines = Object.keys(MENU).map(function (id) {
+    return MENU[id].name + ' (' + MENU[id].isi + ') ' + fmt(prices[id]) + ', stok ' + stock[id] + ' box';
+  }).join('; ');
+  const promoLine = promo
+    ? 'Promo aktif: ' + (promo.itemId === 'all' ? 'semua kue' : MENU[promo.itemId].name) +
+      ' diskon ' + promo.discountPct + '%.'
+    : 'Tidak ada promo aktif saat ini.';
+  const zoneLine = zones.length
+    ? 'Ongkir antar: ' + zones.map(function (z) { return z.name + ' ' + fmt(z.fee); }).join('; ') + '. Ambil sendiri gratis.'
+    : 'Belum ada zona antar — pelanggan hanya bisa ambil sendiri (gratis).';
+  const freeShipLine = 'Aturan gratis ongkir: pesanan antar dengan subtotal (harga promo, sebelum voucher) minimal ' +
+    fmt(settings.freeShippingThreshold) + ' tidak kena ongkir (ongkir Rp0); di bawah ambang itu ongkir sesuai zona. ' +
+    'Ambil sendiri selalu gratis.';
+  return 'Toko: Kedai Kue Nia. Alamat: ' + ADDRESS + '. WhatsApp: ' + WA_DISPLAY +
+    '. Instagram: ' + INSTAGRAM + '. Pembayaran: QRIS (TOKO IHSAN) atau transfer DANA ke ' + DANA_NUMBER +
+    '. Batas pesan hari ini: pukul 16:00 WIB — pesan setelah 16:00 diproses sebagai pre-order besok.' +
+    ' Toko ' + (settings.open ? 'buka' : 'tutup') +
+    '. ' + freeShipLine +
+    ' Menu dan stok: ' + menuLines + '. ' + promoLine + ' ' + zoneLine;
+}
+function ruleAskReply(question, stock) {
+  const m = (question || '').toLowerCase();
+  const has = function () { return Array.prototype.some.call(arguments, function (w) { return m.indexOf(w) !== -1; }); };
+  const unknown = 'Maaf, saya tidak tahu soal itu — informasi itu tidak ada di data toko kami. ' +
+    'Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk menanyakannya.';
+  const prices = loadPrices();
+  const priceLine = function (id) {
+    return MENU[id].name + ' (' + MENU[id].isi + ') harganya ' + fmt(prices[id]) + ' per box.';
+  };
+  const stockLine = function (id) {
+    return 'Stok ' + MENU[id].name + ' saat ini ' + stock[id] + ' box.';
+  };
+  // Kue yang disebut namanya (nama lengkap atau nama pendek).
+  const found = Object.keys(MENU).filter(function (id) {
+    return m.indexOf(MENU[id].name.toLowerCase()) !== -1 || m.indexOf(id) !== -1;
+  });
+  // Stok dicek dulu: "berapa stok X?" mengandung kata "berapa" juga,
+  // jadi jangan sampai jatuh ke cabang harga.
+  if (found.length && has('stok', 'sisa', 'habis', 'tersedia', 'ready')) {
+    return found.map(stockLine).join(' ');
+  }
+  if (found.length && has('harga', 'berapa', 'price')) {
+    return found.map(priceLine).join(' ');
+  }
+  if (found.length) {
+    return found.map(function (id) { return priceLine(id) + ' ' + stockLine(id); }).join(' ');
+  }
+  // Tier member (aturan nyata dari poin pelanggan).
+  if (has('tier', 'member', 'poin', 'point', 'silver', 'gold', 'bronze')) {
+    return 'Tier member Kedai Kue Nia: Bronze 0–19 poin (diskon 0%), Silver 20–49 poin (diskon 5%), ' +
+      'Gold 50+ poin (diskon 10%). Poin didapat 1 poin per Rp10.000 dari pesanan yang diterima. ' +
+      'Diskon tier dipakai otomatis di pesananmu berikutnya.';
+  }
+  if (has('promo', 'diskon', 'potongan')) {
+    const promo = getActivePromo();
+    if (!promo) return 'Saat ini tidak ada promo aktif di Kedai Kue Nia.';
+    return 'Promo aktif: ' + (promo.itemId === 'all' ? 'semua kue' : MENU[promo.itemId].name) +
+      ' diskon ' + promo.discountPct + '%.';
+  }
+  if (has('ongkir', 'antar', 'kirim', 'zona', 'delivery', 'diantar', 'antar', 'gratis')) {
+    const zones = loadZones();
+    const threshold = loadSettings().freeShippingThreshold;
+    const freeShipNote = ' Belanja minimal ' + fmt(threshold) +
+      ' (subtotal sebelum voucher) gratis ongkir untuk pengiriman antar. Ambil sendiri selalu gratis.';
+    const named = zones.filter(function (z) { return m.indexOf(z.name.toLowerCase()) !== -1; });
+    if (named.length) {
+      return named.map(function (z) { return 'Ongkir ke ' + z.name + ' ' + fmt(z.fee) + '.'; }).join(' ') + freeShipNote;
+    }
+    if (!zones.length) return 'Belum ada zona antar — saat ini pelanggan hanya bisa ambil sendiri (gratis). Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk tanya ongkir ke alamatmu.';
+    return 'Ongkir antar: ' + zones.map(function (z) { return z.name + ' ' + fmt(z.fee); }).join(', ') + '.' + freeShipNote;
+  }
+  if (has('16:00', '16.00', 'jam 4', 'batas', 'deadline', 'terakhir pesan', 'terakhir order', 'sampai jam berapa pesan', 'batas pesan', 'batas order')) {
+    return 'Batas pesan hari ini pukul 16:00 WIB — pesan setelah 16:00 diproses sebagai pre-order besok.';
+  }
+  if (has('cara pesan', 'cara order', 'cara beli', 'gimana pesan', 'bagaimana pesan', 'pesan', 'order', 'beli')) {
+    return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran, pilih QRIS atau Transfer DANA, dan kirim bukti transfer lewat WhatsApp ' + WA_DISPLAY + '.';
+  }
+  if (has('bayar', 'qris', 'dana', 'transfer', 'pembayaran')) {
+    return 'Pembayaran bisa lewat QRIS (TOKO IHSAN) atau transfer DANA ke ' + DANA_NUMBER + '. Setelah transfer, kirim bukti transfer lewat WhatsApp kami.';
+  }
+  if (has('alamat', 'lokasi', 'dimana', 'di mana', 'tempat')) {
+    return 'Alamat kami: ' + ADDRESS + '.';
+  }
+  if (has('wa', 'whatsapp', 'kontak', 'hubungi', 'instagram', 'ig', 'nomor')) {
+    return 'Chat kami di WhatsApp ' + WA_DISPLAY + ' atau Instagram ' + INSTAGRAM + '.';
+  }
+  if (has('jam', 'buka', 'tutup', 'operasional')) {
+    return 'Jam buka tidak tertulis di data toko kami — saya tidak tahu jam bukanya. Silakan chat WhatsApp toko di ' + WA_DISPLAY + ' untuk menanyakannya.';
+  }
+  if (has('halo', 'hai', 'selamat pagi', 'selamat siang', 'selamat sore', 'selamat malam', 'hello')) {
+    return 'Halo! Saya Nia AI, asisten toko kue Nia. Saya bisa bantu soal harga, stok, promo, ongkir, dan cara pesan. Mau tanya apa?';
+  }
+  if (has('harga', 'berapa', 'menu', 'kue', 'daftar')) {
+    return 'Menu kami: ' + Object.keys(MENU).map(priceLine).join(' ');
+  }
+  if (has('stok', 'sisa', 'tersedia', 'ready')) {
+    return 'Stok hari ini — ' + Object.keys(MENU).map(function (id) { return MENU[id].name + ': ' + stock[id] + ' box'; }).join(', ') + '.';
+  }
+  return unknown;
+}
+
+/* ---- panggil Gemini (hanya kalau ada kunci; kalau gagal, pemanggil fallback) ----
+   keyOverride: dipakai saat menguji kunci CALON dari dashboard — kunci lama
+   tidak disentuh sampai tes lolos. Tanpa override, pakai kunci efektif
+   (dashboard dulu, lalu env). */
+async function callGemini(prompt, timeoutMs, keyOverride) {
+  const key = keyOverride || effectiveGeminiKey();
   if (!key) throw new Error('no-key');
   const ctrl = new AbortController();
-  const timer = setTimeout(function () { ctrl.abort(); }, 15000);
+  const timer = setTimeout(function () { ctrl.abort(); }, timeoutMs || 15000);
   try {
     const res = await fetch(
       'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=' + encodeURIComponent(key),
@@ -483,8 +1165,8 @@ async function callGemini(prompt) {
 /* ---- panggil Gemini vision (untuk pemeriksaan foto bukti transfer) ----
    Mengirim gambar sebagai inlineData base64 + satu pertanyaan singkat.
    Timeout 10 detik; semua kegagalan dilempar ke pemanggil (fallback). */
-async function callGeminiVision(prompt, mimeType, b64) {
-  const key = process.env.GEMINI_API_KEY;
+async function callGeminiVision(prompt, mimeType, b64, keyOverride) {
+  const key = keyOverride || effectiveGeminiKey();
   if (!key) throw new Error('no-key');
   const ctrl = new AbortController();
   const timer = setTimeout(function () { ctrl.abort(); }, 10000);
@@ -523,7 +1205,10 @@ async function checkProofWithGemini(orderId, parsedProof) {
   const b64 = parsedProof.buf.toString('base64');
   let verdict = 'tidak-dicek';
   let note = 'Pemeriksaan gagal — periksa manual.';
-  try {
+  /* Health sudah 'key-bermasalah': jangan panggil vision yang pasti gagal. */
+  if (agentHealthCache.status === 'key-bermasalah') {
+    note = 'API key Gemini bermasalah — periksa manual.';
+  } else try {
     const text = await callGeminiVision(
       'Lihat gambar ini. Apakah gambar ini terlihat seperti bukti transfer pembayaran — ' +
       'misalnya struk transfer bank, mobile banking, DANA, GoPay, OVO, atau QRIS? ' +
@@ -541,6 +1226,9 @@ async function checkProofWithGemini(orderId, parsedProof) {
     }
   } catch (e) {
     note = 'Pemeriksaan gagal (' + (e && e.message ? e.message : 'error') + ') — periksa manual.';
+    /* Key ditolak Google (400/401/403): tandai health agar endpoint lain
+       tidak ikut memanggil Gemini yang mati. */
+    if (/gemini-http-(400|401|403)/.test((e && e.message) || '')) markHealthBad(healthErrorDetail(e));
   }
   try {
     const orders = loadOrders();
@@ -550,6 +1238,10 @@ async function checkProofWithGemini(orderId, parsedProof) {
       saveJson(ORDERS_FILE, orders);
     }
   } catch (e) { /* jangan pernah merusak server karena pemeriksaan */ }
+  logAgent('bukti', 'Foto bukti pesanan ' + orderId + ' dicek: ' +
+    (verdict === 'kemungkinan-bukti' ? 'Kemungkinan bukti transfer.' :
+     verdict === 'bukan-bukti' ? 'Bukan bukti transfer — periksa manual.' :
+     'Pemeriksaan foto gagal — periksa manual.'), 'info');
 }
 function shopContext(stock) {
   const menu = Object.keys(MENU).map(function (id) {
@@ -832,19 +1524,211 @@ const CONTENT_TYPES = {
 async function handleApi(req, res, url) {
   const pathname = url.pathname;
 
+  /* ---- Kunci dashboard: rute pemilik butuh token ----
+     Daftar rute pemilik (exact, atau prefix bila diakhiri '/').
+     Endpoint toko untuk pelanggan TIDAK masuk daftar ini dan tetap
+     terbuka tanpa kata sandi. Rute /api/dashboard-auth/* adalah
+     pintunya sendiri, jadi tidak dikunci. */
+  var OWNER_ROUTES = [
+    ['GET', '/api/status'],
+    ['GET', '/api/agent-log'],
+    ['GET', '/api/agent-health'],
+    ['GET', '/api/daily-summary'],
+    ['GET', '/api/orders'],
+    ['GET', '/api/report'],
+    ['GET', '/api/suggestions'],
+    ['GET', '/api/alerts'],
+    ['GET', '/api/vouchers'],
+    ['GET', '/api/customers'],
+    ['GET', '/api/customers/inactive'],
+    ['GET', '/api/subscriptions'],
+    ['GET', '/api/backup'],
+    ['GET', '/api/visits'],
+    ['GET', '/api/agent-key'],
+    ['GET', '/api/push/status'],
+    ['POST', '/api/prices'],
+    ['POST', '/api/shop-settings'],
+    ['POST', '/api/restock'],
+    ['POST', '/api/reset'],
+    ['POST', '/api/agent-key'],
+    ['POST', '/api/vouchers'],
+    ['POST', '/api/vouchers/reward'],
+    ['POST', '/api/points/redeem'],
+    ['POST', '/api/zones'],
+    ['POST', '/api/push/subscribe'],
+    ['POST', '/api/push/test'],
+    ['POST', '/api/agent/chat'],
+    ['DELETE', '/api/agent-key'],
+    ['POST', '/api/cake-photo/'],
+    ['POST', '/api/approve/'],
+    ['POST', '/api/orders/'],
+    ['POST', '/api/promos/'],
+    ['POST', '/api/reviews/'],
+    ['POST', '/api/subscriptions/'],
+    ['POST', '/api/zones/']
+  ];
+  var isOwnerRoute = OWNER_ROUTES.some(function (r) {
+    if (r[0] !== req.method) return false;
+    if (r[1].slice(-1) === '/') return pathname.indexOf(r[1]) === 0;
+    return pathname === r[1];
+  });
+  if (isOwnerRoute && !isDashboardAuthed(req)) {
+    return sendJson(res, 401, { error: 'Masuk dashboard dulu — kata sandi diperlukan.' });
+  }
+
   if (req.method === 'GET' && pathname === '/api/status') {
     const orders = loadOrders();
     const stock = loadStock();
     const low = Object.keys(stock).filter(function (id) { return stock[id] <= 5; }).length;
     const pending = orders.filter(function (o) { return o.status === 'perlu-persetujuan'; }).length;
+    /* Cache basi + ada key: picu uji ulang di latar, JANGAN await —
+       /api/status harus tetap cepat. */
+    if (hasGeminiKey() && (!agentHealthCache.checkedAt ||
+        Date.now() - new Date(agentHealthCache.checkedAt).getTime() >= AGENT_HEALTH_TTL_MS)) {
+      checkAgentHealth(false).catch(function () {});
+    }
     return sendJson(res, 200, {
-      ai: aiMode(),
+      ai: healthAiLabel(),
+      agentHealth: agentHealthSnapshot(),
       jumlahOrder: orders.length,
       menungguPersetujuan: pending,
       stokMenipis: low,
       pendapatan: orders.filter(function (o) { return o.status === 'diterima'; })
         .reduce(function (s, o) { return s + o.total; }, 0)
     });
+  }
+
+  /* ---- Jejak agen (fitur lomba 2): GET /api/agent-log ---- */
+  if (req.method === 'GET' && pathname === '/api/agent-log') {
+    return sendJson(res, 200, { log: loadAgentLog().slice(0, 50) });
+  }
+
+  /* ---- Status agen jujur (fitur lomba 3): GET /api/agent-health ----
+     ?force=1 -> uji ulang sekarang (await). Tanpa cache -> uji sekali
+     (await) supaya jawaban pertama sudah jujur, bukan 'memeriksa'. */
+  if (req.method === 'GET' && pathname === '/api/agent-health') {
+    if (url.searchParams.get('force') === '1' || !agentHealthCache.status) {
+      await checkAgentHealth(url.searchParams.get('force') === '1');
+    }
+    const h = agentHealthSnapshot();
+    return sendJson(res, 200, {
+      status: h.status, checkedAt: h.checkedAt, detail: h.detail, hasKey: hasGeminiKey(),
+      source: h.source
+    });
+  }
+
+  /* ---- Auth dashboard (kata sandi dibuat user sendiri di dashboard) ----
+     Setup hanya saat belum ada kata sandi. Sesi 30 hari. */
+  if (req.method === 'GET' && pathname === '/api/dashboard-auth/status') {
+    const setupCode = url.searchParams.get('setup') || '';
+    return sendJson(res, 200, {
+      setupNeeded: !loadDashboardPassword(),
+      authenticated: isDashboardAuthed(req),
+      setupAllowed: isSetupAllowed(setupCode)
+    });
+  }
+  /* Cek apakah kode setup di URL sah (untuk menampilkan layar Buat PIN).
+     Kode TIDAK PERNAH dicatat di log — logger hanya mencatat pathname. */
+  if (req.method === 'GET' && pathname === '/api/dashboard-auth/setup-allowed') {
+    const setupCode = url.searchParams.get('setup') || '';
+    return sendJson(res, 200, { allowed: isSetupAllowed(setupCode) });
+  }
+  if (req.method === 'POST' && pathname === '/api/dashboard-auth/setup') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const setupCode = String((body && body.setupCode) || '');
+    if (!verifySetupCode(setupCode)) return sendJson(res, 403, { error: 'Kode setup tidak valid — buka link setup rahasia yang benar.' });
+    if (loadDashboardPassword()) return sendJson(res, 400, { error: 'PIN sudah dibuat — setup tidak berlaku lagi. Pakai layar masuk, atau ganti dari Pengaturan.' });
+    const pw = String((body && body.password) || '');
+    const cf = String((body && body.confirm) || '');
+    if (pw.length < 6) return sendJson(res, 400, { error: 'PIN minimal 6 karakter.' });
+    if (pw !== cf) return sendJson(res, 400, { error: 'Konfirmasi PIN tidak sama.' });
+    saveDashboardPassword(hashPassword(pw));
+    return sendJson(res, 200, { ok: true, token: createDashboardSession() });
+  }
+  if (req.method === 'POST' && pathname === '/api/dashboard-auth/login') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const stored = loadDashboardPassword();
+    if (!stored) return sendJson(res, 400, { error: 'Belum ada kata sandi — buat dulu di layar "Buat Kata Sandi".' });
+    if (!verifyPassword(String((body && body.password) || ''), stored)) {
+      return sendJson(res, 401, { error: 'Kata sandi salah.' });
+    }
+    return sendJson(res, 200, { ok: true, token: createDashboardSession() });
+  }
+  if (req.method === 'POST' && pathname === '/api/dashboard-auth/logout') {
+    const token = dashboardTokenFromReq(req);
+    if (token) {
+      saveDashboardSessions(pruneDashboardSessions().filter(function (s) { return s.token !== token; }));
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+  if (req.method === 'POST' && pathname === '/api/dashboard-auth/change') {
+    if (!isDashboardAuthed(req)) return sendJson(res, 401, { error: 'Masuk dashboard dulu — kata sandi diperlukan.' });
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const stored = loadDashboardPassword();
+    if (!stored || !verifyPassword(String((body && body.oldPassword) || ''), stored)) {
+      return sendJson(res, 401, { error: 'Kata sandi lama salah.' });
+    }
+    const npw = String((body && body.newPassword) || '');
+    const cf = String((body && body.confirm) || '');
+    if (npw.length < 6) return sendJson(res, 400, { error: 'Kata sandi baru minimal 6 karakter.' });
+    if (npw !== cf) return sendJson(res, 400, { error: 'Konfirmasi kata sandi baru tidak sama.' });
+    saveDashboardPassword(hashPassword(npw));
+    invalidateDashboardSessions();
+    return sendJson(res, 200, { ok: true, token: createDashboardSession() });
+  }
+
+  /* ---- Kunci API Gemini lewat dashboard (kartu "APIKEY Gemini") ----
+     POST: kunci LANGSUNG dites ke Google. INVALID -> DITOLAK
+     MENTAH-MENTAH (tidak disimpan sama sekali, error merah di dashboard).
+     VALID -> disimpan (mode 0600) + health jadi 'gemini-aktif' (hijau),
+     langsung dipakai tanpa restart/Redeploy.
+     Kunci utuh TIDAK PERNAH dikirim ke browser — GET hanya memberi
+     4 karakter terakhir. */
+  if (req.method === 'GET' && pathname === '/api/agent-key') {
+    const k = effectiveGeminiKey();
+    return sendJson(res, 200, {
+      configured: !!k,
+      source: geminiKeySource(),
+      masked: k ? maskGeminiKey(k) : '',
+      health: agentHealthSnapshot().status,
+      envPresent: !!process.env.GEMINI_API_KEY
+    });
+  }
+  if (req.method === 'POST' && pathname === '/api/agent-key') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { ok: false, error: 'Isi tidak valid.' }); }
+    const key = String((body && body.key) || '').trim();
+    if (!key) return sendJson(res, 400, { ok: false, error: 'Kunci masih kosong — tempel kunci API Gemini dulu.' });
+    if (key.length < 10 || /\s/.test(key)) return sendJson(res, 400, { ok: false, error: 'Format kunci tidak valid — kunci Gemini tidak mengandung spasi. Kunci TIDAK disimpan.' });
+    /* Tes dulu ke Google dengan key CALON — key lama tidak disentuh
+       sampai tes lolos. */
+    try {
+      await callGemini('Jawab hanya dengan: OK', 8000, key);
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: 'Kunci ditolak Google — periksa lagi kunci yang ditempel (kemungkinan salah salin atau sudah kadaluarsa). Kunci TIDAK disimpan.' });
+    }
+    saveDashboardKey(key);
+    clearHealthCache();
+    agentHealthCache = { status: 'gemini-aktif', checkedAt: new Date().toISOString(),
+      detail: 'Kunci Gemini aktif — agen menjawab dengan Gemini. (Kunci dari dashboard)' };
+    logAgent('kunci', 'Kunci API Gemini baru disimpan lewat dashboard dan lolos tes — agen aktif.', 'auto');
+    return sendJson(res, 200, { ok: true, status: 'gemini-aktif', source: 'dashboard', masked: maskGeminiKey(key) });
+  }
+  if (req.method === 'DELETE' && pathname === '/api/agent-key') {
+    const had = !!readDashboardKey();
+    deleteDashboardKey();
+    clearHealthCache();
+    logAgent('kunci', 'Kunci API Gemini dari dashboard dihapus — agen kembali ke ' +
+      (process.env.GEMINI_API_KEY ? 'kunci env.' : 'mode aturan.'), 'info');
+    return sendJson(res, 200, { ok: true, deleted: had });
+  }
+
+  /* ---- Ringkasan harian (fitur lomba 5): GET /api/daily-summary ---- */
+  if (req.method === 'GET' && pathname === '/api/daily-summary') {
+    return sendJson(res, 200, buildDailySummary(loadOrders(), loadStock()));
   }
 
   /* ---- Harga kue (diubah pemilik lewat dashboard) ---- */
@@ -1006,6 +1890,7 @@ async function handleApi(req, res, url) {
         fulfil: order.fulfil || 'today', fulfilDate: order.fulfilDate || null,
         fulfilLabel: order.fulfilLabel || 'Hari ini',
         voucher: order.voucher || null, delivery: order.delivery || null,
+        tier: order.tier || 'Bronze', tierDiscount: order.tierDiscount || 0,
         reviewed: loadReviews().some(function (r) { return r.orderId === order.id; })
       }
     });
@@ -1138,7 +2023,7 @@ async function handleApi(req, res, url) {
     const orders = loadOrders();
     const stock = loadStock();
     const perItem = productionSuggestions(orders, stock);
-    if (aiMode() === 'gemini') {
+    if (shouldUseGemini()) {
       try {
         const prompt = 'Kamu asisten toko kue Nia di Sukadana. ' + shopContext(stock) +
           '. Beri 2-4 saran singkat (satu saran per baris, tanpa nomor, tanpa basa-basi) ' +
@@ -1147,7 +2032,7 @@ async function handleApi(req, res, url) {
         const suggestions = text.split('\n').map(function (s) { return s.replace(/^[-•\d.)\s]+/, '').trim(); })
           .filter(function (s) { return s.length > 0; });
         if (suggestions.length) return sendJson(res, 200, { mode: 'gemini', suggestions: suggestions, perItem: perItem });
-      } catch (e) { /* jatuh ke mode aturan di bawah */ }
+      } catch (e) { markHealthBad(healthErrorDetail(e)); /* jatuh ke mode aturan di bawah */ }
       const s = ruleSuggestions(orders, stock);
       return sendJson(res, 200, { mode: 'simulasi', suggestions: s, perItem: perItem, catatan: 'Gemini tidak bisa dihubungi, memakai saran aturan.' });
     }
@@ -1241,16 +2126,47 @@ async function handleApi(req, res, url) {
     // FITUR 7 — pengiriman: 'ambil' (gratis, default) atau 'antar' ke zona
     // yang sudah dibuat pemilik di dashboard. Ongkir diambil dari data zona
     // server — JANGAN percaya ongkir dari client.
-    let delivery = { method: 'ambil', zoneId: null, zoneName: 'Ambil Sendiri', fee: 0 };
+    // OPSI A (gratis ongkir benar-benar berlaku): bila method 'antar' dan
+    // subtotal (harga promo, SEBELUM voucher — basis yang sama dengan
+    // progress bar gratis ongkir di toko) mencapai ambang freeShippingThreshold
+    // dari shop-settings, ongkir = Rp0 dan delivery.freeShipping = true.
+    // Di bawah ambang, ongkir zona normal tetap ditagih.
+    let delivery = { method: 'ambil', zoneId: null, zoneName: 'Ambil Sendiri', fee: 0, freeShipping: false };
     if (body.delivery && body.delivery.method === 'antar') {
       const zone = loadZones().find(function (z) { return z.id === body.delivery.zoneId; });
       if (!zone) return sendJson(res, 400, { error: 'Area antar tidak ditemukan.' });
-      delivery = { method: 'antar', zoneId: zone.id, zoneName: zone.name, fee: zone.fee };
+      const threshold = loadSettings().freeShippingThreshold;
+      const free = calc.total >= threshold;
+      delivery = { method: 'antar', zoneId: zone.id, zoneName: zone.name,
+        fee: free ? 0 : zone.fee, freeShipping: free };
     }
+    // FITUR member tier (Gelombang B): diskon tier dari poin akun.
+    // accountWa = WA akun yang login; kalau tidak ada, pakai waNumber
+    // dari form. Diskon tier = discountPct x subtotal (setelah promo,
+    // sebelum ongkir). Voucher + tier TIDAK digabung — yang dipakai
+    // hanya diskon yang LEBIH BESAR (nominal rupiah).
+    // Gelombang C: pesanan dengan token sesi login terikat ke AKUN
+    // (accountEmail) — poin + tier dihitung dari akun, bukan dari WA
+    // form. Tanpa token, perilaku lama (accountWa / waNumber) tetap.
+    const sessionAuth = sessionAccountFromReq(req);
+    let tierInfo, tierWa = waNumber, sessionEmail = null;
+    if (sessionAuth) {
+      sessionEmail = normalizeEmail(sessionAuth.account.email);
+      tierInfo = tierFor(accountPointsForEmail(sessionEmail, loadOrders()).points);
+      tierWa = normalizeWaNumber(sessionAuth.account.wa);
+    } else {
+      const tierWaRaw = body.accountWa ? normalizeWaNumber(body.accountWa) : waNumber;
+      tierWa = validWaNumber(tierWaRaw) ? tierWaRaw : waNumber;
+      tierInfo = tierFor(accountPoints(tierWa, loadOrders()).points);
+    }
+    const tierNominal = Math.round(calc.total * tierInfo.discountPct / 100);
     const voucherDiscount = voucher ? Math.round(calc.total * voucher.discountPct / 100) : 0;
-    if (voucher) voucher.discountAmount = voucherDiscount;
-    // Total akhir = subtotal (harga promo) - diskon voucher + ongkir.
-    const finalTotal = calc.total - voucherDiscount + delivery.fee;
+    const tierWins = tierNominal > voucherDiscount;
+    const tierDiscount = tierWins ? tierNominal : 0;
+    const appliedDiscount = tierWins ? tierNominal : voucherDiscount;
+    if (voucher) voucher.discountAmount = tierWins ? 0 : voucherDiscount;
+    // Total akhir = subtotal (harga promo) - diskon yang dipakai + ongkir.
+    const finalTotal = calc.total - appliedDiscount + delivery.fee;
     const status = orderStatus(finalTotal, calc.qty);
     // Kurangi stok (sudah divalidasi di atas, jadi tidak mungkin negatif),
     // catat yang benar-benar terpotong untuk pengembalian saat ditolak.
@@ -1266,9 +2182,11 @@ async function handleApi(req, res, url) {
       nama: nama, items: items, subtotal: calc.total, total: finalTotal, totalQty: calc.qty,
       method: method, catatan: catatan, status: status, deducted: deducted,
       senderName: senderName, waNumber: waNumber,
+      accountEmail: sessionEmail,
       promoApplied: promoApplied, proofCheck: null,
       fulfil: fulfil, fulfilDate: fulfilDate, fulfilLabel: fulfilLabel,
       voucher: voucher, delivery: delivery,
+      tier: tierInfo.tier, tierDiscount: tierDiscount,
       proofUrl: null,
       createdAt: new Date().toISOString()
     };
@@ -1277,25 +2195,59 @@ async function handleApi(req, res, url) {
       // Tanpa kunci Gemini: nyatakan jujur belum dicek (simulasi).
       // Dengan kunci: pemeriksaan vision Gemini jalan asinkron setelah
       // respons 201 dikirim — pesanan tidak pernah menunggu pemeriksaan.
-      order.proofCheck = process.env.GEMINI_API_KEY
+      // Key bermasalah (health): jangan pura-pura memeriksa.
+      order.proofCheck = (effectiveGeminiKey() && agentHealthCache.status !== 'key-bermasalah')
         ? { verdict: 'tidak-dicek', note: 'Memeriksa foto…', checkedAt: null }
-        : { verdict: 'tidak-dicek', note: 'Simulasi — butuh API key Gemini', checkedAt: new Date().toISOString() };
+        : { verdict: 'tidak-dicek',
+            note: agentHealthCache.status === 'key-bermasalah'
+              ? 'API key Gemini bermasalah — periksa manual.'
+              : 'Simulasi — butuh API key Gemini',
+            checkedAt: new Date().toISOString() };
     }
     order.agentMessage = agentMessageFor(order);
     const orders = loadOrders();
     orders.push(order);
     saveJson(ORDERS_FILE, orders);
+    /* Jejak agen (fitur lomba 2): catat pesanan + stok yang menipis. */
+    if (order.status === 'perlu-persetujuan') {
+      logAgent('order', 'Pesanan ' + order.nama + ' dicatat — total ' + fmt(order.total) +
+        ', perlu persetujuan pemilik.', 'approval');
+    } else {
+      logAgent('order', 'Pesanan ' + order.nama + ' dicatat: ' +
+        order.items.map(function (it) { return it.qty + ' \u00d7 ' + MENU[it.id].name; }).join(', ') +
+        ', total ' + fmt(order.total) + '.', 'auto');
+    }
+    Object.keys(stock).forEach(function (id) {
+      if (stock[id] <= 5) {
+        logAgent('stok', 'Stok ' + MENU[id].name + ' menipis: tinggal ' + stock[id] + ' box.', 'info');
+      }
+    });
+    // Akun otomatis dibuat dari pesanan: nama + WA valid yang belum punya
+    // akun langsung tercatat, supaya poinnya terhitung. Kegagalan di sini
+    // tidak boleh menggagalkan pesanan yang sudah dibuat.
+    try {
+      const accounts = loadAccounts();
+      if (!accounts.some(function (a) { return normalizeWaNumber(a.wa) === waNumber; })) {
+        accounts.push({ name: nama, wa: waNumber, createdAt: new Date().toISOString() });
+        saveAccounts(accounts);
+      }
+    } catch (e) { /* abaikan — pesanan tetap sah */ }
     // Voucher: pemakaian berkurang saat pesanan dibuat (dipesan = diterima
     // sistem). Kalau pemilik menolak pesanan, pemakaian dikembalikan
-    // (lihat /api/approve). Tanpa ini, satu voucher bisa dipakai
-    // melebihi maks pemakaian oleh pesanan yang menunggu persetujuan.
-    if (voucher) {
+    // (lihat /api/approve). Kalau yang dipakai justru diskon tier
+    // (tier lebih besar), voucher tidak terpakai — pemakaian tidak berkurang.
+    if (voucher && !tierWins) {
       const vouchers = loadVouchers();
       const v = vouchers.find(function (x) { return x.code === voucher.code; });
       if (v) { v.usedCount += 1; saveVouchers(vouchers); }
     }
-    if (parsedProof && process.env.GEMINI_API_KEY) {
+    if (parsedProof && effectiveGeminiKey() && agentHealthCache.status !== 'key-bermasalah') {
       checkProofWithGemini(order.id, parsedProof).catch(function () { /* fallback sudah di dalam */ });
+    } else if (parsedProof && agentHealthCache.status === 'key-bermasalah') {
+      /* Vision dilewati karena key bermasalah — verdict 'tidak-dicek'
+         sudah dicatat di order.proofCheck; jejak agen tetap ditulis. */
+      logAgent('bukti', 'Foto bukti pesanan ' + order.id +
+        ' dicek: Pemeriksaan foto gagal — periksa manual.', 'info');
     }
     /* Beri tahu pemilik lewat Web Push (fire-and-forget): kegagalan
        kirim tidak boleh menggagalkan pesanan yang sudah dibuat. */
@@ -1325,7 +2277,7 @@ async function handleApi(req, res, url) {
       Object.keys(order.deducted || {}).forEach(function (itemId) { stock[itemId] += order.deducted[itemId]; });
       saveJson(STOCK_FILE, stock);
       // Kembalikan pemakaian voucher yang tadi dipesan.
-      if (order.voucher) {
+      if (order.voucher && order.voucher.discountAmount > 0) {
         const vouchers = loadVouchers();
         const v = vouchers.find(function (x) { return x.code === order.voucher.code; });
         if (v && v.usedCount > 0) { v.usedCount -= 1; saveVouchers(vouchers); }
@@ -1372,7 +2324,7 @@ async function handleApi(req, res, url) {
       const stock = loadStock();
       Object.keys(order.deducted || {}).forEach(function (itemId) { stock[itemId] += order.deducted[itemId]; });
       saveJson(STOCK_FILE, stock);
-      if (order.voucher) {
+      if (order.voucher && order.voucher.discountAmount > 0) {
         const vouchers = loadVouchers();
         const v = vouchers.find(function (x) { return x.code === order.voucher.code; });
         if (v && v.usedCount > 0) { v.usedCount -= 1; saveVouchers(vouchers); }
@@ -1394,7 +2346,7 @@ async function handleApi(req, res, url) {
     const message = String(body.message || '').trim();
     if (!message) return sendJson(res, 400, { error: 'Tulis dulu pertanyaanmu.' });
     const stock = loadStock();
-    if (aiMode() === 'gemini') {
+    if (shouldUseGemini()) {
       try {
         const prompt = 'Kamu asisten toko kue Nia di Sukadana. Jawab singkat Bahasa Indonesia, ' +
           'hanya soal toko ini, jangan mengarang harga atau stok. ' +
@@ -1403,9 +2355,34 @@ async function handleApi(req, res, url) {
           '\nPertanyaan pelanggan: ' + message;
         const reply = await callGemini(prompt);
         return sendJson(res, 200, { mode: 'gemini', reply: reply });
-      } catch (e) { /* jatuh ke jawaban aturan */ }
+      } catch (e) { markHealthBad(healthErrorDetail(e)); /* jatuh ke jawaban aturan */ }
     }
     return sendJson(res, 200, { mode: 'simulasi', reply: ruleChatReply(message, stock) });
+  }
+
+  /* ---- Tanya Nia (Gelombang B): POST /api/ask {question} ----
+     Jawab dari data toko nyata; Gemini kalau ada kunci, kalau tidak
+     (atau Gemini error) jatuh ke jawaban aturan. Tidak pernah 500
+     karena Gemini gagal — selalu ada jawaban aturan. */
+  if (req.method === 'POST' && pathname === '/api/ask') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const question = typeof body.question === 'string' ? body.question.trim() : '';
+    if (!question) return sendJson(res, 400, { error: 'Pertanyaan wajib diisi.' });
+    if (question.length > 500) return sendJson(res, 400, { error: 'Pertanyaan maksimal 500 karakter.' });
+    const stock = loadStock();
+    if (shouldUseGemini()) {
+      try {
+        const prompt = 'Kamu Nia AI, asisten toko kue Nia. Jawab singkat dalam Bahasa Indonesia, ' +
+          'HANYA berdasarkan konteks data toko di bawah ini. JANGAN mengarang harga, stok, jam buka, promo, atau ongkir. ' +
+          'Kalau jawabannya tidak ada di konteks (misalnya jam buka), jawab jujur bahwa kamu tidak tahu dan arahkan pelanggan ke WhatsApp toko ' + WA_DISPLAY + '. ' +
+          'Konteks data toko: ' + askShopContext(stock) +
+          '\nPertanyaan pelanggan: ' + question;
+        const answer = await callGemini(prompt);
+        if (answer) return sendJson(res, 200, { answer: answer, source: 'gemini' });
+      } catch (e) { markHealthBad(healthErrorDetail(e)); /* jatuh ke jawaban aturan di bawah */ }
+    }
+    return sendJson(res, 200, { answer: ruleAskReply(question, stock), source: 'rules' });
   }
 
   /* ---- FITUR 1: pengingat stok menipis ----
@@ -1449,6 +2426,7 @@ async function handleApi(req, res, url) {
       expiresAt: expiresAt, active: true, createdAt: new Date().toISOString() };
     vouchers.push(v);
     saveVouchers(vouchers);
+    logAgent('voucher', 'Voucher ' + code + ' dibuat: diskon ' + discountPct + '%.', 'auto');
     return sendJson(res, 201, { voucher: v });
   }
   // Cek kode voucher dari toko (sebelum checkout): tidak mengurangi pemakaian.
@@ -1497,8 +2475,24 @@ async function handleApi(req, res, url) {
 
   /* ---- FITUR 3 (loyalitas) + FITUR 6 (pelanggan lama) ---- */
   if (req.method === 'GET' && pathname === '/api/customers') {
-    const customers = customersFromOrders(loadOrders())
-      .map(function (c) { c.eligibleReward = c.totalBox >= 5; return c; })
+    const orders = loadOrders();
+    const customers = customersFromOrders(orders)
+      .map(function (c) {
+        c.eligibleReward = c.totalBox >= 5;
+        // Email akun member (bila WA ini sudah terdaftar dengan email).
+        const acc = findAccount(c.waNumber);
+        c.email = acc && acc.email ? acc.email : null;
+        // points + totalBoxes dihitung dari pesanan yang DITERIMA saja
+        // (bukan totalBox mentah yang masih mencakup perlu-persetujuan).
+        const ap = accountPoints(c.waNumber, orders);
+        c.points = ap.points;
+        c.totalBoxes = ap.totalBoxes;
+        const ct = tierFor(ap.points);
+        c.tier = ct.tier;
+        c.discountPct = ct.discountPct;
+        c.pointsToNextTier = ct.pointsToNextTier;
+        return c;
+      })
       .sort(function (a, b) { return b.totalBox - a.totalBox; });
     return sendJson(res, 200, { customers: customers });
   }
@@ -1515,10 +2509,336 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, { days: days, customers: inactive });
   }
 
+  /* ---- Akun member email + password + sesi (Gelombang C) ----
+     POST /api/account/register {name, email, password, wa} -> 201
+       {token, account, claimed}. Email unik (case-insensitive) -> 409.
+       Password minimal 6 karakter -> 400. Akun WA lama tanpa email
+       di-upgrade (bukan diduplikasi); WA yang sudah terikat email lain
+       -> 409. Pesanan tamu dengan WA yang sama langsung diklaim.
+     POST /api/account/login {email, password} -> 200 {token, account}.
+       Salah -> 401 (tidak dibocorkan email terdaftar atau bukan).
+       5x salah beruntun untuk satu email -> 429, tolak 5 menit.
+     GET /api/account/me (header Authorization: Bearer <token>) -> 200
+       {account}. Token tidak valid / kedaluwarsa -> 401.
+     POST /api/account/logout (header yang sama) -> 200 {ok:true},
+       token dihapus dari server.
+     POST /api/account/set-password {wa, name, email, password} ->
+       akun LAMA (WA saja) menambah email + password: WA + nama harus
+       cocok dengan akun/pesanan lama; akun yang sudah punya password
+       -> 409 (pakai Masuk, atau ubah lewat token sesi). Bisa juga
+       dipanggil DENGAN token sesi (ubah password/email akun sendiri).
+     Semua respons akun memakai publicAccount — passwordHash TIDAK
+     PERNAH keluar ke client, dan password tidak pernah di-log. */
+  if (req.method === 'POST' && pathname === '/api/account/register') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const name = String(body.name || '').trim().slice(0, 100);
+    const email = normalizeEmail(body.email);
+    const password = String(body.password || '');
+    const wa = normalizeWaNumber(body.wa);
+    if (!name) return sendJson(res, 400, { error: 'Nama wajib diisi.' });
+    if (!validEmail(email)) return sendJson(res, 400, { error: 'Format email tidak valid.' });
+    if (password.length < 6) return sendJson(res, 400, { error: 'Password minimal 6 karakter.' });
+    if (!validWaNumber(wa)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid.' });
+    if (findAccountByEmail(email)) {
+      return sendJson(res, 409, { error: 'Email sudah terdaftar. Silakan masuk.' });
+    }
+    const accounts = loadAccounts();
+    const byWa = accounts.find(function (a) { return normalizeWaNumber(a.wa) === wa; });
+    if (byWa && byWa.email && normalizeEmail(byWa.email) !== email) {
+      return sendJson(res, 409, { error: 'Nomor WhatsApp ini sudah terdaftar dengan email lain.' });
+    }
+    let acct;
+    if (byWa) {
+      byWa.name = name;
+      byWa.email = email;
+      byWa.passwordHash = hashPassword(password);
+      acct = byWa;
+    } else {
+      acct = { name: name, wa: wa, email: email, passwordHash: hashPassword(password),
+        createdAt: new Date().toISOString() };
+      accounts.push(acct);
+    }
+    saveAccounts(accounts);
+    const claimed = claimGuestOrders(email, wa);
+    const token = createSession(email);
+    const account = publicAccount(acct, loadOrders());
+    return sendJson(res, 201, { token: token, account: account, claimed: claimed });
+  }
+  if (req.method === 'POST' && pathname === '/api/account/login') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const email = normalizeEmail(body.email);
+    const password = String(body.password || '');
+    if (!email || !password) return sendJson(res, 400, { error: 'Email dan password wajib diisi.' });
+    if (loginLocked(email)) {
+      return sendJson(res, 429, { error: 'Terlalu banyak percobaan gagal. Coba lagi dalam 5 menit.' });
+    }
+    const acct = findAccountByEmail(email);
+    if (!acct || !verifyPassword(password, acct.passwordHash)) {
+      recordLoginFailure(email);
+      return sendJson(res, 401, { error: 'Email atau password salah.' });
+    }
+    clearLoginFailures(email);
+    const claimed = claimGuestOrders(email, acct.wa);
+    const token = createSession(email);
+    const account = publicAccount(acct, loadOrders());
+    return sendJson(res, 200, { token: token, account: account, claimed: claimed });
+  }
+  if (req.method === 'GET' && pathname === '/api/account/me') {
+    const auth = sessionAccountFromReq(req);
+    if (!auth) {
+      return sendJson(res, 401, { error: 'Sesi tidak valid atau sudah kedaluwarsa. Silakan masuk lagi.' });
+    }
+    return sendJson(res, 200, { account: publicAccount(auth.account, loadOrders()) });
+  }
+  if (req.method === 'POST' && pathname === '/api/account/logout') {
+    try { await readBody(req); } catch (e) { /* body boleh kosong */ }
+    const h = req.headers && req.headers.authorization;
+    const m = h ? /^Bearer\s+([A-Za-z0-9]+)$/.exec(String(h).trim()) : null;
+    if (m) deleteSession(m[1]);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (req.method === 'POST' && pathname === '/api/account/set-password') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const newEmail = normalizeEmail(body.email);
+    const password = String(body.password || '');
+    if (!validEmail(newEmail)) return sendJson(res, 400, { error: 'Format email tidak valid.' });
+    if (password.length < 6) return sendJson(res, 400, { error: 'Password minimal 6 karakter.' });
+    const auth = sessionAccountFromReq(req);
+    if (auth) {
+      // Ubah password (dan boleh ganti email) akun sendiri yang login.
+      const acct = auth.account;
+      if (normalizeEmail(acct.email) !== newEmail && findAccountByEmail(newEmail)) {
+        return sendJson(res, 409, { error: 'Email sudah terdaftar.' });
+      }
+      const accounts = loadAccounts();
+      const mine = accounts.find(function (a) {
+        return a.email && normalizeEmail(a.email) === normalizeEmail(acct.email);
+      });
+      if (!mine) return sendJson(res, 404, { error: 'Akun tidak ditemukan.' });
+      mine.email = newEmail;
+      mine.passwordHash = hashPassword(password);
+      saveAccounts(accounts);
+      // Email berubah -> sesi lama (berisi email lama) tidak berlaku lagi.
+      deleteSession(auth.session.token);
+      const claimed = claimGuestOrders(newEmail, mine.wa);
+      const token = createSession(newEmail);
+      return sendJson(res, 200, { token: token, account: publicAccount(mine, loadOrders()), claimed: claimed });
+    }
+    // Jalur akun lama: WA + nama harus cocok dengan akun/pesanan lama.
+    const wa = normalizeWaNumber(body.wa);
+    const name = String(body.name || '').trim();
+    if (!validWaNumber(wa)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid.' });
+    if (!name) return sendJson(res, 400, { error: 'Nama wajib diisi.' });
+    const accounts = loadAccounts();
+    let acct = accounts.find(function (a) { return normalizeWaNumber(a.wa) === wa; });
+    if (!acct) {
+      // Belum ada baris akun, tapi pernah memesan: cocokkan nama pesanan.
+      const cust = customersFromOrders(loadOrders()).find(function (c) { return c.waNumber === wa; });
+      if (!cust || String(cust.nama || '').trim().toLowerCase() !== name.toLowerCase()) {
+        return sendJson(res, 404, { error: 'Akun tidak ditemukan. Periksa nama dan nomor WhatsApp.' });
+      }
+      acct = { name: cust.nama, wa: wa, createdAt: new Date().toISOString() };
+      accounts.push(acct);
+    }
+    if (String(acct.name || '').trim().toLowerCase() !== name.toLowerCase()) {
+      return sendJson(res, 404, { error: 'Akun tidak ditemukan. Periksa nama dan nomor WhatsApp.' });
+    }
+    if (acct.passwordHash) {
+      return sendJson(res, 409, { error: 'Akun ini sudah punya password. Silakan masuk dengan email dan password.' });
+    }
+    if (findAccountByEmail(newEmail)) {
+      return sendJson(res, 409, { error: 'Email sudah terdaftar. Silakan masuk.' });
+    }
+    acct.email = newEmail;
+    acct.passwordHash = hashPassword(password);
+    saveAccounts(accounts);
+    const claimed = claimGuestOrders(newEmail, wa);
+    const token = createSession(newEmail);
+    return sendJson(res, 200, { token: token, account: publicAccount(acct, loadOrders()), claimed: claimed });
+  }
+
+  /* ---- Akun pelanggan + poin ----
+     GET /api/account/<wa>: akun + saldo poin + total box. Bila WA belum
+     punya akun TAPI pernah memesan, data dihitung dari riwayat pesanan
+     (nama dari pesanan terakhir). Bila tidak ada sama sekali -> 404
+     "Akun tidak ditemukan." (BUKAN "API tidak ditemukan." — toko
+     membedakan keduanya lewat probe GET /api/account/__ping__).
+     POST /api/account {name, wa}: buat/update akun. */
+  if (req.method === 'GET' && pathname.indexOf('/api/account/') === 0) {
+    const wa = normalizeWaNumber(decodeURIComponent(pathname.slice('/api/account/'.length)));
+    if (!validWaNumber(wa)) return sendJson(res, 404, { error: 'Akun tidak ditemukan.' });
+    const orders = loadOrders();
+    let acc = findAccount(wa);
+    if (!acc) {
+      const cust = customersFromOrders(orders).find(function (c) { return c.waNumber === wa; });
+      if (!cust) return sendJson(res, 404, { error: 'Akun tidak ditemukan.' });
+      acc = { name: cust.nama, wa: wa };
+    }
+    const ap = accountPoints(wa, orders);
+    const at = tierFor(ap.points);
+    const account = { name: acc.name, wa: wa, email: acc.email || null, points: ap.points, totalBoxes: ap.totalBoxes,
+      tier: at.tier, discountPct: at.discountPct, tierDiscountPct: at.discountPct, pointsToNextTier: at.pointsToNextTier };
+    return sendJson(res, 200, { name: account.name, wa: account.wa, email: account.email, points: account.points, totalBoxes: account.totalBoxes,
+      tier: account.tier, discountPct: account.discountPct, tierDiscountPct: account.tierDiscountPct, pointsToNextTier: account.pointsToNextTier, account: account });
+  }
+  if (req.method === 'POST' && pathname === '/api/account') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const name = String(body.name || '').trim().slice(0, 100);
+    const wa = normalizeWaNumber(body.wa);
+    if (!name) return sendJson(res, 400, { error: 'Nama wajib diisi.' });
+    if (!validWaNumber(wa)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid.' });
+    const accounts = loadAccounts();
+    const existing = accounts.find(function (a) { return normalizeWaNumber(a.wa) === wa; });
+    if (existing) existing.name = name;
+    else accounts.push({ name: name, wa: wa, createdAt: new Date().toISOString() });
+    saveAccounts(accounts);
+    const ap = accountPoints(wa, loadOrders());
+    const pt = tierFor(ap.points);
+    const account = { name: name, wa: wa, email: existing && existing.email ? existing.email : null, points: ap.points, totalBoxes: ap.totalBoxes,
+      tier: pt.tier, discountPct: pt.discountPct, tierDiscountPct: pt.discountPct, pointsToNextTier: pt.pointsToNextTier };
+    return sendJson(res, 200, { name: account.name, wa: account.wa, email: account.email, points: account.points, totalBoxes: account.totalBoxes,
+      tier: account.tier, discountPct: account.discountPct, tierDiscountPct: account.tierDiscountPct, pointsToNextTier: account.pointsToNextTier, account: account });
+  }
+
+  /* ---- Langganan mingguan ----
+     GET /api/subscriptions: daftar (terbaru dulu).
+     POST /api/subscriptions {name, wa, itemId, day, qty}: buat langganan
+     aktif. Field itemId juga diterima sebagai `cake` (nama field yang
+     dikirim form toko gelombang 1).
+     POST /api/subscriptions/:id/cancel: status jadi 'dibatalkan'. */
+  if (req.method === 'GET' && pathname === '/api/subscriptions') {
+    return sendJson(res, 200, { subscriptions: loadSubscriptions().slice().reverse() });
+  }
+  if (req.method === 'POST' && pathname === '/api/subscriptions') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const name = String(body.name || '').trim().slice(0, 100);
+    const wa = normalizeWaNumber(body.wa);
+    const itemId = String(body.itemId || body.cake || '').trim();
+    const day = String(body.day || '').trim();
+    const qty = Math.floor(Number(body.qty));
+    if (!name) return sendJson(res, 400, { error: 'Nama wajib diisi.' });
+    if (!validWaNumber(wa)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid.' });
+    if (!MENU[itemId]) return sendJson(res, 400, { error: 'Kue tidak dikenal.' });
+    if (SUB_DAYS.indexOf(day) === -1) return sendJson(res, 400, { error: 'Hari harus Senin–Minggu.' });
+    if (!Number.isInteger(qty) || qty < 1 || qty > 100) {
+      return sendJson(res, 400, { error: 'Jumlah box harus 1–100.' });
+    }
+    const subs = loadSubscriptions();
+    const sub = { id: 'SUB-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 900 + 100),
+      name: name, wa: wa, itemId: itemId, itemName: MENU[itemId].name, day: day, qty: qty,
+      status: 'aktif', createdAt: new Date().toISOString() };
+    subs.push(sub);
+    saveSubscriptions(subs);
+    return sendJson(res, 201, { subscription: sub });
+  }
+  if (req.method === 'POST' && pathname.indexOf('/api/subscriptions/') === 0) {
+    const parts = pathname.slice('/api/subscriptions/'.length).split('/');
+    const id = decodeURIComponent(parts[0] || '');
+    if (parts[1] !== 'cancel' || parts.length !== 2) {
+      return sendJson(res, 404, { error: 'Aksi langganan tidak dikenal.' });
+    }
+    try { await readBody(req); } catch (e) { /* body boleh kosong */ }
+    const subs = loadSubscriptions();
+    const sub = subs.find(function (s) { return s.id === id; });
+    if (!sub) return sendJson(res, 404, { error: 'Langganan tidak ditemukan.' });
+    sub.status = 'dibatalkan';
+    saveSubscriptions(subs);
+    return sendJson(res, 200, { subscription: sub });
+  }
+
+  /* ---- Tukar poin -> voucher diskon 10% sekali pakai ----
+     POST /api/points/redeem {wa, points}: minimal 10 poin per penukaran;
+     saldo dihitung dari pesanan diterima dikurangi penukaran sebelumnya;
+     voucher baru berkode POIN-XXXX (acak 4 karakter). */
+  if (req.method === 'POST' && pathname === '/api/points/redeem') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    const wa = normalizeWaNumber(body.wa);
+    const pts = Math.floor(Number(body.points));
+    if (!validWaNumber(wa)) return sendJson(res, 400, { error: 'Nomor WhatsApp tidak valid.' });
+    const orders = loadOrders();
+    const hasAccount = findAccount(wa) ||
+      customersFromOrders(orders).some(function (c) { return c.waNumber === wa; });
+    if (!hasAccount) return sendJson(res, 404, { error: 'Akun tidak ditemukan.' });
+    if (!Number.isInteger(pts) || pts < 10) {
+      return sendJson(res, 400, { error: 'Minimal 10 poin untuk ditukar.' });
+    }
+    const ap = accountPoints(wa, orders);
+    if (ap.points < pts) {
+      return sendJson(res, 400, { error: 'Poin tidak cukup (saldo ' + ap.points + ' poin).' });
+    }
+    const vouchers = loadVouchers();
+    let code;
+    do {
+      code = 'POIN-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+    } while (vouchers.some(function (v) { return v.code === code; }));
+    const v = { code: code, discountPct: 10, maxUses: 1, usedCount: 0,
+      expiresAt: null, active: true, createdAt: new Date().toISOString(), forWa: wa };
+    vouchers.push(v);
+    saveVouchers(vouchers);
+    const redemptions = loadRedemptions();
+    redemptions.push({ wa: wa, points: pts, voucherCode: code, createdAt: new Date().toISOString() });
+    saveRedemptions(redemptions);
+    return sendJson(res, 201, { voucher: v, pointsLeft: ap.points - pts });
+  }
+
+  /* ---- Backup data (gelombang 5) ----
+     GET /api/backup: seluruh data toko sebagai satu JSON (tanpa foto/
+     binary — hanya URL bukti yang berupa teks). /api/reset TIDAK diubah. */
+  if (req.method === 'GET' && pathname === '/api/backup') {
+    return sendJson(res, 200, {
+      exportedAt: new Date().toISOString(),
+      orders: loadOrders(),
+      stock: loadStock(),
+      promos: loadPromos(),
+      vouchers: loadVouchers(),
+      zones: loadZones(),
+      prices: loadPrices(),
+      settings: loadSettings()
+    });
+  }
+
+  /* ---- Statistik kunjungan (gelombang 5) ----
+     POST /api/visit {page}: catat satu kunjungan (tanggal Jakarta).
+     GET /api/visits: {total, byDay:[{date, count}] 7 hari terakhir}. */
+  if (req.method === 'POST' && pathname === '/api/visit') {
+    let body;
+    try { body = JSON.parse(await readBody(req)); } catch (e) { body = {}; }
+    const page = String((body && body.page) || '/').slice(0, 200);
+    var visits = loadVisits();
+    visits.push({ date: jakartaDateKey(new Date()), page: page, ts: new Date().toISOString() });
+    const cutoffKey = jakartaDateKey(new Date(Date.now() - 30 * 24 * 3600 * 1000));
+    visits = visits.filter(function (v) { return v.date && v.date >= cutoffKey; });
+    if (visits.length > 5000) visits = visits.slice(visits.length - 5000);
+    saveVisits(visits);
+    return sendJson(res, 200, { ok: true });
+  }
+  if (req.method === 'GET' && pathname === '/api/visits') {
+    var allVisits = loadVisits();
+    var byDay = [];
+    for (var i = 6; i >= 0; i--) {
+      const key = jakartaDateKey(new Date(Date.now() - i * 24 * 3600 * 1000));
+      var count = 0;
+      allVisits.forEach(function (v) { if (v.date === key) count++; });
+      byDay.push({ date: key, count: count });
+    }
+    return sendJson(res, 200, { total: allVisits.length, byDay: byDay });
+  }
+
   /* ---- FITUR 4: ulasan & rating ---- */
   if (req.method === 'POST' && pathname === '/api/review') {
     let body;
-    try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
+    try { body = JSON.parse(await readBody(req, 20 * 1024 * 1024)); } catch (e) {
+      if (e && e.message === 'body-too-large') {
+        return sendJson(res, 400, { error: 'Foto ulasan terlalu besar (maks 12 MB).' });
+      }
+      return sendJson(res, 400, { error: 'Isi tidak valid.' });
+    }
     const orderId = String(body.orderId || '').trim();
     const rating = Math.floor(Number(body.rating));
     const comment = String(body.comment || '').trim().slice(0, 200);
@@ -1533,7 +2853,18 @@ async function handleApi(req, res, url) {
     }
     const review = { id: 'REV-' + Date.now().toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 900 + 100),
       orderId: orderId, nama: order.nama, rating: rating, comment: comment,
-      hidden: false, createdAt: new Date().toISOString() };
+      hidden: false, createdAt: new Date().toISOString(), photoUrl: null };
+    // Foto ulasan (opsional, dataUrl JPEG): validasi dulu SEBELUM ulasan
+    // disimpan — pola sama seperti foto kue.
+    if (body.photo !== undefined && body.photo !== null && body.photo !== '') {
+      const parsedReviewPhoto = parseReviewPhoto(body.photo);
+      if (parsedReviewPhoto.error) return sendJson(res, 400, { error: parsedReviewPhoto.error });
+      try {
+        fs.mkdirSync(REVIEW_PHOTOS_DIR, { recursive: true });
+        fs.writeFileSync(path.join(REVIEW_PHOTOS_DIR, review.id + '.jpg'), parsedReviewPhoto.buf);
+        review.photoUrl = '/review-photos/' + review.id + '.jpg';
+      } catch (e) { return sendJson(res, 500, { error: 'Gagal menyimpan foto ulasan.' }); }
+    }
     reviews.push(review);
     saveReviews(reviews);
     return sendJson(res, 201, { review: review });
@@ -1620,6 +2951,7 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === 'POST' && pathname === '/api/reset') {
+    saveJson(AGENT_LOG_FILE, []);
     saveJson(STOCK_FILE, Object.assign({}, SEED_STOCK));
     saveJson(PRICES_FILE, Object.assign({}, SEED_PRICES));
     saveJson(ORDERS_FILE, []);
@@ -1627,6 +2959,14 @@ async function handleApi(req, res, url) {
     saveJson(VOUCHERS_FILE, []);
     saveJson(REVIEWS_FILE, []);
     saveJson(ZONES_FILE, []);
+    /* Reset mengembalikan demo ke kondisi awal: akun, langganan, dan
+       catatan penukaran poin ikut dihapus (seperti orders/vouchers).
+       Foto kue (cake-photos/) dan shop-settings TIDAK dihapus (perilaku
+       lama yang dipertahankan). */
+    saveJson(ACCOUNTS_FILE, []);
+    saveJson(SESSIONS_FILE, []);
+    saveJson(SUBSCRIPTIONS_FILE, []);
+    saveJson(REDEMPTIONS_FILE, []);
     try {
       if (fs.existsSync(PROOFS_DIR)) {
         fs.readdirSync(PROOFS_DIR).forEach(function (f) {
@@ -1636,7 +2976,16 @@ async function handleApi(req, res, url) {
         });
       }
     } catch (e) { /* abaikan */ }
-    return sendJson(res, 200, { ok: true, message: 'Demo direset: stok kembali 20 box per kue, harga kembali ke harga awal, pesanan, foto bukti, voucher, ulasan, dan zona antar dihapus.' });
+    try {
+      if (fs.existsSync(REVIEW_PHOTOS_DIR)) {
+        fs.readdirSync(REVIEW_PHOTOS_DIR).forEach(function (f) {
+          if (/^[A-Za-z0-9\-]+\.jpg$/.test(f)) {
+            try { fs.unlinkSync(path.join(REVIEW_PHOTOS_DIR, f)); } catch (e) {}
+          }
+        });
+      }
+    } catch (e) { /* abaikan */ }
+    return sendJson(res, 200, { ok: true, message: 'Demo direset: stok kembali 20 box per kue, harga kembali ke harga awal, pesanan, foto bukti, voucher, ulasan, foto ulasan, zona antar, akun, langganan, dan catatan penukaran poin dihapus. Foto kue dan pengaturan toko tetap.' });
   }
 
   return sendJson(res, 404, { error: 'API tidak ditemukan.' });
@@ -1696,6 +3045,21 @@ const server = http.createServer(async function (req, res) {
       return res.end(fs.readFileSync(cakePath));
     }
 
+    // Foto ulasan (data/review-photos/<id-ulasan>.jpg). Nama file hanya
+    // huruf, angka, dan strip + .jpg — pola sama seperti /proofs/.
+    if (req.method === 'GET' && pathname.indexOf('/review-photos/') === 0) {
+      const reviewFile = pathname.slice('/review-photos/'.length);
+      if (!/^[A-Za-z0-9\-]+\.jpg$/.test(reviewFile)) {
+        return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
+      }
+      const reviewPath = path.join(REVIEW_PHOTOS_DIR, reviewFile);
+      if (!fs.existsSync(reviewPath) || !fs.statSync(reviewPath).isFile()) {
+        return sendText(res, 404, 'Tidak ditemukan.', 'text/plain');
+      }
+      res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Cache-Control': 'no-cache' });
+      return res.end(fs.readFileSync(reviewPath));
+    }
+
     if (req.method !== 'GET') {
       return sendJson(res, 405, { error: 'Metode tidak diizinkan.' });
     }
@@ -1728,5 +3092,8 @@ const server = http.createServer(async function (req, res) {
 server.listen(PORT, function () {
   console.log('Nia AI demo jalan di http://localhost:' + PORT);
   console.log('Dashboard pemilik: http://localhost:' + PORT + '/dashboard');
-  console.log('Mode AI: ' + aiMode() + (aiMode() === 'simulasi' ? ' (tanpa GEMINI_API_KEY)' : ' (Gemini)'));
+  console.log('Mode AI: ' + aiMode() + (aiMode() === 'simulasi' ? ' (tanpa API key)' : ' (Gemini, kunci dari ' + geminiKeySource() + ')'));
 });
+/* Uji kesehatan agen sekali saat boot (fire-and-forget — jangan blokir
+   start server). Hasilnya mengisi cache health untuk /api/status. */
+checkAgentHealth(false).catch(function () {});

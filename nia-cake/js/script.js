@@ -9,6 +9,39 @@
      .reveal kalau kelas ini ada (kalau JS mati, semua tetap terlihat) */
   document.documentElement.classList.add('js');
 
+  /* ---- layar intro: hilang otomatis dengan fade begitu halaman siap
+     (window load, jeda 400 mdtk), tapi tampil minimal ~1,6 detik supaya
+     nama toko sempat terbaca; paling lambat 2,6 detik setelah DOM siap —
+     mana yang dulu. Setelah fade, elemen dihapus dari DOM supaya tidak
+     menghalangi klik/scroll.
+     Fallback bila JavaScript mati ada di CSS (introAutoHide). */
+  var introEl = document.getElementById('intro');
+  var introHidden = false;
+  var introStart = Date.now();
+  function hideIntro() {
+    if (introHidden || !introEl) return;
+    introHidden = true;
+    document.body.classList.remove('intro-on');
+    introEl.classList.add('hide');
+    setTimeout(function () {
+      if (introEl.parentNode) introEl.parentNode.removeChild(introEl);
+    }, 600);
+  }
+  function hideIntroSoon(delay) {
+    /* jangan sembunyikan sebelum intro tampil minimal 1600 mdtk */
+    var wait = Math.max(delay, 1600 - (Date.now() - introStart));
+    setTimeout(hideIntro, wait);
+  }
+  if (introEl) {
+    document.body.classList.add('intro-on');
+    if (document.readyState === 'complete') {
+      hideIntroSoon(400);
+    } else {
+      window.addEventListener('load', function () { hideIntroSoon(400); });
+    }
+    setTimeout(hideIntro, 2600); // batas maks bila load lambat
+  }
+
   var WA_NUMBER = '6285758981324';
 
   /* ---- data menu: id -> nama, isi, harga (rupiah) ---- */
@@ -47,7 +80,7 @@
     feeRow.hidden = deliveryChoice.method !== 'antar';
     if (deliveryChoice.method === 'antar') {
       $('breakFeeZone').textContent = t.zoneName ? '(' + t.zoneName + ')' : '';
-      $('breakFee').textContent = fmt(t.deliveryFee);
+      $('breakFee').textContent = t.freeShipping ? 'Gratis' : fmt(t.deliveryFee);
     }
     if (DANA_NUMBER) {
       $('danaNumber').textContent = DANA_NUMBER;
@@ -88,7 +121,7 @@
       lines.push('Voucher ' + appliedVoucher.code + ' (' + appliedVoucher.discountPct + '%): potongan ' + fmt(t.voucherDiscount) + '.');
     }
     if (deliveryChoice.method === 'antar') {
-      lines.push('Diantar ke ' + (t.zoneName || 'area') + ' (+' + fmt(t.deliveryFee) + ').');
+      lines.push('Diantar ke ' + (t.zoneName || 'area') + (t.freeShipping ? ' (Gratis ongkir).' : ' (+' + fmt(t.deliveryFee) + ').'));
     } else {
       lines.push('Ambil sendiri.');
     }
@@ -184,28 +217,36 @@
       : s === 'siap-diambil' ? 'Siap Diambil'
       : s === 'siap-diantar' ? 'Siap Diantar' : s;
   }
-  /* Indikator langkah pesanan (Fitur 8): Diterima -> Diproses -> Packing
-     -> Siap Diambil / Siap Diantar. Tahap akhir mengikuti status pesanan
-     (atau cara pengiriman kalau status masih di tahap awal). */
+  /* Teks "Untuk" di hasil lacak: dari fulfilLabel server; kalau tidak
+     ada, diturunkan dari fulfil/fulfilDate. Hanya status nyata — tanpa
+     estimasi jam. */
+  function fulfilText(o) {
+    if (o.fulfilLabel) return o.fulfilLabel;
+    if (o.fulfil === 'tomorrow') {
+      var d = null;
+      if (o.fulfilDate) {
+        var m = String(o.fulfilDate).match(/^(\d{4})-(\d{2})-(\d{2})/);
+        if (m) d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+      }
+      if (!d && o.createdAt) d = new Date(new Date(o.createdAt).getTime() + 24 * 3600 * 1000);
+      return 'Besok' + (d ? ', ' + d.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
+    }
+    return 'Hari ini';
+  }
+  /* Garis waktu pesanan (5 tahap): Diterima -> Diproses -> Packing
+     -> Siap Diambil -> Siap Diantar. Tahap sebelum status aktif =
+     selesai, status aktif = ditandai, sesudahnya = mendatang. Status
+     di luar daftar ini (mis. menunggu persetujuan / ditolak) tidak
+     menampilkan garis waktu. */
   function renderTrackSteps(o) {
     var stepsEl = $('trackSteps');
-    var isStage = ['diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'].indexOf(o.status) !== -1;
-    if (!isStage) { stepsEl.hidden = true; stepsEl.innerHTML = ''; return; }
-    var finalLabel = o.status === 'siap-diantar' ? 'Siap Diantar'
-      : o.status === 'siap-diambil' ? 'Siap Diambil'
-      : (o.delivery && o.delivery.method === 'antar' ? 'Siap Diantar' : 'Siap Diambil');
-    var finalStatus = finalLabel === 'Siap Diantar' ? 'siap-diantar' : 'siap-diambil';
-    var steps = [
-      { key: 'diterima', label: 'Diterima' },
-      { key: 'diproses', label: 'Diproses' },
-      { key: 'packing', label: 'Packing' },
-      { key: finalStatus, label: finalLabel }
-    ];
-    var curIdx = 0;
-    steps.forEach(function (st, i) { if (st.key === o.status) curIdx = i; });
-    stepsEl.innerHTML = steps.map(function (st, i) {
+    var order5 = ['diterima', 'diproses', 'packing', 'siap-diambil', 'siap-diantar'];
+    var labels = { 'diterima': 'Diterima', 'diproses': 'Diproses', 'packing': 'Packing', 'siap-diambil': 'Siap Diambil', 'siap-diantar': 'Siap Diantar' };
+    var curIdx = order5.indexOf(o.status);
+    if (curIdx === -1) { stepsEl.hidden = true; stepsEl.innerHTML = ''; return; }
+    stepsEl.innerHTML = order5.map(function (key, i) {
       var cls = i < curIdx ? 'done' : (i === curIdx ? 'now' : '');
-      return '<span class="track-step ' + cls + '">' + st.label + '</span>';
+      return '<span class="track-step ' + cls + '">' + labels[key] + '</span>';
     }).join('<span class="track-arrow">→</span>');
     stepsEl.hidden = false;
   }
@@ -214,6 +255,10 @@
   function trackOrder(code) {
     var msg = $('trackMsg'), result = $('trackResult');
     msg.hidden = true; result.hidden = true;
+    var ptsLine = $('trackPoints');
+    if (ptsLine) ptsLine.hidden = true;
+    var tierLine = $('trackTier');
+    if (tierLine) tierLine.hidden = true;
     if (typeof fetch !== 'function') {
       msg.textContent = 'Pelacakan butuh server demo — bagian ini hanya jalan saat toko dibuka lewat link demo, bukan situs statis.';
       msg.hidden = false;
@@ -235,12 +280,19 @@
         $('trackTotal').textContent = 'Total: ' + fmt(o.total);
         $('trackTime').textContent = 'Dipesan: ' + new Date(o.createdAt).toLocaleString('id-ID')
           + (o.fulfilLabel ? ' · Untuk: ' + o.fulfilLabel : '');
+        var fulfilEl = $('trackFulfil');
+        if (fulfilEl) {
+          fulfilEl.textContent = 'Untuk: ' + fulfilText(o);
+          fulfilEl.hidden = false;
+        }
         renderTrackSteps(o);
         // Form ulasan: hanya untuk pesanan yang sudah diterima dan belum diulas.
         var form = $('reviewForm'), done = $('reviewDone');
         if (o.status === 'diterima' && !o.reviewed) {
           trackedOrderId = o.id; reviewRating = 0; paintStars(0);
           $('reviewComment').value = '';
+          $('reviewPhotoInput').value = '';
+          setReviewPhoto(null);
           $('reviewMsg').hidden = true;
           form.hidden = false; done.hidden = true;
         } else {
@@ -251,6 +303,9 @@
         $('reorderBtn').hidden = false;
         $('reorderMsg').hidden = true;
         result.hidden = false;
+        // Saldo poin pelanggan (dari nomor WA pesanan yang dilacak).
+        // Gagal/404 = baris poin disembunyikan, lacak tetap jalan.
+        fetchAccountPoints(o.waNumber || o.wa || o.phone);
         return o;
       })
       .catch(function (e) {
@@ -266,6 +321,489 @@
         return null;
       });
   }
+  /* ---- akun + poin (UI toko; endpoint menyusul di gelombang 2) ----
+     GET /api/account/<wa> -> {points, totalBoxes} (atau {account:{...}}).
+     Tanpa server / akun tidak ada: sembunyikan, jangan karang angka.
+     Kotak "Cek Poin / Daftar Akun" disembunyikan sejak awal dan hanya
+     ditampilkan bila probe endpoint membuktikan server menyediakannya:
+     server lama menjawab 404 {"error":"API tidak ditemukan."} untuk path
+     tak dikenal — error itu (dan hanya itu) artinya endpoint belum ada. */
+  /* ---- tier member (Fitur 2, sisi toko saja) ----
+     Server (gelombang lain) menambahkan {tier, tierDiscountPct,
+     pointsToNextTier} ke GET /api/account. Toko hanya MENAMPILKAN:
+     badge + keterangan + syarat naik tingkat. Diskon tier dihitung
+     SERVER saat checkout — toko tidak pernah memotong total sendiri.
+     Tanpa field tier: badge disembunyikan, tanpa error. */
+  var TIER_NEXT = { Bronze: { next: 'Silver', need: 20 }, Silver: { next: 'Gold', need: 50 }, Gold: null };
+  function tierInfo(acct) {
+    if (!acct || !acct.tier) return null;
+    var t = String(acct.tier);
+    if (['Bronze', 'Silver', 'Gold'].indexOf(t) === -1) return null;
+    var pts = Math.floor(Number(acct.points)) || 0;
+    var disc = acct.tierDiscountPct != null ? Math.floor(Number(acct.tierDiscountPct)) : (t === 'Silver' ? 5 : (t === 'Gold' ? 10 : 0));
+    var next = TIER_NEXT[t];
+    var toNext = acct.pointsToNextTier != null ? Math.floor(Number(acct.pointsToNextTier)) : (next ? Math.max(0, next.need - pts) : 0);
+    return { tier: t, discountPct: disc, points: pts, pointsToNextTier: toNext, nextTier: next ? next.next : null, nextNeed: next ? next.need : null };
+  }
+  function tierText(ti) {
+    var s = ti.discountPct > 0
+      ? 'Diskon tier ' + ti.discountPct + '% (dihitung server saat checkout)'
+      : 'Belum ada diskon tier';
+    if (ti.nextTier) s += ' · ' + ti.pointsToNextTier + ' poin lagi ke ' + ti.nextTier + ' (' + ti.nextNeed + ' poin)';
+    else s += ' · Tier tertinggi';
+    return s;
+  }
+  function renderTierInto(el, acct) {
+    if (!el) return;
+    var ti = tierInfo(acct);
+    if (!ti) { el.hidden = true; el.textContent = ''; return; }
+    el.innerHTML = '';
+    var badge = document.createElement('span');
+    badge.className = 'tier-badge tier-' + ti.tier.toLowerCase();
+    badge.textContent = ti.tier;
+    el.appendChild(badge);
+    el.appendChild(document.createTextNode(' ' + tierText(ti)));
+    el.hidden = false;
+  }
+  /* Tier dari poin saja (fallback bila server belum mengirim field tier —
+     angkanya SAMA: Bronze 0–19, Silver 20–49, Gold 50+). Dipakai kartu
+     member + badge header supaya tier tetap tampil dari endpoint akun
+     yang sudah ada. */
+  function tierFromPoints(pts) {
+    pts = Math.floor(Number(pts)) || 0;
+    var t = pts >= 50 ? 'Gold' : (pts >= 20 ? 'Silver' : 'Bronze');
+    return {
+      tier: t,
+      discountPct: t === 'Silver' ? 5 : (t === 'Gold' ? 10 : 0),
+      points: pts,
+      pointsToNextTier: t === 'Gold' ? 0 : (t === 'Silver' ? 50 - pts : 20 - pts),
+      nextTier: t === 'Gold' ? null : (t === 'Silver' ? 'Gold' : 'Silver'),
+      nextNeed: t === 'Gold' ? null : (t === 'Silver' ? 50 : 20)
+    };
+  }
+  function memberTierInfo(acct) {
+    if (!acct) return null;
+    var ti = tierInfo(acct);
+    if (ti) return ti;
+    if (acct.points != null) return tierFromPoints(acct.points);
+    return null;
+  }
+  /* Kartu "Member" di bagian Lacak Pesanan (Perbaikan 4): bila akun
+     dikenal, tampilkan tier + poin + poin menuju tier berikutnya;
+     bila belum ada akun, tampilkan ajakan daftar + tabel tier singkat
+     (bagian tamu sudah ada statis di HTML). */
+  function renderMemberCard() {
+    var body = $('memberCardBody'), guest = $('memberCardGuest');
+    if (!body || !guest) return;
+    var ti = memberTierInfo(currentAccount);
+    if (!ti) { body.hidden = true; body.textContent = ''; guest.hidden = false; return; }
+    body.innerHTML = '';
+    var badge = document.createElement('span');
+    badge.className = 'tier-badge tier-' + ti.tier.toLowerCase();
+    badge.textContent = ti.tier;
+    body.appendChild(badge);
+    body.appendChild(document.createTextNode(' Kamu ' + ti.tier + ' — ' + ti.points + ' poin · ' + tierText(ti)));
+    body.hidden = false;
+    guest.hidden = true;
+  }
+  /* Pil "Member" di hero (pintu masuk utama member — badge keluar dari
+     header supaya logo + ikon selaras): tier + poin bila akun dikenal
+     ("Silver • 24 poin"), "Gabung Member" bila belum masuk. Ketuk
+     membuka kartu member (#memberCard) lewat href di HTML. */
+  function renderMemberPill() {
+    var pill = $('heroMemberPill'), label = $('heroMemberPillText');
+    if (!pill || !label) return;
+    var ti = memberTierInfo(currentAccount);
+    pill.classList.remove('tier-bronze', 'tier-silver', 'tier-gold', 'hero-member-guest');
+    if (!ti) {
+      pill.classList.add('hero-member-guest');
+      label.textContent = 'Gabung Member';
+      pill.setAttribute('aria-label', 'Member — daftar akun');
+      return;
+    }
+    pill.classList.add('tier-' + ti.tier.toLowerCase());
+    label.textContent = ti.tier + ' • ' + ti.points + ' poin';
+    pill.setAttribute('aria-label', 'Member ' + ti.tier + ' — ' + ti.points + ' poin'
+      + (ti.nextTier ? ', ' + ti.pointsToNextTier + ' poin lagi ke ' + ti.nextTier : ', tier tertinggi'));
+  }
+  /* Akun yang diketahui toko (dari Cek Poin / lacak pesanan) — disimpan
+     di HP supaya badge tier di laci keranjang tetap tampil saat refresh.
+     Hanya untuk tampilan; total tidak pernah dipotong dari tier. */
+  var currentAccount = null;
+  try {
+    var savedAcct = window.localStorage && localStorage.getItem('nia-account');
+    if (savedAcct) {
+      var pa = JSON.parse(savedAcct);
+      if (pa && pa.wa) currentAccount = pa;
+    }
+  } catch (e) { currentAccount = null; }
+  function saveAccount(acct) {
+    currentAccount = acct || null;
+    try {
+      if (currentAccount) localStorage.setItem('nia-account', JSON.stringify(currentAccount));
+      else localStorage.removeItem('nia-account');
+    } catch (e) {}
+    renderCartTier();
+  }
+  function renderCartTier() { renderTierInto($('cartTier'), currentAccount); renderMemberCard(); renderMemberPill(); }
+  /* ---- sesi login member (Gelombang C) ----
+     Token di localStorage ('nia-session'), berlaku 30 hari di server.
+     Saat toko dibuka: GET /api/account/me dengan token -> login + tier
+     + poin langsung pulih TANPA login ulang. Token tidak valid /
+     kedaluwarsa -> token dihapus, tampil sebagai tamu. Akun WA lama
+     yang tersimpan di HP tetap dipertahankan — kecuali akun itu sendiri
+     berasal dari sesi yang sudah mati (ditandai viaSession). */
+  var SESSION_KEY = 'nia-session';
+  function getSessionToken() {
+    try { return window.localStorage && localStorage.getItem(SESSION_KEY); } catch (e) { return null; }
+  }
+  function setSessionToken(t) {
+    try {
+      if (t) localStorage.setItem(SESSION_KEY, t);
+      else localStorage.removeItem(SESSION_KEY);
+    } catch (e) {}
+  }
+  function accountFromApi(acct) {
+    if (!acct) return null;
+    return {
+      name: acct.name || null,
+      wa: acct.wa ? String(acct.wa) : null,
+      email: acct.email || null,
+      points: acct.points != null ? Math.floor(Number(acct.points)) || 0 : null,
+      totalBoxes: acct.totalBoxes != null ? Math.floor(Number(acct.totalBoxes)) || 0 : null,
+      tier: acct.tier || null,
+      tierDiscountPct: acct.tierDiscountPct != null ? acct.tierDiscountPct : acct.discountPct,
+      pointsToNextTier: acct.pointsToNextTier != null ? acct.pointsToNextTier : null,
+      viaSession: true
+    };
+  }
+  function showLoggedIn() {
+    var logged = $('accountLoggedIn'), forms = $('accountForms');
+    if (!logged || !forms) return;
+    var isSession = !!(currentAccount && currentAccount.viaSession && currentAccount.email);
+    logged.hidden = !isSession;
+    forms.hidden = isSession;
+    if (isSession) {
+      $('accountLoggedInText').textContent = 'Masuk sebagai ' + (currentAccount.name || currentAccount.email) +
+        (currentAccount.email ? ' (' + currentAccount.email + ')' : '');
+      renderTierInto($('accountLoggedInTier'), currentAccount);
+    }
+  }
+  function prefillFromAccount() {
+    if (!currentAccount) return;
+    var nama = $('cartNama'), wa = $('payWa');
+    if (nama && !(nama.value || '').trim() && currentAccount.name) nama.value = currentAccount.name;
+    if (wa && !(wa.value || '').trim() && currentAccount.wa) wa.value = currentAccount.wa;
+  }
+  function applySessionLogin(d) {
+    var acct = (d && d.account) || null;
+    if (!acct || !acct.email) return false;
+    if (d.token) setSessionToken(d.token);
+    saveAccount(accountFromApi(acct));
+    showLoggedIn();
+    prefillFromAccount();
+    return true;
+  }
+  function restoreSession() {
+    var t = getSessionToken();
+    if (!t || typeof fetch !== 'function') { showLoggedIn(); return Promise.resolve(null); }
+    return fetch('/api/account/me', { headers: { Authorization: 'Bearer ' + t } })
+      .then(function (r) { if (!r.ok) throw new Error('me-' + r.status); return r.json(); })
+      .then(function (d) {
+        if (!applySessionLogin(d)) throw new Error('me-no-account');
+        return currentAccount;
+      })
+      .catch(function () {
+        setSessionToken(null);
+        if (currentAccount && currentAccount.viaSession) saveAccount(null);
+        showLoggedIn();
+        return null;
+      });
+  }
+  function logoutAccount() {
+    var t = getSessionToken();
+    if (t && typeof fetch === 'function') {
+      fetch('/api/account/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + t } })
+        .catch(function () { /* gagal diam-diam — token lokal tetap dihapus */ });
+    }
+    setSessionToken(null);
+    saveAccount(null);
+    showLoggedIn();
+    toast('Kamu sudah keluar');
+  }
+  function authMsg(text, ok) {
+    var m = $('authMsg');
+    if (!m) return;
+    m.textContent = text || '';
+    m.hidden = !text;
+    m.style.color = ok ? 'var(--green-dark)' : '';
+  }
+  function validEmailInput(v) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(v || '').trim()); }
+  function authError(x, fallback) {
+    if (x && x.d && x.d.error) return x.d.error;
+    return fallback;
+  }
+  /* Tab Masuk / Daftar / Akun Lama / Cek Poin di kartu member. */
+  document.querySelectorAll('[data-acct-mode]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var mode = btn.getAttribute('data-acct-mode');
+      document.querySelectorAll('[data-acct-mode]').forEach(function (b) {
+        b.classList.toggle('selected', b === btn);
+      });
+      document.querySelectorAll('[data-acct-panel]').forEach(function (p) {
+        p.hidden = p.getAttribute('data-acct-panel') !== mode;
+      });
+      authMsg('');
+    });
+  });
+  /* Masuk: email + password -> token sesi 30 hari. */
+  $('loginForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    authMsg('');
+    var emailEl = $('accLoginEmail'), passEl = $('accLoginPass');
+    if (!validEmailInput(emailEl.value)) { flagEmpty(emailEl); return; }
+    clearFlag(emailEl);
+    if (!(passEl.value || '').trim()) { flagEmpty(passEl); return; }
+    clearFlag(passEl);
+    if (typeof fetch !== 'function') { authMsg('Masuk butuh server demo.'); return; }
+    fetch('/api/account/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: emailEl.value.trim(), password: passEl.value })
+    })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (x) {
+        if (x.status >= 400 || !x.d || !x.d.token) {
+          authMsg(authError(x, 'Email atau password salah.'));
+          return;
+        }
+        passEl.value = '';
+        applySessionLogin(x.d);
+        toast('Selamat datang kembali, ' + ((x.d.account && x.d.account.name) || ''));
+      })
+      .catch(function () { authMsg('Masuk butuh server demo.'); });
+  });
+  /* Daftar: nama + email + password + WA -> akun + token sesi. */
+  $('registerForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    authMsg('');
+    var nameEl = $('accRegName'), emailEl = $('accRegEmail'),
+        passEl = $('accRegPass'), waEl = $('accRegWa');
+    if (!requireName(nameEl)) return;
+    if (!validEmailInput(emailEl.value)) { flagEmpty(emailEl); return; }
+    clearFlag(emailEl);
+    if ((passEl.value || '').length < 6) { flagEmpty(passEl); return; }
+    clearFlag(passEl);
+    if (!requireWa(waEl)) return;
+    if (typeof fetch !== 'function') { authMsg('Daftar butuh server demo.'); return; }
+    fetch('/api/account/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: nameEl.value.trim(), email: emailEl.value.trim(),
+        password: passEl.value, wa: normalizeWa(waEl.value)
+      })
+    })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (x) {
+        if (x.status >= 400 || !x.d || !x.d.token) {
+          authMsg(authError(x, 'Pendaftaran gagal.'));
+          return;
+        }
+        passEl.value = '';
+        applySessionLogin(x.d);
+        toast('Akun member dibuat — selamat datang, ' + ((x.d.account && x.d.account.name) || '') + '!');
+      })
+      .catch(function () { authMsg('Daftar butuh server demo.'); });
+  });
+  /* Akun lama (WA saja) menambah email + password. */
+  $('legacyForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    authMsg('');
+    var waEl = $('accLegacyWa'), nameEl = $('accLegacyName'),
+        emailEl = $('accLegacyEmail'), passEl = $('accLegacyPass');
+    if (!requireWa(waEl)) return;
+    if (!requireName(nameEl)) return;
+    if (!validEmailInput(emailEl.value)) { flagEmpty(emailEl); return; }
+    clearFlag(emailEl);
+    if ((passEl.value || '').length < 6) { flagEmpty(passEl); return; }
+    clearFlag(passEl);
+    if (typeof fetch !== 'function') { authMsg('Fitur ini butuh server demo.'); return; }
+    fetch('/api/account/set-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        wa: normalizeWa(waEl.value), name: nameEl.value.trim(),
+        email: emailEl.value.trim(), password: passEl.value
+      })
+    })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (x) {
+        if (x.status >= 400 || !x.d || !x.d.token) {
+          authMsg(authError(x, 'Akun tidak ditemukan. Periksa nama dan nomor WhatsApp.'));
+          return;
+        }
+        passEl.value = '';
+        applySessionLogin(x.d);
+        toast('Password berhasil dibuat — kamu sudah masuk.');
+      })
+      .catch(function () { authMsg('Fitur ini butuh server demo.'); });
+  });
+  $('logoutBtn').addEventListener('click', logoutAccount);
+  ['accLoginEmail', 'accLoginPass', 'accRegName', 'accRegEmail', 'accRegPass', 'accRegWa',
+   'accLegacyWa', 'accLegacyName', 'accLegacyEmail', 'accLegacyPass'].forEach(function (id) {
+    var el = $(id);
+    if (el) el.addEventListener('input', function () { clearFlag(el); });
+  });
+  function fetchAccountPoints(wa) {
+    var line = $('trackPoints');
+    if (line) line.hidden = true;
+    if (!wa || typeof fetch !== 'function') return Promise.resolve(null);
+    return fetch('/api/account/' + encodeURIComponent(String(wa)))
+      .then(function (r) { if (!r.ok) throw new Error('akun-' + r.status); return r.json(); })
+      .then(function (d) {
+        var acct = (d && d.account) || d || {};
+        var pts = acct.points != null ? acct.points : d.points;
+        var full = {
+          name: acct.name || d.name || null,
+          wa: String(wa),
+          email: acct.email || d.email || null,
+          points: pts != null ? Math.floor(Number(pts)) || 0 : null,
+          totalBoxes: acct.totalBoxes != null ? acct.totalBoxes : d.totalBoxes,
+          tier: acct.tier != null ? acct.tier : d.tier,
+          tierDiscountPct: acct.tierDiscountPct != null ? acct.tierDiscountPct : d.tierDiscountPct,
+          pointsToNextTier: acct.pointsToNextTier != null ? acct.pointsToNextTier : d.pointsToNextTier
+        };
+        if (pts != null && line) {
+          $('trackPointsVal').textContent = full.points;
+          line.hidden = false;
+        }
+        renderTierInto($('trackTier'), full);
+        // Jangan timpa akun sesi yang sedang login dengan WA pesanan
+        // yang dilacak (bisa WA orang lain / WA berbeda).
+        if ((full.name || full.points != null || full.tier) &&
+            !(currentAccount && currentAccount.viaSession)) saveAccount(full);
+        return full;
+      })
+      .catch(function () { if (line) line.hidden = true; return null; });
+  }
+  function probeAccountFeature() {
+    var box = $('accountBox');
+    if (!box || typeof fetch !== 'function') return Promise.resolve(false);
+    return fetch('/api/account/__ping__')
+      .then(function (r) {
+        return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; });
+      })
+      .then(function (res) {
+        var exists = res.status === 200 || (res.d && res.d.error && res.d.error !== 'API tidak ditemukan.');
+        box.hidden = !exists;
+        return exists;
+      })
+      .catch(function () { box.hidden = true; return false; });
+  }
+  $('accountForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var msg = $('accountMsg'), res = $('accountResult');
+    msg.hidden = true; res.hidden = true;
+    msg.style.color = '';
+    if (!requireName($('accName'))) return;
+    if (!requireWa($('accWa'))) return;
+    if (typeof fetch !== 'function') {
+      msg.textContent = 'Cek poin butuh server demo.';
+      msg.hidden = false;
+      return;
+    }
+    fetch('/api/account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name: ($('accName').value || '').trim(), wa: normalizeWa($('accWa').value) })
+    })
+      .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (x) {
+        if (!x.d || x.status >= 400) {
+          msg.textContent = (x.d && x.d.error) || 'Akun tidak ditemukan.';
+          msg.hidden = false;
+          return;
+        }
+        var pts = x.d.points != null ? x.d.points : (x.d.account && x.d.account.points);
+        var boxes = x.d.totalBoxes != null ? x.d.totalBoxes : (x.d.account && x.d.account.totalBoxes);
+        var txt = 'Poin kamu: ' + (Math.floor(Number(pts)) || 0) + ' poin';
+        if (boxes != null) txt += ' · Total ' + (Math.floor(Number(boxes)) || 0) + ' box dipesan';
+        res.textContent = txt;
+        res.hidden = false;
+        var acct = x.d.account || x.d || {};
+        // Cek Poin (WA) tidak menimpa akun sesi yang sedang login.
+        if (!(currentAccount && currentAccount.viaSession)) saveAccount({
+          name: acct.name || x.d.name || ($('accName').value || '').trim(),
+          wa: normalizeWa($('accWa').value),
+          email: acct.email || x.d.email || null,
+          points: Math.floor(Number(pts)) || 0,
+          totalBoxes: boxes != null ? Math.floor(Number(boxes)) || 0 : null,
+          tier: acct.tier != null ? acct.tier : x.d.tier,
+          tierDiscountPct: acct.tierDiscountPct != null ? acct.tierDiscountPct : x.d.tierDiscountPct,
+          pointsToNextTier: acct.pointsToNextTier != null ? acct.pointsToNextTier : x.d.pointsToNextTier
+        });
+        renderTierInto($('accountTier'), currentAccount);
+      })
+      .catch(function () {
+        msg.textContent = 'Cek poin butuh server demo.';
+        msg.hidden = false;
+      });
+  });
+  $('accName').addEventListener('input', function () { clearFlag($('accName')); });
+  $('accWa').addEventListener('input', function () { clearFlag($('accWa')); });
+  /* ---- langganan mingguan (UI toko; endpoint menyusul di gelombang 2) ----
+     Section disembunyikan sejak awal; hanya ditampilkan bila
+     GET /api/subscriptions berhasil saat load. Tanpa server, form tidak
+     pernah terlihat — tidak ada janji yang tidak bisa ditepati. */
+  function probeSubscriptions() {
+    var sec = $('langganan');
+    if (!sec || typeof fetch !== 'function') return Promise.resolve(false);
+    return fetch('/api/subscriptions')
+      .then(function (r) { if (!r.ok) throw new Error('sub-' + r.status); sec.hidden = false; return true; })
+      .catch(function () { sec.hidden = true; return false; });
+  }
+  $('subForm').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var msg = $('subMsg');
+    msg.hidden = true;
+    msg.style.color = '';
+    if (!requireName($('subName'))) return;
+    if (!requireWa($('subWa'))) return;
+    var qty = parseInt($('subQty').value, 10);
+    if (!qty || qty < 1) qty = 1;
+    if (qty > 100) qty = 100;
+    if (typeof fetch !== 'function') {
+      msg.textContent = 'Langganan butuh server demo.';
+      msg.hidden = false;
+      return;
+    }
+    fetch('/api/subscriptions', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        cake: $('subCake').value, day: $('subDay').value, qty: qty,
+        name: ($('subName').value || '').trim(), wa: normalizeWa($('subWa').value)
+      })
+    })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (x) {
+        if (x.status >= 400) {
+          msg.textContent = (x.d && x.d.error) || 'Langganan gagal dicatat.';
+          msg.hidden = false;
+          return;
+        }
+        msg.style.color = 'var(--green-dark)';
+        msg.textContent = 'Langgananmu tercatat — kami hubungi via WA untuk konfirmasi';
+        msg.hidden = false;
+      })
+      .catch(function () {
+        msg.textContent = 'Langganan butuh server demo.';
+        msg.hidden = false;
+      });
+  });
+  $('subName').addEventListener('input', function () { clearFlag($('subName')); });
+  $('subWa').addEventListener('input', function () { clearFlag($('subWa')); });
   $('trackForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var code = ($('trackInput').value || '').trim().toUpperCase();
@@ -428,7 +966,19 @@
       $('cartVoucherRowCode').textContent = '(' + appliedVoucher.code + ')';
       $('cartVoucherDisc').textContent = '−' + fmt(ct.voucherDiscount);
     }
+    /* Estimator ongkir di laci: fee + total langsung berubah begitu
+       zona/metode dipilih — sebelum checkout. */
+    var feeRow = $('cartFeeRow');
+    if (feeRow) {
+      feeRow.hidden = deliveryChoice.method !== 'antar';
+      if (deliveryChoice.method === 'antar') {
+        $('cartFeeZone').textContent = ct.zoneName ? '(' + ct.zoneName + ')' : '';
+        $('cartFee').textContent = ct.freeShipping ? 'Gratis' : fmt(ct.deliveryFee);
+      }
+    }
     cartTotalEl.textContent = fmt(ct.total);
+    syncDeliveryUI();
+    renderCartTier();
     renderShipProgress();
     renderPay();
     refreshRelated();
@@ -620,6 +1170,7 @@
     });
     renderPromoBanner();
     renderCart();
+    filterMenu();
   }
 
   /* ---- spanduk promo aktif di atas menu ----
@@ -747,6 +1298,7 @@
         badge.remove();
       }
     });
+    filterMenu();
   }
 
   function escapeHtml(s) {
@@ -785,24 +1337,29 @@
     return 'Besok, ' + d.toLocaleDateString('id-ID', { timeZone: 'Asia/Jakarta', day: 'numeric', month: 'short', year: 'numeric' });
   }
   /* Total akhir = subtotal (harga promo) - diskon voucher + ongkir.
-     Server menghitung ulang totalnya sendiri — ini hanya tampilan. */
+     Server menghitung ulang totalnya sendiri — ini hanya tampilan.
+     ATURAN GRATIS ONGKIR (Perbaikan 1, gelombang A): method=antar DAN
+     subtotal (harga promo, SEBELUM voucher — sama seperti progress bar)
+     >= freeShipThreshold dari shop-settings (fallback Rp50.000 bila
+     fetch gagal) -> fee Rp0, freeShipping=true. Di bawah ambang ->
+     fee zona normal. Ambil Sendiri tetap Rp0. */
   function totals() {
     var subtotal = cartTotal(cart);
     var voucherDiscount = appliedVoucher ? Math.round(subtotal * appliedVoucher.discountPct / 100) : 0;
-    var fee = 0, zoneName = '';
+    var fee = 0, zoneName = '', freeShipping = false;
     if (deliveryChoice.method === 'antar') {
       var z = zonesList.filter(function (x) { return x.id === deliveryChoice.zoneId; })[0];
-      if (z) { fee = z.fee; zoneName = z.name; }
+      if (z) zoneName = z.name;
+      if (subtotal >= freeShipThreshold) { freeShipping = true; fee = 0; }
+      else if (z) { fee = z.fee; }
     }
-    return { subtotal: subtotal, voucherDiscount: voucherDiscount, deliveryFee: fee, zoneName: zoneName, total: subtotal - voucherDiscount + fee };
+    return { subtotal: subtotal, voucherDiscount: voucherDiscount, deliveryFee: fee, zoneName: zoneName, freeShipping: freeShipping, total: subtotal - voucherDiscount + fee };
   }
-  /* Total keranjang (tanpa ongkir — ongkir dipilih di langkah bayar):
-     subtotal (harga promo) − diskon voucher. Dipakai rincian di laci. */
-  function cartTotals() {
-    var subtotal = cartTotal(cart);
-    var voucherDiscount = appliedVoucher ? Math.round(subtotal * appliedVoucher.discountPct / 100) : 0;
-    return { subtotal: subtotal, voucherDiscount: voucherDiscount, total: subtotal - voucherDiscount };
-  }
+  /* Total keranjang = subtotal (harga promo) − diskon voucher + ongkir.
+     SAMA PERSIS dengan totals() di langkah bayar dan dengan hitungan
+     server di POST /api/order. Bila subtotal >= ambang gratis ongkir,
+     ongkir = Rp0 (lihat totals()). Jadi total laci = total bayar. */
+  function cartTotals() { return totals(); }
   /* Zona antar: tanpa server, hanya ambil sendiri. */
   function fetchZones() {
     if (typeof fetch !== 'function') { zonesList = []; renderDelivery(); return Promise.resolve([]); }
@@ -811,31 +1368,80 @@
       .then(function (d) { zonesList = d.zones || []; renderDelivery(); return zonesList; })
       .catch(function () { zonesList = []; renderDelivery(); return []; });
   }
-  function renderDelivery() {
-    var antarBtn = $('deliveryAntarBtn');
-    var zoneField = $('zoneField');
-    var sel = $('zoneSelect');
-    if (!zonesList.length) {
-      // Belum ada zona antar: hanya ambil sendiri.
-      deliveryChoice = { method: 'ambil', zoneId: null };
-      if (antarBtn) antarBtn.disabled = true;
-      if (zoneField) zoneField.hidden = true;
-    } else {
-      if (antarBtn) antarBtn.disabled = false;
-      sel.innerHTML = zonesList.map(function (z) {
-        return '<option value="' + z.id + '">' + escapeHtml(z.name) + ' (+' + fmt(z.fee) + ')</option>';
-      }).join('');
-      if (deliveryChoice.method === 'antar') {
-        if (zoneField) zoneField.hidden = false;
-        sel.value = deliveryChoice.zoneId || zonesList[0].id;
-        deliveryChoice.zoneId = sel.value;
+  /* Sinkronkan SEMUA kontrol pengiriman (laci + langkah bayar): tombol
+     metode, kedua dropdown zona, dan kedua field zona selalu sama. */
+  function syncDeliveryUI() {
+    document.querySelectorAll('[data-delivery]').forEach(function (b) {
+      b.classList.toggle('selected', b.getAttribute('data-delivery') === deliveryChoice.method);
+    });
+    var showZone = deliveryChoice.method === 'antar' && zonesList.length > 0;
+    [$('zoneField'), $('cartZoneField')].forEach(function (f) { if (f) f.hidden = !showZone; });
+    if (showZone) {
+      if (!zonesList.some(function (z) { return z.id === deliveryChoice.zoneId; })) {
+        deliveryChoice.zoneId = zonesList[0].id;
       }
+      [$('zoneSelect'), $('cartZoneSelect')].forEach(function (sel) {
+        if (sel) sel.value = deliveryChoice.zoneId;
+      });
+    }
+    renderZoneEmptyMsg();
+  }
+  /* Pesan "belum ada zona antar" (Perbaikan 2, gelombang A): tampil di
+     laci keranjang DAN langkah bayar begitu pengguna mengetuk "Diantar"
+     padahal zonesList kosong. Hilang bila pengguna kembali ke Ambil
+     Sendiri atau bila zona sudah tersedia. Tidak mengarang zona/ongkir. */
+  var noZoneMsgShown = false;
+  function renderZoneEmptyMsg() {
+    var show = noZoneMsgShown && zonesList.length === 0;
+    [$('cartZoneEmptyMsg'), $('zoneEmptyMsg')].forEach(function (el) {
+      if (el) el.hidden = !show;
+    });
+  }
+  function setDeliveryMethod(m) {
+    if (m === 'antar' && !zonesList.length) {
+      // Zona belum diatur: metode tetap Ambil Sendiri, tapi tunjukkan
+      // pesan jelas di laci/langkah bayar (bukan diam / bukan nonaktif).
+      noZoneMsgShown = true;
+      renderZoneEmptyMsg();
+      syncDeliveryUI();
+      return false;
+    }
+    noZoneMsgShown = false;
+    deliveryChoice.method = m;
+    if (m === 'antar') {
+      if (!deliveryChoice.zoneId) deliveryChoice.zoneId = zonesList[0].id;
+    } else {
+      deliveryChoice.zoneId = null;
+    }
+    syncDeliveryUI();
+    renderCart();
+    return true;
+  }
+  function renderDelivery() {
+    // Zona belum ada: metode dipaksa Ambil Sendiri, tapi tombol Diantar
+    // tetap bisa diketuk supaya pesan "belum ada zona" bisa muncul
+    // (Perbaikan 2) — bukan dinonaktifkan diam-diam.
+    if (!zonesList.length) {
+      deliveryChoice = { method: 'ambil', zoneId: null };
+      noZoneMsgShown = false;
+      document.querySelectorAll('[data-delivery="antar"]').forEach(function (b) { b.disabled = false; });
+    } else {
+      noZoneMsgShown = false;
+      document.querySelectorAll('[data-delivery="antar"]').forEach(function (b) { b.disabled = false; });
+      [$('zoneSelect'), $('cartZoneSelect')].forEach(function (sel) {
+        if (!sel) return;
+        sel.innerHTML = zonesList.map(function (z) {
+          return '<option value="' + z.id + '">' + escapeHtml(z.name) + ' (+' + fmt(z.fee) + ')</option>';
+        }).join('');
+      });
+      syncDeliveryUI();
     }
     renderPay();
   }
   /* ---- ambang gratis ongkir dari server (pengaturan toko) ----
-     Tanpa endpoint / tanpa server: pakai Rp50.000. Ini hanya tampilan
-     progress di laci — ongkir di total tetap dihitung server seperti biasa. */
+     Tanpa endpoint / tanpa server: pakai Rp50.000. Dipakai progress
+     bar di laci DAN aturan gratis ongkir di totals() — begitu ambang
+     dari server tiba, laci di-render ulang supaya fee ikut berubah. */
   var freeShipThreshold = 50000;
   function fetchShopSettings() {
     if (typeof fetch !== 'function') { applyShopSettings(null); renderShipProgress(); return Promise.resolve(null); }
@@ -846,6 +1452,7 @@
         if (Number.isInteger(t) && t > 0) freeShipThreshold = t;
         applyShopSettings(d);
         renderShipProgress();
+        renderCart();
         return d;
       })
       .catch(function () { applyShopSettings(null); renderShipProgress(); return null; });
@@ -950,6 +1557,7 @@
           var stars = '★★★★★'.slice(0, rv.rating) + '☆☆☆☆☆'.slice(0, 5 - rv.rating);
           var when = new Date(rv.createdAt).toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
           return '<div class="review-card reveal"><span class="review-stars">' + stars + '</span>'
+            + (rv.photoUrl ? '<img class="review-photo" src="' + escapeHtml(rv.photoUrl) + '" alt="Foto ulasan ' + escapeHtml(rv.nama) + '">' : '')
             + (rv.comment ? '<p>' + escapeHtml(rv.comment) + '</p>' : '<p><i>Tanpa komentar.</i></p>')
             + '<b>' + escapeHtml(rv.nama) + '</b> <small>· ' + when + '</small></div>';
         }).join('');
@@ -999,13 +1607,78 @@
     addToCart(btn.getAttribute('data-related-add'));
   });
   /* Pilihan pre-order (Hari ini / Besok). */
+  function clearFulfilError() {
+    var t = $('fulfilTodayBtn'), e = $('fulfilError');
+    if (t) { t.classList.remove('field-error'); t.classList.remove('shake'); }
+    if (e) { e.hidden = true; e.classList.remove('show'); }
+  }
+  /* "Hari ini" dipencet padahal sudah lewat 16:00: error seperti validasi
+     nama — tombol bergoyang + bingkai merah + hint singkat. */
+  function flagFulfilLocked() {
+    var t = $('fulfilTodayBtn'), e = $('fulfilError');
+    if (!t) return;
+    t.classList.add('field-error');
+    t.classList.remove('shake');
+    void t.offsetWidth; /* mulai ulang animasi goyang */
+    t.classList.add('shake');
+    if (e) { e.hidden = false; e.classList.add('show'); }
+  }
+  function selectFulfil(choice) {
+    fulfilChoice = choice;
+    document.querySelectorAll('[data-fulfil]').forEach(function (b) {
+      b.classList.toggle('selected', b.getAttribute('data-fulfil') === choice);
+    });
+    clearFulfilError();
+    updateProofLink();
+  }
   document.querySelectorAll('[data-fulfil]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      fulfilChoice = btn.getAttribute('data-fulfil');
-      document.querySelectorAll('[data-fulfil]').forEach(function (b) { b.classList.toggle('selected', b === btn); });
-      updateProofLink();
+      if (btn.getAttribute('data-fulfil') === 'today' && isPastCutoff()) {
+        flagFulfilLocked();
+        return;
+      }
+      selectFulfil(btn.getAttribute('data-fulfil'));
     });
   });
+  /* Batas pesan hari ini (16:00 WIB): sebelum 16:00 tampilkan sisa waktu
+     (ticking tiap menit); sudah lewat 16:00, otomatis pilih "Besok" dan
+     pesanan jadi pre-order besok. Logika pre-order yang sudah ada tidak
+     diubah — ini hanya set pilihan default + catatan. */
+  var cutoffAutoDone = false;
+  function wibMinutesNow() {
+    try {
+      var s = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Jakarta', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date());
+      var parts = s.split(':');
+      var h = parseInt(parts[0], 10), m = parseInt(parts[1], 10);
+      if (isNaN(h) || isNaN(m)) return null;
+      return h * 60 + m;
+    } catch (e) { return null; }
+  }
+  function isPastCutoff() {
+    var mins = wibMinutesNow();
+    return mins != null && mins >= 16 * 60;
+  }
+  function updateCutoff() {
+    var note = $('cutoffNote');
+    if (!note) return;
+    var mins = wibMinutesNow();
+    if (mins == null) { note.hidden = true; return; }
+    var CUTOFF = 16 * 60;
+    var todayBtn = $('fulfilTodayBtn');
+    if (mins < CUTOFF) {
+      if (todayBtn) { todayBtn.classList.remove('locked'); todayBtn.removeAttribute('aria-disabled'); }
+      clearFulfilError();
+      var left = CUTOFF - mins;
+      var h = Math.floor(left / 60), m = left % 60;
+      note.textContent = 'Pesan sebelum 16:00 WIB untuk kirim hari ini — sisa ' + h + ' jam ' + m + ' menit';
+      note.hidden = false;
+    } else {
+      if (todayBtn) { todayBtn.classList.add('locked'); todayBtn.setAttribute('aria-disabled', 'true'); }
+      note.textContent = 'Sudah lewat 16:00 — pesananmu jadi pre-order besok';
+      note.hidden = false;
+      if (!cutoffAutoDone) { cutoffAutoDone = true; selectFulfil('tomorrow'); }
+    }
+  }
   /* Redeem Voucher: HANYA di kotak keranjang (langkah bayar tidak lagi
      punya input voucher — voucher yang sudah di-redeem dari keranjang
      tetap terlihat potongannya di Rincian). Cek ke server
@@ -1087,29 +1760,21 @@
   $('cartVoucherInput').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') { e.preventDefault(); redeemVoucher($('cartVoucherInput').value); }
   });
-  /* Pengiriman: ambil sendiri (gratis) atau diantar ke zona yang sudah dibuat. */
+  /* Pengiriman: ambil sendiri (gratis) atau diantar ke zona yang sudah dibuat.
+     Kontrolnya ada dua (laci + langkah bayar) — keduanya memanggil
+     setDeliveryMethod yang sama supaya selalu sinkron. */
   document.querySelectorAll('[data-delivery]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      var m = btn.getAttribute('data-delivery');
-      if (m === 'antar' && !zonesList.length) {
-        toast('Belum ada area antar — pemilik toko belum mengisi ongkir');
-        return;
-      }
-      deliveryChoice.method = m;
-      if (m === 'antar') {
-        deliveryChoice.zoneId = $('zoneSelect').value || zonesList[0].id;
-        $('zoneField').hidden = false;
-      } else {
-        deliveryChoice.zoneId = null;
-        $('zoneField').hidden = true;
-      }
-      document.querySelectorAll('[data-delivery]').forEach(function (b) { b.classList.toggle('selected', b === btn); });
-      renderPay();
+      setDeliveryMethod(btn.getAttribute('data-delivery'));
     });
   });
-  $('zoneSelect').addEventListener('change', function () {
-    deliveryChoice.zoneId = $('zoneSelect').value;
-    renderPay();
+  [$('zoneSelect'), $('cartZoneSelect')].forEach(function (sel) {
+    if (!sel) return;
+    sel.addEventListener('change', function () {
+      deliveryChoice.zoneId = sel.value;
+      syncDeliveryUI();
+      renderCart();
+    });
   });
   /* Ulasan: bintang + komentar, satu ulasan per pesanan. */
   var trackedOrderId = null, reviewRating = 0;
@@ -1123,6 +1788,94 @@
     if (!btn) return;
     reviewRating = Number(btn.getAttribute('data-star'));
     paintStars(reviewRating);
+  });
+  /* Foto ulasan: pola downscale yang SAMA seperti foto bukti transfer
+     (createImageBitmap -> fallback Image -> fallback FileReader, sisi
+     terpanjang <=1280px, JPEG 0.82, batas 12 MB). Dikirim sebagai field
+     photo (dataUrl) dalam POST /api/review. */
+  var reviewPhotoDataUrl = null;
+  function setReviewPhoto(dataUrl) {
+    reviewPhotoDataUrl = dataUrl || null;
+    var prev = $('reviewPhotoPreview');
+    if (!prev) return;
+    if (reviewPhotoDataUrl) {
+      $('reviewPhotoPreviewImg').src = reviewPhotoDataUrl;
+      prev.hidden = false;
+    } else {
+      prev.hidden = true;
+      $('reviewPhotoPreviewImg').removeAttribute('src');
+    }
+  }
+  function downscaleFile(file, onOk, onFail) {
+    function drawToDataUrl(source, sw, sh) {
+      var maxSide = 1280;
+      var scale = Math.min(1, maxSide / Math.max(sw, sh));
+      var cw = Math.max(1, Math.round(sw * scale));
+      var ch = Math.max(1, Math.round(sh * scale));
+      var canvas = document.createElement('canvas');
+      canvas.width = cw; canvas.height = ch;
+      canvas.getContext('2d').drawImage(source, 0, 0, cw, ch);
+      return canvas.toDataURL('image/jpeg', 0.82);
+    }
+    function readWithFileReader() {
+      var reader = new FileReader();
+      reader.onload = function () { onOk(String(reader.result || '')); };
+      reader.onerror = onFail;
+      try { reader.readAsDataURL(file); } catch (e) { onFail(); }
+    }
+    function readWithImage() {
+      var url;
+      try { url = URL.createObjectURL(file); } catch (e) { readWithFileReader(); return; }
+      var img = new Image();
+      img.onload = function () {
+        try { URL.revokeObjectURL(url); } catch (e) {}
+        try { onOk(drawToDataUrl(img, img.naturalWidth || img.width, img.naturalHeight || img.height)); }
+        catch (e) { readWithFileReader(); }
+      };
+      img.onerror = function () {
+        try { URL.revokeObjectURL(url); } catch (e) {}
+        readWithFileReader();
+      };
+      img.src = url;
+    }
+    if (window.createImageBitmap) {
+      var bmpPromise = null;
+      try { bmpPromise = window.createImageBitmap(file, { imageOrientation: 'from-image' }); } catch (e) { bmpPromise = null; }
+      if (bmpPromise && bmpPromise.then) {
+        bmpPromise.then(function (bmp) {
+          try {
+            onOk(drawToDataUrl(bmp, bmp.width, bmp.height));
+            if (bmp.close) bmp.close();
+          } catch (e) { readWithImage(); }
+        }, function () { readWithImage(); });
+        return;
+      }
+    }
+    readWithImage();
+  }
+  $('reviewPhotoInput').addEventListener('change', function () {
+    var file = $('reviewPhotoInput').files && $('reviewPhotoInput').files[0];
+    if (!file) { setReviewPhoto(null); return; }
+    if (file.type && file.type.indexOf('image/') !== 0) {
+      toast('File harus berupa foto (JPG/PNG/WebP)');
+      $('reviewPhotoInput').value = '';
+      setReviewPhoto(null);
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      toast('Foto terlalu besar, maks 12 MB');
+      $('reviewPhotoInput').value = '';
+      setReviewPhoto(null);
+      return;
+    }
+    downscaleFile(file, setReviewPhoto, function () {
+      toast('Foto tidak bisa dibaca — coba pilih foto lain yang tersimpan di HP');
+      setReviewPhoto(null);
+    });
+  });
+  $('reviewPhotoRemoveBtn').addEventListener('click', function () {
+    $('reviewPhotoInput').value = '';
+    setReviewPhoto(null);
   });
   $('reviewSubmitBtn').addEventListener('click', function () {
     var msg = $('reviewMsg');
@@ -1140,13 +1893,15 @@
     fetch('/api/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ orderId: trackedOrderId, rating: reviewRating, comment: $('reviewComment').value })
+      body: JSON.stringify({ orderId: trackedOrderId, rating: reviewRating, comment: $('reviewComment').value, photo: reviewPhotoDataUrl })
     })
       .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (res) {
         if (res.status === 201) {
           $('reviewForm').hidden = true;
           $('reviewDone').hidden = false;
+          $('reviewPhotoInput').value = '';
+          setReviewPhoto(null);
           fetchReviews();
         } else {
           msg.textContent = (res.d && res.d.error) || 'Ulasan gagal dikirim.';
@@ -1259,9 +2014,15 @@
      Nama pengirim wajib isi (pola sama seperti nama pelanggan). Nomor WA
      wajib isi dan harus valid: hanya angka (spasi/dash dihapus dulu),
      diawali 08 atau 62, panjang 10–14 digit. Tidak valid -> goyang +
-     bingkai merah + pesan, sama seperti validasi nama. */
+     bingkai merah + pesan, sama seperti validasi nama.
+     Normalisasi (gelombang 5): semua nomor disimpan dalam format 62 —
+     "08..." -> "62...", "+62..." -> "62...", "62..." tetap — supaya akun
+     yang didaftar dengan 08 bisa dicek dengan 62 (dan sebaliknya).
+     Logika yang sama dengan normalizeWaNumber di server.js. */
   function normalizeWa(v) {
-    return String(v || '').replace(/[\s\-().]/g, '');
+    var d = String(v || '').replace(/[\s\-().]/g, '').replace(/^\+/, '');
+    if (d.indexOf('08') === 0) return '62' + d.slice(1);
+    return d;
   }
   function validWa(v) {
     var d = normalizeWa(v);
@@ -1417,10 +2178,14 @@
     clearFlag($('paySender'));
     clearFlag($('payWa'));
     cancelVoucher();
-    fulfilChoice = 'today'; deliveryChoice = { method: 'ambil', zoneId: null };
-    document.querySelectorAll('[data-fulfil]').forEach(function (b) { b.classList.toggle('selected', b.getAttribute('data-fulfil') === 'today'); });
-    document.querySelectorAll('[data-delivery]').forEach(function (b) { b.classList.toggle('selected', b.getAttribute('data-delivery') === 'ambil'); });
-    $('zoneField').hidden = true;
+    deliveryChoice = { method: 'ambil', zoneId: null };
+    clearFulfilError();
+    if (isPastCutoff()) { selectFulfil('tomorrow'); }
+    else {
+      fulfilChoice = 'today';
+      document.querySelectorAll('[data-fulfil]').forEach(function (b) { b.classList.toggle('selected', b.getAttribute('data-fulfil') === 'today'); });
+    }
+    syncDeliveryUI();
     renderPay();
     showView('cart');
     toast('Keranjang dikosongkan');
@@ -1483,19 +2248,70 @@
   $('paySender').addEventListener('input', function () { clearFlag($('paySender')); updateProofLink(); });
   $('payWa').addEventListener('input', function () { clearFlag($('payWa')); updateProofLink(); });
 
-  /* cari kue: ketik, kartu menu langsung tersaring */
+  /* cari kue + filter/urutkan menu: pencarian, chip, dan urutan jalan
+     bersamaan — satu fungsi filterMenu yang membaca ketiganya. */
   var searchBar = $('searchBar'), searchInput = $('searchInput');
+  var menuGridEl = $('menuGrid');
+  var menuOriginalOrder = Array.prototype.slice.call(menuGridEl.children);
+  var menuFilter = 'all'; // 'all' | 'cheapest' | 'best' | 'promo'
+  function cardId(card) {
+    var b = card.querySelector('[data-add]');
+    return b ? b.getAttribute('data-add') : null;
+  }
+  /* Harga dasar TERENDAH saat itu (harga dasar MENU, bukan harga promo,
+     supaya aturannya stabil walau ada promo). Dipakai filter Termurah. */
+  function minBasePrice() {
+    var min = Infinity, id;
+    for (id in MENU) { if (MENU[id].price < min) min = MENU[id].price; }
+    return min;
+  }
   function filterMenu() {
     var q = searchInput.value.trim().toLowerCase();
+    var note = $('filterNote');
+    var cards = Array.prototype.slice.call(menuGridEl.querySelectorAll('.card'));
+    var hasBest = cards.some(function (c) { return !!c.querySelector('.best-badge'); });
+    var hasPromo = cards.some(function (c) { return !!c.querySelector('.promo-badge'); });
+    var noteText = '';
+    if (menuFilter === 'best' && !hasBest) {
+      noteText = 'Data terlaris butuh server — menampilkan semua menu';
+    } else if (menuFilter === 'promo' && !hasPromo) {
+      noteText = 'Belum ada promo aktif';
+    }
+    if (note) {
+      note.textContent = noteText;
+      note.hidden = !noteText;
+    }
+    if (menuFilter === 'all') {
+      menuOriginalOrder.forEach(function (c) { menuGridEl.appendChild(c); });
+    }
     var visible = 0;
-    document.querySelectorAll('#menuGrid .card').forEach(function (card) {
-      var hit = !q || (card.getAttribute('data-name') || '').toLowerCase().indexOf(q) !== -1;
+    menuGridEl.querySelectorAll('.card').forEach(function (card) {
+      var hitSearch = !q || (card.getAttribute('data-name') || '').toLowerCase().indexOf(q) !== -1;
+      var hitFilter = true;
+      if (menuFilter === 'best' && hasBest) hitFilter = !!card.querySelector('.best-badge');
+      if (menuFilter === 'promo') hitFilter = !!card.querySelector('.promo-badge');
+      /* "Termurah": BUKAN diurutkan — hanya kue dengan harga dasar
+         terendah saat itu. Kalau ada dua kue sama murahnya, keduanya tampil. */
+      if (menuFilter === 'cheapest') {
+        var cid = cardId(card);
+        hitFilter = !!cid && MENU[cid] && MENU[cid].price === minBasePrice();
+      }
+      var hit = hitSearch && hitFilter;
       card.classList.toggle('hide', !hit);
       if (hit) visible++;
     });
-    $('noResult').hidden = visible !== 0;
+    $('noResult').hidden = visible !== 0 || !!noteText;
     $('searchClear').hidden = !searchInput.value;
   }
+  document.querySelectorAll('#menuFilters [data-filter]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      menuFilter = btn.getAttribute('data-filter');
+      document.querySelectorAll('#menuFilters [data-filter]').forEach(function (b) {
+        b.classList.toggle('selected', b === btn);
+      });
+      filterMenu();
+    });
+  });
   $('searchToggle').addEventListener('click', function () {
     var open = searchBar.classList.toggle('open');
     if (open) { searchInput.focus(); filterMenu(); }
@@ -1590,6 +2406,28 @@
     });
   }
 
+  /* header berubah solid begitu halaman di-scroll (di atas hero) */
+  function updateHeaderScrolled() {
+    var h = document.querySelector('header');
+    if (h) h.classList.toggle('scrolled', (window.scrollY || window.pageYOffset || 0) > 10);
+  }
+  window.addEventListener('scroll', updateHeaderScrolled, { passive: true });
+  updateHeaderScrolled();
+
+  /* ---- statistik kunjungan (gelombang 5): tanpa pelacak pihak ketiga,
+     tanpa cookie — sekali per load halaman, fire-and-forget ke
+     POST /api/visit. Gagal diam-diam: tanpa server, toko tetap jalan
+     seperti biasa. */
+  function recordVisit() {
+    try {
+      fetch('/api/visit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ page: window.location.pathname || '/' })
+      }).catch(function () { /* gagal diam-diam */ });
+    } catch (e) { /* tanpa fetch = abaikan */ }
+  }
+
   /* tahun footer */
   $('year').textContent = new Date().getFullYear();
 
@@ -1603,6 +2441,7 @@
 
   updateOrderLink();
   renderCart();
+  recordVisit();
   fetchStock();
   fetchPrices();
   fetchPromos();
@@ -1611,8 +2450,206 @@
   fetchReviews();
   fetchShopSettings();
   fetchCakePhotos();
+  probeAccountFeature();
+  probeSubscriptions();
+  showLoggedIn();
+  restoreSession();
+  updateCutoff();
+  setInterval(updateCutoff, 60000);
   setTimeout(fetchOrderToasts, 4000);
   observeReveals();
+
+  /* ---- mode gelap (Fitur 5, toko saja) ----
+     Pilihan tersimpan di localStorage ('nia-theme'); kunjungan pertama
+     mengikuti prefers-color-scheme. Tema diterapkan lewat class .dark
+     di <html> — semua warna lewat variabel CSS, jadi seluruh section
+     ikut gelap; foto kue dan intro tidak diubah. */
+  var THEME_KEY = 'nia-theme';
+  function applyTheme(theme) {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    var btn = $('themeToggle');
+    if (btn) btn.setAttribute('aria-label', theme === 'dark' ? 'Mode terang' : 'Mode gelap');
+  }
+  function getTheme() {
+    return document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+  }
+  function initTheme() {
+    var saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (e) {}
+    var theme = (saved === 'dark' || saved === 'light') ? saved
+      : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+    applyTheme(theme);
+  }
+  function setTheme(theme) {
+    if (theme !== 'dark' && theme !== 'light') return;
+    try { localStorage.setItem(THEME_KEY, theme); } catch (e) {}
+    applyTheme(theme);
+  }
+  initTheme();
+  $('themeToggle').addEventListener('click', function () {
+    setTheme(getTheme() === 'dark' ? 'light' : 'dark');
+  });
+
+  /* ---- chat "Tanya Nia" (Fitur 1, sisi toko) ----
+     Kirim -> POST /api/ask {question} -> jawaban + keterangan sumber.
+     Fetch gagal (toko statis, tanpa server) -> jawab langsung di
+     browser dari data seed + aturan di bawah. Aturan kejujuran:
+     JANGAN PERNAH mengarang jam buka / harga / stok — kalau tidak
+     tahu, jawab jujur dan arahkan ke WhatsApp. */
+  var CHAT_WA_TEXT = '0857-5898-1324';
+  var CHAT_PRICES = { risol: 5000, onde: 10000, nona: 5000, klepon: 5000, lapis: 4000, dadar: 5000 };
+  var CHAT_NAMES = { risol: 'Risol Sayur', onde: 'Onde-onde Wijen', nona: 'Nona Manis', klepon: 'Klepon', lapis: 'Kue Lapis', dadar: 'Dadar Gulung' };
+  var CHAT_ISI = { risol: 'isi 4', onde: 'isi 5', nona: 'isi 4', klepon: 'isi 4', lapis: 'isi 4', dadar: 'isi 4' };
+  function chatCakeId(q) {
+    var ids = ['onde', 'risol', 'nona', 'klepon', 'lapis', 'dadar'];
+    for (var i = 0; i < ids.length; i++) { if (q.indexOf(ids[i]) !== -1) return ids[i]; }
+    return null;
+  }
+  function answerLocally(q) {
+    var s = String(q || '').toLowerCase();
+    var id = chatCakeId(s);
+    if (/(harga|price)/.test(s)) {
+      if (id) return CHAT_NAMES[id] + ' (' + CHAT_ISI[id] + ') harganya ' + fmt(CHAT_PRICES[id]) + ' per box.';
+      var parts = [];
+      Object.keys(CHAT_PRICES).forEach(function (k) { parts.push(CHAT_NAMES[k] + ' ' + fmt(CHAT_PRICES[k])); });
+      return 'Harga kue kami: ' + parts.join(', ') + ' per box.';
+    }
+    if (/(jam buka|buka jam|jam tutup|tutup jam|jam operasional|buka pukul)/.test(s)) {
+      return 'Maaf, saya tidak tahu jam buka pastinya — informasinya tidak tersedia di sini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    if (/(stok|sisa|tersedia|ready|habis)/.test(s)) {
+      return 'Maaf, stok tidak bisa saya cek tanpa server — saya tidak tahu sisa stoknya saat ini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    if (/(promo|diskon)/.test(s)) {
+      if (activePromo) {
+        var desc = activePromo.itemId === 'all' ? 'Semua kue' : (MENU[activePromo.itemId] ? MENU[activePromo.itemId].name : 'Kue');
+        return 'Promo hari ini: ' + desc + ' diskon ' + activePromo.discountPct + '%.';
+      }
+      return 'Maaf, promo tidak diketahui tanpa server — saya tidak tahu ada promo aktif atau tidak. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    if (/(ongkir|ongkos kirim|antar|diantar|zona|area|kirim|delivery)/.test(s)) {
+      return 'Yang pasti: Ambil Sendiri gratis (Rp0). Untuk ongkir antar ke daerahmu, saya belum bisa menghitungnya di sini — silakan tanya via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+    }
+    if (/(alamat|lokasi|dimana|di mana|tempat)/.test(s)) {
+      return 'Alamat kami: Jl. Sersan Abdullah, Sukadana, Lampung Timur. Bisa lihat peta di bagian Kontak & Lokasi di bawah.';
+    }
+    if (/(batas|16:00|16\.00|pemesanan hari ini)/.test(s)) {
+      return 'Batas pesan untuk hari ini adalah 16:00 WIB — lewat dari itu pesananmu jadi pre-order besok.';
+    }
+    if (/(cara pesan|pesan|order|beli|checkout)/.test(s)) {
+      return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran. Atau langsung chat WhatsApp ' + CHAT_WA_TEXT + '.';
+    }
+    if (/(halo|hai|selamat pagi|selamat siang|selamat sore|selamat malam)/.test(s)) {
+      return 'Halo! Saya Nia, barista Kedai Kue Nia. Bisa tanya harga kue, ongkir, stok, atau cara pesan.';
+    }
+    return 'Maaf, saya tidak tahu jawabannya — informasinya tidak tersedia di sini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
+  }
+  function addChatMsg(text, who, source) {
+    var hist = $('chatHistory');
+    if (!hist) return;
+    var div = document.createElement('div');
+    div.className = 'chat-msg ' + who;
+    div.textContent = text;
+    if (source) {
+      var s = document.createElement('span');
+      s.className = 'chat-source';
+      s.textContent = source;
+      div.appendChild(s);
+    }
+    hist.appendChild(div);
+    hist.scrollTop = hist.scrollHeight;
+  }
+  function sendChat() {
+    var input = $('chatInput');
+    if (!input) return;
+    var q = (input.value || '').trim();
+    if (!q) return;
+    input.value = '';
+    addChatMsg(q, 'user');
+    var typing = document.createElement('div');
+    typing.className = 'chat-msg bot typing';
+    typing.textContent = 'mengetik…';
+    $('chatHistory').appendChild(typing);
+    $('chatHistory').scrollTop = $('chatHistory').scrollHeight;
+    function done(answer, source) {
+      if (typing.parentNode) typing.parentNode.removeChild(typing);
+      addChatMsg(answer, 'bot', source);
+    }
+    if (typeof fetch !== 'function') { done(answerLocally(q), null); return; }
+    fetch('/api/ask', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ question: q })
+    })
+      .then(function (r) { if (!r.ok) throw new Error('ask-' + r.status); return r.json(); })
+      .then(function (d) {
+        var ans = d && typeof d.answer === 'string' && d.answer.trim() ? d.answer.trim() : null;
+        if (!ans) throw new Error('ask-empty');
+        var src = d.source === 'gemini' ? 'Jawaban AI (Gemini)'
+          : (d.source === 'rules' ? 'Jawaban aturan toko' : null);
+        done(ans, src);
+      })
+      .catch(function () { done(answerLocally(q), 'Mode offline — jawaban dari info toko'); });
+  }
+  /* ---- panel chat sebagai lembaran bawah penuh di HP ----
+     Bug: panel lama menempel di bottom layout viewport (216px), jadi
+     saat keyboard HP terbuka panel melayang di tengah layar dan konten
+     halaman (chip, foto) tembus di sekelilingnya; area pesan kosong
+     besar karena tidak ada sapaan. Perbaikan: di HP panel jadi bottom
+     sheet selebar layar berlatar opak; tingginya mengikuti
+     visualViewport (menyusut saat keyboard terbuka) supaya baris
+     input selalu duduk tepat di atas keyboard. Di desktop panel tetap
+     kartu melayang seperti semula. */
+  var chatPanelEl = $('chatPanel');
+  var chatGreeted = false;
+  function greetChat() {
+    if (chatGreeted) return;
+    chatGreeted = true;
+    var hist = $('chatHistory');
+    if (hist && !hist.children.length) {
+      addChatMsg('Halo! Saya Nia, ada yang bisa dibantu? Tanya harga, ongkir, atau stok kue 😊', 'bot');
+    }
+  }
+  function fitChatPanel() {
+    if (!chatPanelEl || chatPanelEl.hidden) return;
+    if (window.innerWidth > 640) {
+      chatPanelEl.style.top = ''; chatPanelEl.style.height = ''; chatPanelEl.style.bottom = '';
+      return;
+    }
+    var vv = window.visualViewport;
+    if (vv) {
+      chatPanelEl.style.bottom = 'auto';
+      chatPanelEl.style.top = Math.max(0, vv.offsetTop) + 'px';
+      chatPanelEl.style.height = Math.max(180, vv.height) + 'px';
+    }
+  }
+  function clearChatPanelFit() {
+    if (!chatPanelEl) return;
+    chatPanelEl.style.top = ''; chatPanelEl.style.height = ''; chatPanelEl.style.bottom = '';
+  }
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', fitChatPanel);
+    window.visualViewport.addEventListener('scroll', fitChatPanel);
+  }
+  window.addEventListener('resize', fitChatPanel);
+  window.addEventListener('orientationchange', function () { setTimeout(fitChatPanel, 120); });
+  $('chatToggle').addEventListener('click', function () {
+    var panel = $('chatPanel');
+    panel.hidden = !panel.hidden;
+    if (!panel.hidden) {
+      greetChat();
+      fitChatPanel();
+      try { $('chatInput').focus({ preventScroll: true }); } catch (e) { $('chatInput').focus(); }
+    } else {
+      clearChatPanelFit();
+    }
+  });
+  $('chatClose').addEventListener('click', function () { clearChatPanelFit(); $('chatPanel').hidden = true; });
+  $('chatInput').addEventListener('focus', fitChatPanel);
+  $('chatSend').addEventListener('click', sendChat);
+  $('chatInput').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') { e.preventDefault(); sendChat(); }
+  });
 
   /* diekspos untuk pengetesan */
   window.KueNia = {
@@ -1653,6 +2690,28 @@
     getDelivery: function () { return deliveryChoice; },
     totals: totals, fulfilLabel: fulfilLabel,
     refreshZones: fetchZones, refreshReviews: fetchReviews, refreshRelated: fetchRelated,
-    getZones: function () { return zonesList; }
+    getZones: function () { return zonesList; },
+    getMenuFilter: function () { return menuFilter; },
+    applyMenuFilter: filterMenu,
+    updateCutoff: updateCutoff, wibMinutesNow: wibMinutesNow, isPastCutoff: isPastCutoff,
+    selectFulfil: selectFulfil,
+    refreshSubscriptions: probeSubscriptions,
+    refreshAccountFeature: probeAccountFeature,
+    recordVisit: recordVisit,
+    hideIntro: hideIntro,
+    fetchAccountPoints: fetchAccountPoints,
+    getReviewPhoto: function () { return reviewPhotoDataUrl; },
+    setReviewPhoto: setReviewPhoto,
+    getTheme: getTheme, setTheme: setTheme, initTheme: initTheme,
+    askLocally: answerLocally, sendChat: sendChat, fitChatPanel: fitChatPanel,
+    getAccount: function () { return currentAccount; },
+    getSessionToken: getSessionToken, restoreSession: restoreSession,
+    logoutAccount: logoutAccount, showLoggedIn: showLoggedIn,
+    tierInfo: tierInfo, renderTierInto: renderTierInto,
+    renderMemberCard: renderMemberCard, renderMemberPill: renderMemberPill,
+    tierFromPoints: tierFromPoints, memberTierInfo: memberTierInfo,
+    setDelivery: setDeliveryMethod, syncDeliveryUI: syncDeliveryUI,
+    fulfilText: fulfilText, renderTrackSteps: renderTrackSteps,
+    minBasePrice: minBasePrice
   };
 })();
