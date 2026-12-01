@@ -44,6 +44,49 @@
     return m === 'dana' ? 'dana' : 'qris';
   }
 
+  /* SALDO NIA: metode bayar saldo dibaca dari toko
+     (window.KueNia.getSaldoPayment — dibuat W-UI): {method:
+     'saldo'|'saldo_partial', idempotencyKey} — kunci unik per
+     percobaan bayar, dipakai ulang sampai pesanan berhasil. Di luar
+     metode saldo, toko mengembalikan null. Bila fungsi tidak ada
+     (hook dipanggil dari konteks lain / situs lama) atau bentuknya
+     tidak dikenal, kembalikan null — pesanan diperlakukan sebagai
+     transfer biasa (jangan crash, jangan kirim payment palsu). */
+  function saldoPayment() {
+    try {
+      if (window.KueNia && window.KueNia.getSaldoPayment) {
+        var sp = window.KueNia.getSaldoPayment();
+        if (sp && (sp.method === 'saldo' || sp.method === 'saldo_partial')) return sp;
+      }
+    } catch (e) { /* abaikan, perlakukan sebagai transfer biasa */ }
+    return null;
+  }
+
+  /* SALDO NIA: sisa tagihan yang masih harus dibayar via transfer
+     pada 'saldo_partial' = total layar − saldo member. Dipakai
+     gerbang bukti: bukti hanya wajib bila sisa > 0. Bila total /
+     saldo tidak bisa dibaca (fungsi toko tidak ada), kembalikan 1 —
+     arah aman: bukti tetap diminta seperti dulu. */
+  function saldoRemainDue() {
+    try {
+      var total = null;
+      if (window.KueNia && window.KueNia.getExpectedTotal) {
+        var exp = window.KueNia.getExpectedTotal();
+        if (typeof exp === 'number' && isFinite(exp)) total = exp;
+      } else if (window.KueNia && window.KueNia.cartTotals) {
+        var ct = window.KueNia.cartTotals();
+        if (ct && typeof ct.total === 'number' && isFinite(ct.total)) total = ct.total;
+      }
+      var bal = null;
+      if (window.KueNia && window.KueNia.getSaldoBalance) {
+        var b = window.KueNia.getSaldoBalance();
+        if (typeof b === 'number' && isFinite(b)) bal = b;
+      }
+      if (total === null || bal === null) return 1;
+      return Math.max(0, total - bal);
+    } catch (e) { return 1; }
+  }
+
   /* Idempotency (bug K5 + R2-07 + R3-35): satu percobaan checkout = SATU
      kunci acak (crypto.randomUUID, fallback timestamp+random) yang dikirim
      sebagai header `Idempotency-Key` — server menyimpan kunci + id
@@ -94,6 +137,9 @@
         payload.items, payload.nama, payload.senderName, payload.waNumber,
         payload.method, payload.fulfil || null,
         payload.voucherCode || null, payload.delivery || null,
+        // SALDO NIA: metode payment membedakan percobaan (saldo vs
+        // transfer dengan isi keranjang yang sama bukan duplikat).
+        payload.payment ? payload.payment.method : null,
         payload.proof ? proofHash(payload.proof) : null
       ]);
     } catch (e) { return null; }
@@ -140,17 +186,39 @@
           if (dl && dl.method) payload.delivery = dl;
         }
       } catch (e) { /* abaikan */ }
+      // SALDO NIA: metode bayar saldo dibaca dari toko
+      // (window.KueNia.getSaldoPayment — dibuat W-UI) dan dilampirkan
+      // sebagai payload.payment {method, idempotencyKey} untuk
+      // POST /api/order (kontrak COORDINATOR.md). Tanpa fungsi itu
+      // (konteks lain / situs lama), saldoPayment() mengembalikan
+      // null dan pesanan jalan sebagai transfer biasa seperti dulu.
+      var saldoPay = saldoPayment();
+      if (saldoPay) {
+        payload.payment = { method: saldoPay.method };
+        if (typeof saldoPay.idempotencyKey === 'string' && saldoPay.idempotencyKey) {
+          payload.payment.idempotencyKey = saldoPay.idempotencyKey;
+        }
+      }
       // Foto bukti transfer (diunggah pelanggan di langkah pembayaran,
       // disimpan situs di window.__niaProof sebagai data URL).
       // R2-21: TANPA bukti, hook BATAL kirim — jangan POST dan jangan
       // tandai terkirim. Validasi toko sendiri yang menampilkan
       // peringatan "bukti wajib ada"; pesanan tanpa bukti tidak boleh
       // tercatat di server.
+      // SALDO NIA: pengecualian bukti hanya untuk pembayaran saldo —
+      // 'saldo' lunas dari saldo (tanpa transfer, tanpa bukti);
+      // 'saldo_partial' butuh bukti hanya bila masih ada sisa yang
+      // dibayar via transfer (saldoRemainDue() > 0). Bila sisa 0,
+      // tidak ada transfer yang perlu dibuktikan. qris/dana tetap
+      // wajib bukti seperti dulu.
       try {
         var p = window.__niaProof;
         if (p && p.dataUrl) payload.proof = p.dataUrl;
       } catch (e) { /* abaikan */ }
-      if (!payload.proof) { reenablePaidButton(); return; }
+      var needsProof = true;
+      if (payload.payment && payload.payment.method === 'saldo') needsProof = false;
+      else if (payload.payment && payload.payment.method === 'saldo_partial') needsProof = saldoRemainDue() > 0;
+      if (needsProof && !payload.proof) { reenablePaidButton(); return; }
       // R2-06 + R3 (UI silang c): total yang dilihat pelanggan di layar
       // (dihitung toko dari harga + promo + diskon + ongkir yang sama
       // dengan server). Server membandingkan dengan total hitungannya

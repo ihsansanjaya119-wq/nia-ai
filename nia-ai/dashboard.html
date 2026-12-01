@@ -24,8 +24,6 @@
   --red-soft: #FDF0EE;
   --amber: #A98336;
   --amber-soft: #FAF3E3;
-  --blue: #5E8C61;
-  --blue-soft: #EDF1E8;
   --radius: 16px;
   --shadow: 0 1px 2px rgba(75, 59, 50, .05), 0 1px 3px rgba(75, 59, 50, .06);
   --shadow-lg: 0 12px 32px rgba(75, 59, 50, .14);
@@ -36,19 +34,19 @@ body { font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neu
 
 /* ---------- Sidebar ---------- */
 .sidebar { position: fixed; top: 0; left: 0; bottom: 0; width: 264px; background: var(--surface); border-right: 1px solid var(--line); display: flex; flex-direction: column; z-index: 40; }
-.brand { display: flex; align-items: center; gap: 12px; padding: 20px 20px 16px; border-bottom: 1px solid var(--line-soft); }
+.brand { display: flex; align-items: center; gap: 12px; padding: 20px; border-bottom: 1px solid var(--line-soft); }
 .brand-mark { width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--accent); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 800; }
 .brand b { display: block; font-size: 17px; line-height: 1.25; }
 .brand span { display: block; font-size: 12px; color: var(--muted); }
 .nav { flex: 1; overflow-y: auto; padding: 8px 12px 16px; }
 .nav-group-title { font-size: 11px; font-weight: 700; letter-spacing: .08em; color: var(--muted); padding: 16px 12px 6px; }
-.nav-item { display: flex; align-items: center; gap: 11px; width: 100%; padding: 9px 12px; border: none; border-radius: 10px; background: none; cursor: pointer; font-family: inherit; font-size: 14.5px; font-weight: 500; color: var(--ink-2); text-align: left; transition: background .15s ease, color .15s ease; }
+.nav-item { display: flex; align-items: center; gap: 12px; width: 100%; padding: 9px 12px; border: none; border-radius: 10px; background: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 500; color: var(--ink-2); text-align: left; transition: background .15s ease, color .15s ease; }
 .nav-item:hover { background: #F6ECDD; color: var(--ink); }
 .nav-item.active { background: var(--accent-soft); color: var(--accent-ink); font-weight: 600; }
 .nav-item svg { width: 18px; height: 18px; flex: none; }
 .sidebar-foot { border-top: 1px solid var(--line-soft); padding: 14px 20px 18px; }
-.ai-mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12.5px; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
-.shop-link { font-size: 13.5px; color: var(--accent-ink); font-weight: 600; text-decoration: none; }
+.ai-mode { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 13px; color: var(--muted); font-weight: 600; margin-bottom: 10px; }
+.shop-link { font-size: 14px; color: var(--accent-ink); font-weight: 600; text-decoration: none; }
 .shop-link:hover { text-decoration: underline; }
 .overlay { display: none; }
 
@@ -94,8 +92,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .page-desc { font-size: 14px; color: var(--muted); margin-bottom: 16px; }
 
 /* ---------- Badge mode AI ---------- */
-.badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 12.5px; font-weight: 600; background: #F6ECDD; color: var(--ink-2); border: 1px solid var(--line); }
-.badge.gemini { background: var(--blue-soft); color: var(--blue); border-color: #CFDDCF; }
+.badge { display: inline-block; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; background: #F6ECDD; color: var(--ink-2); border: 1px solid var(--line); }
+.badge.gemini { background: var(--accent-soft); color: var(--accent); border-color: #CFDDCF; }
 .badge.bad { background: #C0392B; color: #fff; border-color: #C0392B; }
 .badge.warn { background: #A98336; color: #fff; border-color: #A98336; }
 
@@ -110,15 +108,15 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 
 /* ---------- Statistik ---------- */
 .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
-.stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; box-shadow: var(--shadow); }
+.stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
 .stat b { display: block; font-size: 26px; font-weight: 800; letter-spacing: -.02em; }
 .stat span { font-size: 13px; color: var(--muted); }
 
 /* ---------- Kartu & pesanan ---------- */
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; box-shadow: var(--shadow); }
 .order-head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
-.order-head b { font-size: 15.5px; }
-.status { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.order-head b { font-size: 16px; }
+.status { font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 999px; white-space: nowrap; }
 .status.diterima { background: var(--green-soft); color: var(--green-dark); }
 .status.perlu-persetujuan { background: var(--amber-soft); color: var(--amber); }
 .status.diusulkan { background: var(--amber-soft); color: var(--amber); }
@@ -131,7 +129,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .status.siap-diantar { background: var(--green-soft); color: var(--green-dark); }
 .status.besok { background: var(--amber-soft); color: var(--amber); }
 .status.menipis { background: var(--amber-soft); color: var(--amber); }
-.tier-badge { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+.tier-badge { font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 999px; white-space: nowrap; }
 .tier-badge.tier-bronze { background: #F6ECDD; color: #8A6D4B; border: 1px solid #EAD9C2; }
 .tier-badge.tier-silver { background: #EDF0F2; color: #5A6B7A; border: 1px solid #D3DCE2; }
 .tier-badge.tier-gold { background: #FBF3D5; color: #8A6D00; border: 1px solid #E8D48A; }
@@ -154,6 +152,11 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .dash-form label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
 .dash-form input { min-height: 44px; padding: 8px 12px; border: 1.5px solid #DCC9B3; border-radius: 10px; font-family: inherit; font-size: 15px; background: var(--surface); color: var(--ink); }
 .dash-form input:focus { outline: 2px solid var(--accent); border-color: var(--accent); }
+/* Jadwal buka (7 baris hari): nama hari + 2 input jam + checkbox tutup. */
+.bh-row { align-items: center; margin-bottom: 8px; }
+.bh-day { min-width: 64px; font-weight: 700; }
+.bh-row input[type="time"] { width: 110px; }
+.bh-row input[type="checkbox"] { min-height: 0; width: 20px; height: 20px; padding: 0; accent-color: var(--accent); }
 .order-items { color: var(--muted); font-size: 14px; margin: 6px 0; }
 .order-contact { color: var(--muted); font-size: 14px; margin: 6px 0; }
 .order-contact a { color: var(--green-dark); font-weight: 600; }
@@ -164,7 +167,11 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .proof-check.bukan-bukti { color: var(--red); }
 .proof-check.tidak-dicek { color: var(--muted); }
 .proof-thumb { width: 96px; height: 128px; object-fit: cover; border-radius: 10px; border: 1px solid var(--line); display: block; margin-top: 4px; }
+/* BH11-C-03: spanduk merah bila rantai jurnal saldo rusak (chainValid:false). */
+.chain-alert { background: #FDECEA; border: 1.5px solid #C0392B; color: #7B1F16; border-radius: 10px; padding: 10px 12px; font-weight: 700; margin: 0 0 12px; }
+.chain-alert[hidden] { display: none; }
 .agent-msg { font-size: 14px; background: var(--accent-soft); border-radius: 10px; padding: 10px 12px; margin-top: 8px; }
+.ic { width: 16px; height: 16px; vertical-align: -3px; }
 .order-actions { display: flex; gap: 8px; margin-top: 10px; }
 .review-stars { color: var(--accent); letter-spacing: 1px; }
 
@@ -185,7 +192,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .cost-verdict.rugi { color: var(--red); font-weight: 700; }
 
 /* ---------- Tombol ---------- */
-.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 10px 18px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 600; text-decoration: none; transition: filter .15s ease; }
+.btn { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 14px 24px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 15px; font-weight: 600; text-decoration: none; transition: filter .15s ease; }
 .btn:hover { filter: brightness(.96); }
 .btn-green { background: var(--green); color: #fff; }
 .btn-green:hover { background: var(--green-dark); }
@@ -193,12 +200,12 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .btn-red { background: var(--red); color: #fff; }
 .btn-caramel { background: var(--accent); color: #fff; }
 .btn-caramel:hover { background: var(--accent-ink); }
-.btn-small { min-height: 38px; padding: 8px 14px; font-size: 14px; }
+.btn-small { min-height: 38px; padding: 10px 16px; font-size: 14px; }
 .empty { color: var(--muted); font-size: 14px; }
 
 /* ---------- Stok ---------- */
 .stock-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
-.stock-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 14px; box-shadow: var(--shadow); }
+.stock-card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; box-shadow: var(--shadow); }
 .stock-card.low { border-color: #E3B8A6; background: var(--red-soft); }
 .stock-card.out { border-color: #E3B8A6; background: var(--red-soft); }
 .stock-card .out-label { color: var(--red); font-weight: 700; }
@@ -224,7 +231,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .toolbar { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
 
 /* ---------- Badge pesanan baru ---------- */
-.new-order-badge { display: inline-flex; align-items: center; min-height: 40px; padding: 8px 16px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 14px; font-weight: 700; background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(94, 140, 97, .35); }
+.new-order-badge { display: inline-flex; align-items: center; min-height: 40px; padding: 10px 16px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 14px; font-weight: 700; background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(94, 140, 97, .35); }
 .new-order-badge[hidden] { display: none; }
 .note { font-size: 13px; color: var(--muted); margin-top: 8px; }
 /* Rekap mingguan ke WA (saran 3): teks rekap preformatted + kartu
@@ -237,7 +244,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 /* ---------- Gerbang kunci PIN dashboard ---------- */
 #authGate { position: fixed; inset: 0; z-index: 100; background: var(--bg); display: flex; align-items: center; justify-content: center; padding: 16px; }
 #authGate[hidden] { display: none; }
-.auth-card { width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 24px; }
+.auth-card { width: 100%; max-width: 400px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 20px; }
 .auth-card h2 { margin-bottom: 6px; }
 .auth-card p { font-size: 14px; color: var(--ink-2); margin-bottom: 14px; }
 .auth-card label { display: block; font-size: 13px; font-weight: 600; color: var(--muted); margin: 10px 0 4px; }
@@ -271,14 +278,14 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
    Simpan & Tutup). Badge status tetap berwarna (hijau/merah/kuning). */
 #apiKeyModal { position: fixed; inset: 0; z-index: 110; background: rgba(75, 59, 50, .45); display: flex; align-items: center; justify-content: center; padding: 16px; }
 #apiKeyModal[hidden] { display: none; }
-.ak-modal { width: 100%; max-width: 520px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 20px; }
+.ak-modal { width: 100%; max-width: 520px; background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-lg); padding: 16px; }
 .ak-modal-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .ak-modal h2 { color: var(--accent-ink); font-size: 19px; margin: 0 0 4px; }
 .ak-close { background: transparent; border: none; color: var(--muted); font-size: 26px; line-height: 1; cursor: pointer; padding: 2px 8px; border-radius: 8px; }
 .ak-close:hover { color: var(--ink); background: var(--bg); }
 .ak-note { color: var(--muted); font-size: 13px; margin-top: 10px; }
 .ak-row-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 16px 0 8px; font-weight: 700; font-size: 14px; }
-.ak-badge { font-size: 12px; font-weight: 800; letter-spacing: .04em; padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.ak-badge { font-size: 12px; font-weight: 800; letter-spacing: .04em; padding: 4px 12px; border-radius: 999px; white-space: nowrap; }
 .ak-badge.none { background: var(--line-soft); color: var(--muted); }
 .ak-badge.checking { background: var(--amber-soft); color: var(--amber); }
 .ak-badge.ok { background: var(--green-soft); color: var(--green-dark); }
@@ -298,7 +305,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .ak-err.busy { color: #8A6D00; }
 .ak-del-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 16px; flex-wrap: wrap; }
 .ak-del-row .ak-note { margin-top: 0; flex: 1; min-width: 200px; }
-.ak-del-btn { background: transparent; color: var(--red); border: 1.5px solid #E3B8A6; min-height: 40px; padding: 8px 14px; border-radius: 999px; font-weight: 700; cursor: pointer; font-family: inherit; font-size: 14px; }
+.ak-del-btn { background: transparent; color: var(--red); border: 1.5px solid #E3B8A6; min-height: 40px; padding: 10px 16px; border-radius: 999px; font-weight: 700; cursor: pointer; font-family: inherit; font-size: 14px; }
 .ak-del-btn:disabled { opacity: .45; cursor: default; }
 .ak-save { width: 100%; margin-top: 18px; min-height: 48px; background: var(--accent); color: #fff; border: none; border-radius: 999px; font-weight: 800; font-size: 15px; cursor: pointer; font-family: inherit; }
 .ak-save:hover { filter: brightness(1.05); }
@@ -395,6 +402,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       <div class="nav-group-title">PESANAN</div>
       <button class="nav-item" type="button" data-page="pesanan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h4"/></svg>Pesanan</button>
       <button class="nav-item" type="button" data-page="laporan"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="20" x2="6" y2="14"/><line x1="12" y1="20" x2="12" y2="8"/><line x1="18" y1="20" x2="18" y2="12"/><line x1="3" y1="20" x2="21" y2="20"/></svg>Laporan Hari Ini</button>
+      <button class="nav-item" type="button" data-page="saldo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M16 14h.01"/></svg>Saldo Nia</button>
     </div>
     <div class="nav-group">
       <div class="nav-group-title">TOKO</div>
@@ -533,6 +541,34 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     <div class="stock-grid" id="repStock" style="margin-top:12px;"></div>
   </section>
 </div>
+<div class="page" id="page-saldo">
+<p class="page-desc">Di sini kamu menyetujui top-up Saldo Nia dan melihat jurnal semua transaksi saldo.</p>
+<p id="saldoChainAlert" class="chain-alert" hidden>Peringatan: rantai jurnal saldo RUSAK — angka saldo di halaman ini tidak dapat dipercaya. Kolom "Saldo sesudah" disembunyikan sampai jurnal diperbaiki. Jangan menyetujui top-up berdasarkan angka ini; periksa file jurnal saldo dulu.</p>
+<section>
+    <h2>Top-Up Menunggu Persetujuan</h2>
+    <div id="saldoTopupList"><p class="empty">Memuat top-up…</p></div>
+    <p class="note">Bonus top-up HANYA untuk Rp500.000: +Rp15.000 (saldo jadi Rp515.000). Di bawah Rp500.000 tidak ada bonus. Menyetujui dua kali tidak menggandakan saldo — server mengabaikan persetujuan kedua.</p>
+</section>
+<section>
+    <h2>Jurnal Saldo</h2>
+    <div class="tier-filter" role="group" aria-label="Filter jurnal saldo">
+      <span class="tier-filter-label">Filter:</span>
+      <input id="saldoFilterUser" type="text" placeholder="User ID / email" style="width:180px; min-height:38px; padding:8px 10px; border:1.5px solid #DCC9B3; border-radius:8px; font-family:inherit; font-size:14px; background:var(--surface); color:var(--ink)">
+      <select id="saldoFilterType" style="min-height:38px; padding:8px 10px; border:1.5px solid #DCC9B3; border-radius:8px; font-family:inherit; font-size:14px; background:var(--surface); color:var(--ink)">
+        <option value="">Semua tipe</option>
+        <option value="topup_pending">Top-up menunggu</option>
+        <option value="topup_approved">Top-up disetujui</option>
+        <option value="topup_rejected">Top-up ditolak</option>
+        <option value="payment">Bayar pesanan</option>
+        <option value="payment_refund">Pengembalian saldo</option>
+        <option value="bonus">Bonus top-up</option>
+        <option value="adjust">Penyesuaian</option>
+      </select>
+      <button class="btn btn-outline btn-small" type="button" id="saldoFilterBtn">Tampilkan</button>
+    </div>
+    <div id="saldoJournalList"><p class="empty">Memuat jurnal…</p></div>
+</section>
+</div>
 <div class="page" id="page-stok">
 <p class="page-desc">Di sini kamu mengatur stok dan harga kue yang tampil di toko.</p>
 <section>
@@ -614,6 +650,26 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       </div>
       <p class="note" id="shopMsg" hidden></p>
       <p class="note">Kalau toko ditutup, pelanggan di toko melihat pesan tutup dan tidak bisa memesan. Ambang 0 = ongkir selalu gratis. Perubahan tersimpan di server dan langsung berlaku di toko.</p>
+    </div>
+  </section>
+  <section>
+    <h2>Jadwal Buka</h2>
+    <div class="dash-form">
+      <p id="bhStatusText">Memuat jadwal…</p>
+      <div id="bhRows">
+        <div class="form-row bh-row"><span class="bh-day">Senin</span><div><label for="bhSeninOpen">Buka</label><input id="bhSeninOpen" type="time" value="07:00"></div><div><label for="bhSeninClose">Tutup</label><input id="bhSeninClose" type="time" value="20:00"></div><div><label for="bhSeninClosed">Tutup hari ini</label><input id="bhSeninClosed" type="checkbox"></div></div>
+        <div class="form-row bh-row"><span class="bh-day">Selasa</span><div><label for="bhSelasaOpen">Buka</label><input id="bhSelasaOpen" type="time" value="07:00"></div><div><label for="bhSelasaClose">Tutup</label><input id="bhSelasaClose" type="time" value="20:00"></div><div><label for="bhSelasaClosed">Tutup hari ini</label><input id="bhSelasaClosed" type="checkbox"></div></div>
+        <div class="form-row bh-row"><span class="bh-day">Rabu</span><div><label for="bhRabuOpen">Buka</label><input id="bhRabuOpen" type="time" value="07:00"></div><div><label for="bhRabuClose">Tutup</label><input id="bhRabuClose" type="time" value="20:00"></div><div><label for="bhRabuClosed">Tutup hari ini</label><input id="bhRabuClosed" type="checkbox"></div></div>
+        <div class="form-row bh-row"><span class="bh-day">Kamis</span><div><label for="bhKamisOpen">Buka</label><input id="bhKamisOpen" type="time" value="07:00"></div><div><label for="bhKamisClose">Tutup</label><input id="bhKamisClose" type="time" value="20:00"></div><div><label for="bhKamisClosed">Tutup hari ini</label><input id="bhKamisClosed" type="checkbox"></div></div>
+        <div class="form-row bh-row"><span class="bh-day">Jumat</span><div><label for="bhJumatOpen">Buka</label><input id="bhJumatOpen" type="time" value="07:00"></div><div><label for="bhJumatClose">Tutup</label><input id="bhJumatClose" type="time" value="20:00"></div><div><label for="bhJumatClosed">Tutup hari ini</label><input id="bhJumatClosed" type="checkbox"></div></div>
+        <div class="form-row bh-row"><span class="bh-day">Sabtu</span><div><label for="bhSabtuOpen">Buka</label><input id="bhSabtuOpen" type="time" value="07:00"></div><div><label for="bhSabtuClose">Tutup</label><input id="bhSabtuClose" type="time" value="20:00"></div><div><label for="bhSabtuClosed">Tutup hari ini</label><input id="bhSabtuClosed" type="checkbox"></div></div>
+        <div class="form-row bh-row"><span class="bh-day">Minggu</span><div><label for="bhMingguOpen">Buka</label><input id="bhMingguOpen" type="time" value="07:00"></div><div><label for="bhMingguClose">Tutup</label><input id="bhMingguClose" type="time" value="20:00"></div><div><label for="bhMingguClosed">Tutup hari ini</label><input id="bhMingguClosed" type="checkbox"></div></div>
+      </div>
+      <div class="toolbar" style="margin-top:12px;">
+        <button class="btn btn-caramel" id="bhSaveBtn" type="button">Simpan Jadwal</button>
+      </div>
+      <p class="note" id="bhMsg" hidden></p>
+      <p class="note">Tutup manual (saklar di Pengaturan Toko di atas) menang atas jadwal — kalau toko ditutup manual, toko tetap tutup walau jadwal bilang buka. Jam buka/tutup di sini mengikuti WIB.</p>
     </div>
   </section>
 </div>
@@ -700,7 +756,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   </section>
 <section>
     <div class="toolbar">
-      <button class="btn btn-caramel" type="button" id="tourBtn">▶ Tur Demo</button>
+      <button class="btn btn-caramel" type="button" id="tourBtn"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.5l13 7.5-13 7.5V4.5z"/></svg> Tur Demo</button>
       <span class="note" style="margin-top:0;">Cara kerja Nia AI dalam 6 langkah — untuk pemilik toko dan juri lomba.</span>
     </div>
   </section>
@@ -994,6 +1050,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       'gemini': ['Gemini aktif', 'gemini'],
       'key-bermasalah': ['Key bermasalah', 'bad'],
       'server-sibuk': ['Server sibuk', 'warn'],
+      'model-pensiun': ['Model pensiun', 'bad'],
       'mode-aturan': ['Mode aturan', 'warn'],
       'simulasi': ['Mode aturan', 'warn'],
       'memeriksa': ['Memeriksa…', '']
@@ -1279,7 +1336,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
              (field proofRequired dari server) diberi badge. */
           + (o.proofRequired ? '<p class="order-items"><span class="status perlu-persetujuan">Belum ada bukti bayar</span></p>' : '')
           + (o.proofCheck ? '<p class="proof-check ' + esc(o.proofCheck.verdict) + '">Pemeriksaan AI: ' + esc(proofCheckLabel(o.proofCheck)) + '</p>' : '')
-          + (o.agentMessage ? '<p class="agent-msg">🤖 ' + esc(o.agentMessage) + '</p>' : '')
+          + (o.agentMessage ? '<p class="agent-msg"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg> ' + esc(o.agentMessage) + '</p>' : '')
           + (o.status === 'perlu-persetujuan'
             ? '<div class="order-actions">'
             + '<button class="btn btn-green" type="button" data-approve="true" data-id="' + esc(o.id) + '">Setujui</button>'
@@ -1292,7 +1349,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
               return '<button class="btn btn-small stage-btn' + (o.status === st ? ' selected' : '') + '" type="button" data-stage="' + st + '" data-id="' + esc(o.id) + '">' + lbl + '</button>';
             }).join('')
             + '</div>' : '')
-          + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + esc(o.id) + '">🖨 Cetak Nota</button></div>'
+          + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + esc(o.id) + '"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg> Cetak Nota</button></div>'
           + '</div>';
       });
       list.innerHTML = html;
@@ -1305,7 +1362,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
             + '<span class="status ' + esc(o.status) + '">' + statusLabel(o.status) + '</span></div>'
             + '<p class="order-items">' + pitems + '</p>'
             + '<p class="order-total">Total: ' + fmt(o.total) + '</p>'
-            + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + esc(o.id) + '">🖨 Cetak Nota</button></div></div>';
+            + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + esc(o.id) + '"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg> Cetak Nota</button></div></div>';
         });
         pv.innerHTML = ph;
       }
@@ -1318,6 +1375,94 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     });
   }
 
+
+
+  /* ---- Saldo Nia (halaman Saldo): top-up pending + jurnal audit ----
+     GET /api/saldo/admin?userId=&type= -> {topups:[...], journal:[...]}.
+     Setujui/Tolak: POST /api/saldo/topup/:id/approve|reject. */
+  function saldoJournalTypeLabel(type) {
+    var m = { topup_pending: 'Top-up menunggu', topup_approved: 'Top-up disetujui',
+      topup_rejected: 'Top-up ditolak', payment: 'Bayar pesanan',
+      payment_refund: 'Pengembalian saldo', bonus: 'Bonus top-up', adjust: 'Penyesuaian' };
+    return m[type] || String(type || '-');
+  }
+  function loadSaldoAdmin() {
+    var user = ($('saldoFilterUser') && $('saldoFilterUser').value || '').trim();
+    var type = ($('saldoFilterType') && $('saldoFilterType').value) || '';
+    var q = [];
+    if (user) q.push('userId=' + encodeURIComponent(user));
+    if (type) q.push('type=' + encodeURIComponent(type));
+    var url = '/api/saldo/admin' + (q.length ? '?' + q.join('&') : '');
+    return dfetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      /* BH11-C-03: bila rantai jurnal rusak (chainValid:false), tampilkan
+         spanduk merah dan jangan tampilkan angka "Saldo sesudah" sebagai
+         angka sah (kolom itu diganti "—" di bawah). */
+      var chainBroken = d.chainValid === false;
+      var chainAlert = $('saldoChainAlert');
+      if (chainAlert) chainAlert.hidden = !chainBroken;
+      var topups = d.topups || [];
+      var list = $('saldoTopupList');
+      var pending = topups.filter(function (t) { return t.status === 'pending'; });
+      if (!topups.length) {
+        list.innerHTML = '<p class="empty">Belum ada top-up.</p>';
+      } else if (!pending.length) {
+        list.innerHTML = '<p class="empty">Tidak ada top-up menunggu persetujuan.</p>';
+      } else {
+        var html = '';
+        pending.forEach(function (t) {
+          var when = t.createdAt ? new Date(t.createdAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : '';
+          /* BH11-C-04: tampilkan bukti transfer. proofUrlWithAuth hanya
+             mengizinkan path lokal /proofs/ (guard BH7-C-04); bila tidak
+             ada bukti (atau path tidak aman) tampilkan "tanpa bukti". */
+          var proof = proofUrlWithAuth(t);
+          html += '<div class="card">'
+            + '<div class="order-head"><b>' + esc(t.userName || t.userId || 'Member') + '</b>'
+            + '<span class="status perlu-persetujuan">Menunggu persetujuan</span></div>'
+            + '<p class="order-items">Top-up ' + fmt(t.amount || 0)
+            + (t.amount === 500000 ? ' · bonus +Rp15.000 setelah disetujui' : '')
+            + (t.userId ? ' · ' + esc(t.userId) : '') + (when ? ' · ' + when : '') + '</p>'
+            + (proof
+              ? '<p class="order-items">Bukti transfer: <a href="' + esc(proof) + '" target="_blank" rel="noopener"><img class="proof-thumb" src="' + esc(proof) + '" alt="Foto bukti transfer"></a></p>'
+              : '<p class="order-items">Bukti transfer: tanpa bukti</p>')
+            + '<div class="order-actions">'
+            + '<button class="btn btn-green" type="button" data-saldo-approve="' + esc(t.id) + '">Setujui</button>'
+            + '<button class="btn btn-red" type="button" data-saldo-reject="' + esc(t.id) + '">Tolak</button>'
+            + '</div></div>';
+        });
+        list.innerHTML = html;
+      }
+      var journal = d.journal || [];
+      var jl = $('saldoJournalList');
+      if (!journal.length) {
+        jl.innerHTML = '<p class="empty">Belum ada transaksi saldo untuk filter ini.</p>';
+        return;
+      }
+      var rows = journal.map(function (j) {
+        var when = j.ts ? new Date(j.ts).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : '';
+        var amt = Math.floor(Number(j.amount)) || 0;
+        return '<tr><td>' + when + '</td><td>' + esc(j.userId || '-') + '</td><td>' + esc(saldoJournalTypeLabel(j.type)) + '</td>'
+          + '<td style="text-align:right">' + (amt >= 0 ? '+' : '−') + fmt(Math.abs(amt)) + '</td>'
+          + '<td style="text-align:right">' + (chainBroken ? '—' : fmt(j.balanceAfter || 0)) + '</td>'
+          + '<td>' + esc(j.ref || '-') + '</td></tr>';
+      }).join('');
+      jl.innerHTML = '<table class="cost-table"><thead><tr><th>Waktu</th><th>User</th><th>Tipe</th><th style="text-align:right">Jumlah</th><th style="text-align:right">Saldo sesudah</th><th>Ref</th></tr></thead><tbody>' + rows + '</tbody></table>';
+    }).catch(function () {
+      var list = $('saldoTopupList');
+      if (list) list.innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
+      var jl = $('saldoJournalList');
+      if (jl) jl.innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
+    });
+  }
+  $('saldoFilterBtn').addEventListener('click', loadSaldoAdmin);
+  $('saldoTopupList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-saldo-approve],[data-saldo-reject]');
+    if (!btn) return;
+    var approve = btn.hasAttribute('data-saldo-approve');
+    var id = btn.getAttribute(approve ? 'data-saldo-approve' : 'data-saldo-reject');
+    btn.disabled = true;
+    dfetch('/api/saldo/topup/' + encodeURIComponent(id) + '/' + (approve ? 'approve' : 'reject'), { method: 'POST' })
+      .then(function () { refreshAll(); }).catch(function () { actionFailed(btn, approve ? 'Setujui top-up' : 'Tolak top-up'); });
+  });
 
   /* Filter pesanan per status (halaman Pesanan): hanya menyembunyikan kartu
      yang statusnya tidak cocok — data tidak berubah, refresh memuat ulang. */
@@ -1379,7 +1524,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + '<span class="n">' + it.stock + '</span> <span>box (' + esc(it.isi) + ')</span>'
           + '<div class="stock-bar"><div class="stock-bar-fill" style="width:' + pct + '%"></div></div>'
           + (out ? '<br><span class="out-label">Habis</span>'
-            : (low ? '<br><span>⚠ Stok menipis</span>' : ''))
+            : (low ? '<br><span><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h16.9a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg> Stok menipis</span>' : ''))
           + '<div class="stock-actions"><button class="btn btn-caramel btn-small" type="button" data-restock="' + esc(it.id) + '">+10</button> '
           + '<button class="btn btn-outline btn-small" type="button" data-cake-photo-btn="' + esc(it.id) + '">Ganti Foto</button>'
           + '<input type="file" accept="image/*" hidden data-cake-photo-input="' + esc(it.id) + '"></div></div>';
@@ -1409,7 +1554,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 
   /* Jejak Agen: semua yang dikerjakan agen, terbaru dulu (maks 50).
      kind 'approval' = butuh persetujuan manusia, ditonjolkan. */
-  var AGENT_LOG_ICONS = { order: '📦', promo: '🏷️', stok: '⚠️', bukti: '📷', voucher: '🎟️' };
+  var AGENT_LOG_ICONS = { order: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3.3 8.3L12 13l8.7-4.7"/><path d="M12 13v8"/></svg>', promo: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.6 13.4L11 3.8A2 2 0 0 0 9.6 3.2H4.8A1.8 1.8 0 0 0 3 5v4.8c0 .5.2 1 .6 1.4l9.6 9.6a2 2 0 0 0 2.8 0l4.6-4.6a2 2 0 0 0 0-2.8z"/><circle cx="7.5" cy="7.5" r="1.3"/></svg>', stok: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.3 3.9L1.8 18a2 2 0 0 0 1.7 3h16.9a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>', bukti: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>', voucher: '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9V7a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a3 3 0 0 0 0 6v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a3 3 0 0 0 0-6z"/><path d="M13 5v2"/><path d="M13 11v2"/><path d="M13 17v2"/></svg>' };
   function loadAgentLog() {
     return dfetch('/api/agent-log').then(function (r) { return r.json(); }).then(function (d) {
       var list = $('agentLogList');
@@ -1422,7 +1567,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       var html = '';
       log.forEach(function (e) {
         var when = e.at ? new Date(e.at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : '';
-        var icon = AGENT_LOG_ICONS[e.type] || '🤖';
+        var icon = AGENT_LOG_ICONS[e.type] || '<svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg>';
         var need = e.kind === 'approval';
         html += '<div class="card">'
           + '<div class="order-head"><b>' + icon + ' ' + esc(e.text || '') + '</b>'
@@ -1937,6 +2082,86 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       });
   });
 
+  /* ---- Jadwal buka/tutup otomatis (GET/POST /api/business-hours) ----
+     Pola sama seperti loadShopSettings: input tidak ditimpa saat sedang
+     diketik pemilik (activeElement + dataset.dirty). Baris status
+     efektif memakai message dari endpoint. */
+  var BH_DAYS = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+  function bhFillDays(days) {
+    if (!days || typeof days !== 'object') return;
+    BH_DAYS.forEach(function (day) {
+      var e = days[day];
+      if (!e || typeof e !== 'object') return;
+      var o = $('bh' + day + 'Open'), c = $('bh' + day + 'Close'), x = $('bh' + day + 'Closed');
+      if (o && document.activeElement !== o && !o.dataset.dirty && typeof e.open === 'string' && e.open) o.value = e.open;
+      if (c && document.activeElement !== c && !c.dataset.dirty && typeof e.close === 'string' && e.close) c.value = e.close;
+      if (x && document.activeElement !== x && !x.dataset.dirty) x.checked = e.closed === true;
+    });
+  }
+  function bhFillStatus(d) {
+    var st = $('bhStatusText');
+    if (!st) return;
+    var msg = d && typeof d.message === 'string' ? d.message : '';
+    if (!msg && d && d.status && typeof d.status.message === 'string') msg = d.status.message;
+    st.textContent = msg ? 'Saat ini: ' + msg : 'Saat ini: jadwal belum termuat.';
+  }
+  function loadBusinessHours() {
+    return dfetch('/api/business-hours').then(function (r) { return r.json(); }).then(function (d) {
+      bhFillStatus(d);
+      /* GET mengembalikan days bila server menyertakannya; kalau tidak,
+         baris tetap pada nilai default/terakhir (seed 07:00–20:00). */
+      var days = (d && d.days) || (d && d.status && d.status.days) || null;
+      bhFillDays(days);
+    }).catch(function () { /* gagal diam-diam: jadwal tetap seperti sebelumnya */ });
+  }
+  BH_DAYS.forEach(function (day) {
+    ['Open', 'Close', 'Closed'].forEach(function (part) {
+      var el = $('bh' + day + part);
+      if (el) el.addEventListener('input', function () { el.dataset.dirty = '1'; });
+    });
+  });
+  $('bhSaveBtn').addEventListener('click', function () {
+    var msg = $('bhMsg');
+    msg.hidden = true;
+    var days = {};
+    var bad = null;
+    BH_DAYS.forEach(function (day) {
+      var o = ($('bh' + day + 'Open').value || '').trim();
+      var c = ($('bh' + day + 'Close').value || '').trim();
+      var x = $('bh' + day + 'Closed').checked;
+      if (!/^\d{2}:\d{2}$/.test(o) || !/^\d{2}:\d{2}$/.test(c)) { bad = day; return; }
+      days[day] = { open: o, close: c, closed: x };
+    });
+    if (bad) {
+      msg.textContent = 'Jam buka/tutup ' + bad + ' tidak valid — isi jam buka dan tutup (mis. 07:00 dan 20:00).';
+      msg.hidden = false;
+      return;
+    }
+    dfetch('/api/business-hours', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ days: days })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        if (res.status === 200) {
+          BH_DAYS.forEach(function (day) {
+            ['Open', 'Close', 'Closed'].forEach(function (part) { delete $('bh' + day + part).dataset.dirty; });
+          });
+          bhFillStatus(res.d.status || res.d);
+          if (res.d.days) bhFillDays(res.d.days);
+          msg.textContent = 'Jadwal buka tersimpan.';
+          msg.hidden = false;
+          refreshAll();
+        } else {
+          msg.textContent = (res.d && res.d.error) || 'Jadwal gagal disimpan.';
+          msg.hidden = false;
+        }
+      }).catch(function () {
+        msg.textContent = 'Jadwal gagal disimpan — periksa koneksi.';
+        msg.hidden = false;
+      });
+  });
+
   /* ---- Ganti foto kue (dari kartu Stok) ----
      Foto diperkecil dulu lewat canvas (maks 1280px, JPEG 0.82) — pola
      yang sama dengan foto bukti transfer di toko: createImageBitmap
@@ -2301,8 +2526,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       loadDailySummary, loadWeeklySummary, loadVisits, loadReport,
       loadOrders, loadPromos, loadStock, loadPrices, loadCosting,
       loadPushStatus, loadSuggestions, loadAlerts, loadVouchers,
-      loadCustomers, loadSubscriptions, loadInactive, loadReviewsDash,
-      loadZones, loadShopSettings, loadCakePhotos].forEach(function (fn) {
+      loadCustomers, loadSubscriptions, loadInactive, loadReviewsDash, loadSaldoAdmin,
+      loadZones, loadShopSettings, loadBusinessHours, loadCakePhotos].forEach(function (fn) {
       try {
         var p = fn();
         if (p && typeof p.catch === 'function') jobs.push(p.catch(function () {}));
@@ -2784,7 +3009,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     'langganan': 'Langganan',
     'inactive': 'Pelanggan Lama', 'reviews': 'Ulasan Pelanggan',
     'saran': 'Saran Produksi', 'jejak': 'Jejak Agen', 'chat': 'Tanya Agen', 'pengaturan': 'Pengaturan',
-    'agen': 'Agen AI', 'toko': 'Pengaturan Toko', 'hitung-harga': 'Hitung Harga'
+    'agen': 'Agen AI', 'toko': 'Pengaturan Toko', 'hitung-harga': 'Hitung Harga',
+    'saldo': 'Saldo Nia'
   };
   function showPage(id) {
     var pages = document.querySelectorAll('.page');
@@ -2915,7 +3141,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       var src = d.source === 'dashboard' ? 'Terpasang (dashboard)' : 'Terpasang (env FadeHost)';
       statusEl.textContent = src + ' ' + (d.masked || '') + ' — aktif.';
       if (d.health === 'gemini-aktif') statusEl.classList.add('ok');
-      else if (d.health === 'key-bermasalah') statusEl.classList.add('bad');
+      else if (d.health === 'key-bermasalah' || d.health === 'model-pensiun') statusEl.classList.add('bad');
     }).catch(function () {
       lastAgentKey = null;
       statusEl.textContent = 'Status kunci tidak bisa dimuat — periksa koneksi ke server.';
@@ -3012,6 +3238,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     if (!d || !d.configured) return ['none', 'Belum diatur'];
     if (d.health === 'gemini-aktif') return ['ok', 'TERVERIFIKASI'];
     if (d.health === 'server-sibuk') return ['busy', 'Server sibuk'];
+    if (d.health === 'model-pensiun') return ['bad', 'Model pensiun'];
     return ['bad', 'INVALID'];
   }
   function syncApiKeyModal() {
@@ -3062,6 +3289,13 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         if (res.d && res.d.ok && res.d.status === 'valid') {
           setModalBadge('ok', 'TERVERIFIKASI');
           showModalErr('Kunci valid — siap disimpan.', 'ok');
+          /* BH8-C-03: "Uji" valid kini membebaskan cache health server —
+             segarkan badge sidebar + teks status segera, jangan tunggu
+             polling 15 detik. */
+          loadAgentHealth();
+        } else if (res.d && res.d.status === 'model-pensiun') {
+          setModalBadge('bad', 'Model pensiun');
+          showModalErr((res.d && res.d.message) || 'Model Gemini ini sudah dipensiunkan Google.', 'bad');
         } else if (res.d && res.d.status === 'busy') {
           setModalBadge('busy', 'Server sibuk');
           showModalErr((res.d && res.d.message) || 'Server Google sibuk — coba lagi sebentar.', 'busy');

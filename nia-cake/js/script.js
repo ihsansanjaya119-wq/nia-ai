@@ -109,13 +109,21 @@
       $('danaEmpty').hidden = false;
       $('copyDanaBtn').hidden = true;
     }
+    syncSaldoPayUI();
     updateProofLink();
     applyServerLostState(); // C6: blokir tombol bayar bila server terputus
   }
   /* tautan WA bukti transfer: alamat lengkap sudah terpasang di HTML sejak
      halaman dimuat, diperbarui setiap keranjang/nama/catatan/metode berubah,
      supaya ketukan pengguna langsung membuka tautan (bukan klik buatan JS). */
+  /* BH11-E-01b: tautan WA dibekukan sesudah order sukses — jangan
+     dibangun ulang dari keranjang kosong oleh renderPay sesudah
+     clearCartAfterPayment (tautan rusak jadi Total Rp0 + janji bukti
+     transfer). Dibuka lagi saat checkout baru dimulai (checkoutBtn)
+     atau keranjang dikosongkan (clearCartBtn). */
+  var proofLinkFrozen = false;
   function updateProofLink() {
+    if (proofLinkFrozen) return;
     var name = ($('cartNama').value || '').trim();
     var notes = ($('cartNotes').value || '').trim();
     var sender = ($('paySender').value || '').trim();
@@ -178,13 +186,20 @@
     } else {
       lines.push('Ambil sendiri.');
     }
-    lines.push('Saya sudah bayar via ' + (method === 'qris' ? 'QRIS' : 'Transfer DANA') + '.');
+    lines.push('Saya sudah bayar via ' + (method === 'qris' ? 'QRIS' : method === 'dana' ? 'Transfer DANA' : method === 'saldo' ? 'Saldo Anda' : 'Saldo Anda + transfer') + '.');
+    if (method === 'saldo' || method === 'saldo_partial') {
+      var sp = saldoPayAmount();
+      var remain = Math.max(0, t.total - sp);
+      lines.push('Dibayar pakai Saldo Anda ' + fmt(sp) + (remain > 0 ? ', sisa ' + fmt(remain) + ' via transfer.' : ' (lunas dari saldo).'));
+    }
     /* C6: server terputus — tandai pesan WA supaya pemilik tahu
        pesanan ini BELUM tercatat di dashboard. */
     if (serverLost) lines.push('BELUM TERCATAT — server toko terputus saat checkout, pesanan ini belum masuk ke toko. Saya kirim bukti dan menunggu konfirmasi pemilik.');
     if (sender) lines.push('Atas nama pengirim: ' + sender + '.');
     if (wa) lines.push('Nomor WhatsApp: ' + wa + '.');
-    lines.push('Bukti transfer saya lampirkan di chat ini.');
+    if (method === 'saldo' && saldoCoversTotal()) lines.push('Tidak ada bukti transfer — dibayar penuh dari Saldo Anda.');
+    else if (method === 'saldo_partial') lines.push('Bukti transfer sisa bayar saya lampirkan di chat ini.');
+    else lines.push('Bukti transfer saya lampirkan di chat ini.');
     if (lastOrderId) lines.push('Kode pesanan: ' + lastOrderId + '.');
     if (notes) lines.push('Catatan: ' + notes);
     return lines.join('\n');
@@ -215,6 +230,25 @@
   }
 
   /* ---- state keranjang (disimpan supaya tidak hilang saat refresh) ---- */
+  /* BH8-D-07: qty keranjang HARUS ketat — hanya angka bulat ATAU
+     string numerik bulat ("2" -> 2) yang diterima; boolean, array,
+     pecahan, objek, dan string non-bulat DIBUANG (bukan dikoersi:
+     dulu true -> 1, [2] -> 2, 0.5 -> 0, 2.7 -> 2). String boleh
+     ber-spasi di ujung (" 2 ") dan bernol depan ("02"). Di luar
+     1–99: 0/negatif dibuang, >99 dijepit 99 (seperti sebelumnya). */
+  function strictCartQty(v) {
+    var n;
+    if (typeof v === 'number') {
+      if (!Number.isInteger(v)) return null;
+      n = v;
+    } else if (typeof v === 'string') {
+      var s = v.trim();
+      if (!/^\d+$/.test(s)) return null;
+      n = parseInt(s, 10);
+    } else return null;
+    if (!(n > 0)) return null;
+    return Math.min(99, n);
+  }
   var cart = {};
   try {
     var saved = window.localStorage && localStorage.getItem('nia-cart');
@@ -222,7 +256,8 @@
       var parsed = JSON.parse(saved);
       var id;
       for (id in parsed) {
-        if (isMenuId(id) && parsed[id] > 0) cart[id] = Math.min(99, Math.floor(parsed[id]));
+        var q0 = strictCartQty(parsed[id]);
+        if (isMenuId(id) && q0 !== null) cart[id] = q0;
       }
       /* C6-14 (ronde 6): self-heal — bila hasil filter berbeda dari
          mentahnya (mis. kunci beracun "constructor" dari data lama),
@@ -250,7 +285,8 @@
       var parsed = JSON.parse(raw);
       var out = {}, id;
       for (id in parsed) {
-        if (isMenuId(id) && parsed[id] > 0) out[id] = Math.min(99, Math.floor(parsed[id]));
+        var q1 = strictCartQty(parsed[id]);
+        if (isMenuId(id) && q1 !== null) out[id] = q1;
       }
       return out;
     } catch (e) { return {}; }
@@ -653,7 +689,13 @@
     var body = $('memberCardBody'), guest = $('memberCardGuest');
     if (!body || !guest) return;
     var ti = memberTierInfo(currentAccount);
-    if (!ti) { body.hidden = true; body.textContent = ''; guest.hidden = false; return; }
+    if (!ti) {
+      body.hidden = true; body.textContent = ''; guest.hidden = false;
+      var sb0 = $('saldoBox'), sg0 = $('saldoGuest');
+      if (sb0) sb0.hidden = true;
+      if (sg0) sg0.hidden = false;
+      return;
+    }
     body.innerHTML = '';
     var badge = document.createElement('span');
     badge.className = 'tier-badge tier-' + ti.tier.toLowerCase();
@@ -662,6 +704,14 @@
     body.appendChild(document.createTextNode(' Kamu ' + ti.tier + ' — ' + ti.points + ' poin · ' + tierText(ti)));
     body.hidden = false;
     guest.hidden = true;
+    /* Saldo Anda: hanya member yang masuk lewat sesi — endpoint saldo
+       menolak tanpa sesi, jadi kotak saldo ikut sesi, bukan sekadar
+       akun WA yang dikenal. */
+    var saldoBoxEl = $('saldoBox'), saldoGuestEl = $('saldoGuest');
+    var loggedIn = isMemberLoggedIn();
+    if (saldoBoxEl) saldoBoxEl.hidden = !loggedIn;
+    if (saldoGuestEl) saldoGuestEl.hidden = loggedIn;
+    if (loggedIn) loadSaldo();
   }
   /* Pil "Member" di hero (pintu masuk utama member — badge keluar dari
      header supaya logo + ikon selaras): tier + poin bila akun dikenal
@@ -705,6 +755,9 @@
        render ulang keranjang supaya estimasi diskon tier langsung
        muncul di Rincian begitu akun dikenal. */
     renderCart();
+    /* BH11-E-04: sesi hilang (logout / 401 / tab lain) — tombol
+       "Ingatkan saya kalau ready" hanya untuk member yang masuk. */
+    if (!acct) renderNotifyButtons();
   }
   function renderCartTier() { renderTierInto($('cartTier'), currentAccount); renderMemberCard(); renderMemberPill(); }
   /* ---- sesi login member (Gelombang C) ----
@@ -744,6 +797,8 @@
     var isSession = !!(currentAccount && currentAccount.viaSession && currentAccount.email);
     logged.hidden = !isSession;
     forms.hidden = isSession;
+    var aline = $('accountSaldoLine');
+    if (aline) aline.hidden = !isSession;
     if (isSession) {
       $('accountLoggedInText').textContent = 'Masuk sebagai ' + (currentAccount.name || currentAccount.email) +
         (currentAccount.email ? ' (' + currentAccount.email + ')' : '');
@@ -763,6 +818,12 @@
     saveAccount(accountFromApi(acct));
     showLoggedIn();
     prefillFromAccount();
+    /* BUG-QA2-1: loadNotifyReady() di boot batal karena sesi belum pulih
+       (isMemberLoggedIn() masih false saat itu). Muat ulang di sini —
+       satu-satunya titik yang dilalui restoreSession() maupun ketiga
+       jalur login form (login/daftar/legacy) — supaya tombol
+       "Ingatkan saya kalau ready" muncul tanpa reload. */
+    loadNotifyReady();
     return true;
   }
   function restoreSession() {
@@ -781,6 +842,394 @@
         return null;
       });
   }
+
+  /* ================= Saldo Nia + Ingatkan Kalau Ready =================
+     Kontrak API (COORDINATOR.md — jangan ubah nama/bentuk seenaknya):
+     GET /api/saldo -> {balance, history:[{id,type,amount,balanceAfter,ts,ref}]}
+     POST /api/saldo/topup {amount} -> {topupId, status:'pending'}
+     POST /api/notify-ready/subscribe|unsubscribe {menuId}
+     GET /api/notify-ready -> daftar langganan + mana yang sudah ready lagi
+     POST /api/order diperluas: body.payment {method:'saldo'|'saldo_partial',
+     idempotencyKey} — dikirim hook agen lewat window.KueNia.getSaldoPayment().
+     Total di layar hanya info — server yang menghitung tagihan. */
+  var saldoBalance = 0, saldoLoaded = false, saldoLoading = false;
+  var saldoChainValid = true; /* BH12-C-03R: rantai jurnal terverifikasi (dari GET /api/saldo) */
+  /* BH11-E-05: token yang saldonya sudah dimuat sesi ini. renderMemberCard()
+     (dipanggil tiap renderCart) memanggil loadSaldo() — tanpa penanda ini
+     saldo dimuat ulang berkali-kali per kunjungan. */
+  var saldoLoadedToken = null;
+  /* Endpoint saldo menolak tanpa sesi member — kotak saldo + opsi bayar
+     saldo ikut sesi login, bukan sekadar akun WA yang dikenal. */
+  function isMemberLoggedIn() {
+    return !!(getSessionToken() && currentAccount && currentAccount.viaSession && currentAccount.email);
+  }
+  function saldoHeaders() {
+    var t = getSessionToken();
+    return t ? { Authorization: 'Bearer ' + t } : {};
+  }
+  function saldoTypeLabel(type) {
+    var m = { topup_pending: 'Top-up menunggu persetujuan', topup_approved: 'Top-up disetujui',
+      topup_rejected: 'Top-up ditolak', payment: 'Bayar pesanan',
+      payment_refund: 'Pengembalian saldo', bonus: 'Bonus top-up', adjust: 'Penyesuaian saldo' };
+    return m[type] || String(type || 'Transaksi');
+  }
+  function renderSaldoHistory(history) {
+    var box = $('saldoHistory');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!history.length) { box.innerHTML = '<p class="order-note">Belum ada riwayat saldo.</p>'; return; }
+    history.slice(0, 20).forEach(function (h) {
+      var row = document.createElement('div');
+      row.className = 'saldo-history-item';
+      var left = document.createElement('div');
+      var t = document.createElement('b');
+      t.textContent = saldoTypeLabel(h.type);
+      var when = document.createElement('span');
+      var ts = h.ts ? new Date(h.ts) : null;
+      when.textContent = (ts && !isNaN(ts.getTime()))
+        ? ts.toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }) : '';
+      left.appendChild(t);
+      left.appendChild(document.createElement('br'));
+      left.appendChild(when);
+      var amt = document.createElement('b');
+      var a = Math.floor(Number(h.amount)) || 0;
+      amt.textContent = (a >= 0 ? '+' : '−') + fmt(Math.abs(a));
+      amt.className = a >= 0 ? 'saldo-in' : 'saldo-out';
+      row.appendChild(left);
+      row.appendChild(amt);
+      box.appendChild(row);
+    });
+  }
+  /* force=true = muat ulang paksa (top-up berhasil, sesudah bayar —
+     saldo memang berubah). Tanpa force, lewati bila saldo sesi ini
+     sudah dimuat (BH11-E-05). */
+  function loadSaldo(force) {
+    if (!isMemberLoggedIn() || typeof fetch !== 'function') return Promise.resolve(null);
+    if (saldoLoading) return Promise.resolve(null);
+    if (!force && saldoLoaded && saldoLoadedToken === getSessionToken()) return Promise.resolve(null);
+    saldoLoading = true;
+    return fetch('/api/saldo', { headers: saldoHeaders() })
+      .then(function (r) {
+        if (r.status === 401) { /* sesi habis — sembunyikan diam-diam */
+          setSessionToken(null);
+          saldoLoaded = false; saldoLoadedToken = null;
+          if (currentAccount && currentAccount.viaSession) saveAccount(null);
+          showLoggedIn();
+          renderNotifyButtons(); // BH11-E-04: sesi habis — tombol notify ikut disembunyikan
+          return null;
+        }
+        if (!r.ok) throw new Error('saldo-' + r.status);
+        return r.json();
+      })
+      .then(function (d) {
+        if (!d) return null;
+        var b = Math.floor(Number(d.balance));
+        saldoBalance = Number.isFinite(b) && b >= 0 ? b : 0;
+        /* BH12-C-03R: toko membaca chainValid — bila rantai rusak,
+           tampilkan peringatan dan tahan bayar saldo (server juga
+           menolak; ini lapis tampilan supaya member tidak memilih
+           metode yang pasti ditolak). Field hilang = dianggap utuh
+           (respons lama). */
+        saldoChainValid = d.chainValid !== false;
+        var chainWarn = $('saldoChainWarn');
+        if (chainWarn) chainWarn.hidden = saldoChainValid;
+        saldoLoaded = true;
+        saldoLoadedToken = getSessionToken();
+        var bal = $('saldoBalance');
+        if (bal) bal.textContent = fmt(saldoBalance);
+        /* Akun member juga menampilkan saldo saat masuk. */
+        var abal = $('accountSaldoBalance');
+        if (abal) abal.textContent = fmt(saldoBalance);
+        var aline = $('accountSaldoLine');
+        if (aline) aline.hidden = false;
+        renderSaldoHistory(d.history || []);
+        renderPay();
+        return d;
+      })
+      .catch(function () { return null; })
+      .then(function (v) { saldoLoading = false; return v; });
+  }
+  function topupMsg(text, ok) {
+    var m = $('topupMsg');
+    if (!m) return;
+    m.textContent = text || '';
+    m.hidden = !text;
+    m.style.color = ok ? 'var(--green-dark)' : '';
+  }
+  function updateTopupBonusHint() {
+    var hint = $('topupBonus'), input = $('topupAmount');
+    if (!hint || !input) return;
+    var v = Math.floor(Number(input.value));
+    if (v === 500000) hint.textContent = 'Top-up Rp500.000 dapat bonus +Rp15.000 — saldo jadi Rp515.000 setelah disetujui pemilik.';
+    else hint.textContent = 'Bonus top-up HANYA untuk Rp500.000: +Rp15.000 (saldo jadi Rp515.000). Di bawah Rp500.000 tidak ada bonus.';
+  }
+  /* Chip jumlah cepat + submit top-up. Validasi klien hanya UX — server
+     yang menolak amount bukan integer / di luar 10.000–500.000. */
+  document.querySelectorAll('[data-topup]').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var input = $('topupAmount');
+      if (input) input.value = btn.getAttribute('data-topup');
+      if (input) clearFlag(input);
+      updateTopupBonusHint();
+    });
+  });
+  var topupInput = $('topupAmount');
+  if (topupInput) topupInput.addEventListener('input', function () { clearFlag(topupInput); updateTopupBonusHint(); });
+  $('topupBtn').addEventListener('click', function () {
+    if (!isMemberLoggedIn()) { topupMsg('Masuk dulu sebagai member untuk top-up.'); return; }
+    var input = $('topupAmount');
+    var raw = Number(input.value);
+    if (!Number.isInteger(raw) || raw < 10000 || raw > 500000) {
+      flagEmpty(input);
+      topupMsg('Jumlah top-up harus Rp10.000 – Rp500.000.');
+      return;
+    }
+    var btn = $('topupBtn');
+    btn.disabled = true;
+    topupMsg('');
+    fetch('/api/saldo/topup', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, saldoHeaders()),
+      body: JSON.stringify({ amount: raw })
+    })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (x) {
+        btn.disabled = false;
+        if (x.status === 401) { topupMsg('Sesi member habis — silakan login lagi.'); return; }
+        if (x.status === 429) { topupMsg('Terlalu sering minta top-up — coba lagi nanti.'); return; }
+        if (x.status !== 200 && x.status !== 201) { topupMsg((x.d && x.d.error) || 'Top-up gagal — coba lagi.'); return; }
+        topupMsg('Top-up ' + fmt(raw) + ' menunggu persetujuan pemilik.'
+          + (raw === 500000 ? ' Bonus +Rp15.000 masuk setelah disetujui.' : ''), true);
+        var wrap = $('topupWaWrap');
+        if (wrap) wrap.hidden = false;
+        loadSaldo(true); // BH11-E-05: top-up berhasil — saldo memang berubah, muat ulang paksa
+      })
+      .catch(function () { btn.disabled = false; topupMsg('Top-up butuh server — coba lagi saat server kembali.'); });
+  });
+  /* BH12-D-01: tombol "Muat ulang saldo" di checkout — muat ulang paksa
+     + umpan balik singkat. */
+  var saldoRefreshBtn = $('saldoRefreshBtn');
+  if (saldoRefreshBtn) saldoRefreshBtn.addEventListener('click', function () {
+    loadSaldo(true).then(function (d) { if (d) toast('Saldo diperbarui.'); });
+  });
+  /* ---- bayar pakai saldo di checkout ----
+     Saldo membayar SETELAH diskon + ongkir (total layar hanya info).
+     'saldo' = penuh, butuh saldo >= total; 'saldo_partial' = saldo
+     habis dipakai + sisa via transfer (tetap butuh bukti sisa). */
+  function saldoPayAmount() {
+    if (payMethod !== 'saldo' && payMethod !== 'saldo_partial') return 0;
+    if (!saldoLoaded) return 0;
+    if (!saldoChainValid) return 0; /* BH12-C-03R: rantai rusak — saldo tidak boleh dipakai */
+    return Math.min(saldoBalance, totals().total);
+  }
+  function saldoCoversTotal() {
+    return payMethod === 'saldo' && saldoLoaded && saldoChainValid && totals().total > 0 && saldoBalance >= totals().total;
+  }
+  function syncSaldoPayUI() {
+    var sec = $('saldoPaySec');
+    var loggedIn = isMemberLoggedIn();
+    if (sec) sec.hidden = !loggedIn;
+    /* Metode saldo tidak sah tanpa sesi — kembalikan ke QRIS. */
+    if (!loggedIn && (payMethod === 'saldo' || payMethod === 'saldo_partial')) {
+      payMethod = 'qris';
+      document.querySelectorAll('[data-method]').forEach(function (b) {
+        b.classList.toggle('selected', b.getAttribute('data-method') === 'qris');
+      });
+    }
+    /* BH12-C-03R: rantai saldo rusak — metode saldo tidak sah;
+       kembalikan ke QRIS (pola yang sama seperti tanpa sesi). */
+    if (loggedIn && !saldoChainValid && (payMethod === 'saldo' || payMethod === 'saldo_partial')) {
+      payMethod = 'qris';
+      document.querySelectorAll('[data-method]').forEach(function (b) {
+        b.classList.toggle('selected', b.getAttribute('data-method') === 'qris');
+      });
+    }
+    var bal = $('saldoPayBalance');
+    if (bal) bal.textContent = fmt(saldoBalance);
+    var t = totals();
+    /* BH11-E-02: metode 'saldo' basi — total membesar sesudah dipilih
+       (tambah item di keranjang) sehingga saldo tak lagi menutup total.
+       Turunkan otomatis ke partial (saldo > 0) atau QRIS + perbarui
+       tombol selected. Jangan turunkan bila saldo belum termuat
+       (saldoLoaded false) — saldo masih bisa mencukupi. */
+    if (loggedIn && payMethod === 'saldo' && saldoLoaded && t.total > 0 && saldoBalance < t.total) {
+      payMethod = saldoBalance > 0 ? 'saldo_partial' : 'qris';
+      document.querySelectorAll('[data-method]').forEach(function (b) {
+        b.classList.toggle('selected', b.getAttribute('data-method') === payMethod);
+      });
+    }
+    var pay = saldoPayAmount();
+    var remain = Math.max(0, t.total - pay);
+    var saldoRow = $('breakSaldoRow'), remainRow = $('breakRemainRow');
+    if (saldoRow) saldoRow.hidden = !(pay > 0 && (payMethod === 'saldo' || payMethod === 'saldo_partial'));
+    if (saldoRow && pay > 0) $('breakSaldo').textContent = '−' + fmt(pay);
+    if (remainRow) remainRow.hidden = !(payMethod === 'saldo_partial' && remain > 0);
+    if (remainRow && remain > 0) $('breakRemain').textContent = fmt(remain);
+    var full = saldoCoversTotal();
+    var paySaldoPanel = $('paySaldo');
+    if (paySaldoPanel) paySaldoPanel.hidden = !(payMethod === 'saldo' && full);
+    var qrisPanel = $('payQris'), danaPanel = $('payDana');
+    if (qrisPanel) qrisPanel.hidden = payMethod !== 'qris';
+    if (danaPanel) danaPanel.hidden = payMethod !== 'dana';
+    var proofSec = $('proofSec');
+    if (proofSec) proofSec.hidden = full;
+    var paidBtn = $('paidBtn');
+    if (paidBtn) paidBtn.textContent = full ? 'Bayar Pakai Saldo' : 'Saya Sudah Transfer';
+    /* Tombol metode saldo: 'saldo' butuh saldo >= total, 'saldo_partial'
+       butuh saldo > 0. Nonaktif + petunjuk bila tidak memenuhi. */
+    document.querySelectorAll('#saldoPaySec [data-method="saldo"]').forEach(function (b) {
+      b.disabled = !saldoLoaded || !saldoChainValid || saldoBalance < t.total || t.total <= 0;
+    });
+    document.querySelectorAll('#saldoPaySec [data-method="saldo_partial"]').forEach(function (b) {
+      b.disabled = !saldoLoaded || !saldoChainValid || saldoBalance <= 0;
+    });
+    var hint = $('saldoPayHint');
+    if (hint) {
+      var msg = '';
+      if (loggedIn && !saldoChainValid) msg = 'Saldo sedang diverifikasi — bayar pakai saldo ditahan dulu. Coba lagi sebentar lagi.';
+      else if (loggedIn && !saldoLoaded) msg = 'Memuat saldo…';
+      else if (loggedIn && saldoBalance <= 0) msg = 'Saldo kamu masih Rp0 — top-up dulu di Saldo Anda.';
+      else if (loggedIn && full) msg = 'Pesanan ini dibayar penuh dari Saldo Anda — tanpa transfer, tanpa bukti.';
+      else if (loggedIn && payMethod === 'saldo_partial' && remain > 0) msg = 'Saldo membayar ' + fmt(pay) + ', sisa ' + fmt(remain) + ' dibayar via transfer di bawah.';
+      else if (loggedIn && saldoBalance < t.total) msg = 'Saldo kamu ' + fmt(saldoBalance) + ' — kurang ' + fmt(t.total - saldoBalance) + ' dari total. Pilih Saldo + transfer untuk sisanya.';
+      hint.textContent = msg;
+      hint.hidden = !msg;
+    }
+  }
+  /* Idempotency per percobaan bayar saldo: satu kunci unik (randomUUID)
+     dibuat saat tombol bayar ditekan, dipakai ulang untuk klik ulang /
+     reload sampai pesanan berhasil (kunci direset sesudah 201 lewat
+     resetSaldoAttemptKey di clearCartAfterPayment). Disimpan di
+     sessionStorage supaya retry sesudah reload memakai kunci yang sama. */
+  var SALDO_ATTEMPT_KEY = 'nia-saldo-attempt-key';
+  var saldoAttemptKey = null;
+  try { saldoAttemptKey = window.sessionStorage && sessionStorage.getItem(SALDO_ATTEMPT_KEY); } catch (e) { saldoAttemptKey = null; }
+  function newSaldoAttemptKey() {
+    try { if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID(); } catch (e) { /* fallback di bawah */ }
+    return 'saldo-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e9).toString(36);
+  }
+  function ensureSaldoAttemptKey() {
+    if (!saldoAttemptKey) {
+      saldoAttemptKey = newSaldoAttemptKey();
+      try { if (window.sessionStorage) sessionStorage.setItem(SALDO_ATTEMPT_KEY, saldoAttemptKey); } catch (e) {}
+    }
+    return saldoAttemptKey;
+  }
+  function resetSaldoAttemptKey() {
+    saldoAttemptKey = null;
+    try { if (window.sessionStorage) sessionStorage.removeItem(SALDO_ATTEMPT_KEY); } catch (e) {}
+  }
+  /* Dibaca hook agen (window.KueNia.getSaldoPayment) untuk body.payment
+     POST /api/order. Di luar metode saldo -> null (bukan pembayaran saldo). */
+  function getSaldoPayment() {
+    if (payMethod !== 'saldo' && payMethod !== 'saldo_partial') return null;
+    /* BH12-C-03R: jangan pernah kirim pembayaran saldo saat rantai rusak. */
+    if (!saldoChainValid) return null;
+    /* BH11-E-02: jangan pernah kirim method:'saldo' yang mustahil lolos
+       (saldo < total — server menjawab 400, pesanan tak tercatat).
+       Turunkan ke partial bila ada saldo, else null (transfer biasa). */
+    if (payMethod === 'saldo' && !saldoCoversTotal()) {
+      if (saldoLoaded && saldoBalance > 0) return { method: 'saldo_partial', idempotencyKey: ensureSaldoAttemptKey() };
+      return null;
+    }
+    return { method: payMethod, idempotencyKey: ensureSaldoAttemptKey() };
+  }
+  /* ---- Ingatkan Kalau Ready ----
+     Tombol dibuat statis di tiap kartu (hidden) dan dihidupkan di sini:
+     hanya bila member masuk + kue itu HABIS. Langganan disimpan server
+     (GET /api/notify-ready); bentuk respons ditoleransi — array string,
+     array {menuId, notifiedAt}, atau {subscriptions|menuIds|items}.
+     "Sudah ready lagi" dihitung di klien: langganan + stok > 0. */
+  var notifySubs = {}; /* menuId -> { notifiedAt } */
+  var notifyLoading = false;
+  function loadNotifyReady() {
+    if (!isMemberLoggedIn() || typeof fetch !== 'function') return Promise.resolve(null);
+    if (notifyLoading) return Promise.resolve(null);
+    notifyLoading = true;
+    return fetch('/api/notify-ready', { headers: saldoHeaders() })
+      .then(function (r) {
+        if (!r.ok) throw new Error('notify-' + r.status);
+        return r.json();
+      })
+      .then(function (d) {
+        var list = [];
+        if (Array.isArray(d)) list = d;
+        else if (d && Array.isArray(d.subscriptions)) list = d.subscriptions;
+        else if (d && Array.isArray(d.menuIds)) list = d.menuIds;
+        else if (d && Array.isArray(d.items)) list = d.items;
+        notifySubs = {};
+        list.forEach(function (it) {
+          var id = typeof it === 'string' ? it : (it && (it.menuId || it.id));
+          if (id && isMenuId(id)) notifySubs[id] = { notifiedAt: (it && it.notifiedAt) || null };
+        });
+        renderNotifyButtons();
+        var readyNames = Object.keys(notifySubs).filter(function (id) { return stockOf(id) > 0; });
+        if (readyNames.length) toast(readyNames.map(function (id) { return MENU[id].name; }).join(', ') + ' sudah ready lagi — silakan pesan.');
+        return notifySubs;
+      })
+      .catch(function () { return null; })
+      .then(function (v) { notifyLoading = false; return v; });
+  }
+  function renderNotifyButtons() {
+    Object.keys(MENU).forEach(function (id) {
+      var addBtn = document.querySelector('[data-add="' + id + '"]');
+      if (!addBtn) return;
+      var card = addBtn.closest('article.card');
+      if (!card) return;
+      var btn = card.querySelector('[data-notify="' + id + '"]');
+      if (!btn) return;
+      var out = stockOf(id) === 0;
+      var sub = notifySubs[id];
+      if (!isMemberLoggedIn()) { btn.hidden = true; return; }
+      if (sub && !out) { /* langganan + stok kembali: sudah ready lagi */
+        btn.hidden = false;
+        btn.disabled = false;
+        btn.textContent = 'Sudah ready lagi — pesan sekarang';
+        btn.classList.add('ready');
+        return;
+      }
+      btn.classList.remove('ready');
+      if (!out) { btn.hidden = true; return; }
+      btn.hidden = false;
+      btn.disabled = false;
+      btn.textContent = sub ? 'Sudah diingatkan — ketuk untuk batalkan' : 'Ingatkan saya kalau ready';
+    });
+  }
+  function toggleNotify(menuId) {
+    if (!isMenuId(menuId) || !isMemberLoggedIn()) return;
+    var sub = !!notifySubs[menuId];
+    var url = sub ? '/api/notify-ready/unsubscribe' : '/api/notify-ready/subscribe';
+    fetch(url, {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, saldoHeaders()),
+      body: JSON.stringify({ menuId: menuId })
+    })
+      .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (x) {
+        if (x.status === 401) { toast('Sesi member habis — silakan login lagi.'); return; }
+        if (x.status === 429) { toast('Terlalu sering — coba lagi nanti.'); return; }
+        if (x.status !== 200 && x.status !== 201) { toast((x.d && x.d.error) || 'Gagal menyimpan pengingat.'); return; }
+        if (sub) delete notifySubs[menuId];
+        else notifySubs[menuId] = { notifiedAt: null };
+        renderNotifyButtons();
+        toast(sub ? 'Pengingat dibatalkan.' : 'Siap — kami ingatkan saat ' + MENU[menuId].name + ' ready lagi.');
+      })
+      .catch(function () { toast('Pengingat butuh server — coba lagi nanti.'); });
+  }
+  $('menuGrid').addEventListener('click', function (e) {
+    var btn = e.target && e.target.closest ? e.target.closest('[data-notify]') : null;
+    if (!btn || btn.disabled) return;
+    var id = btn.getAttribute('data-notify');
+    if (notifySubs[id] && stockOf(id) > 0) {
+      /* "Sudah ready lagi" hanya pengakuan — sembunyikan tombolnya. */
+      btn.hidden = true;
+      var addBtn = document.querySelector('[data-add="' + id + '"]');
+      if (addBtn) addBtn.focus();
+      return;
+    }
+    toggleNotify(id);
+  });
+
   /* R3 (UI silang d): POST /api/order menjawab 401 = sesi member habis
      di tengah checkout (server tidak lagi fallback ke tamu diam-diam).
      Hapus sesi tersimpan + badge, beri tahu pelanggan, dan JANGAN kirim
@@ -799,8 +1248,10 @@
         .catch(function () { /* gagal diam-diam — token lokal tetap dihapus */ });
     }
     setSessionToken(null);
+    saldoLoaded = false; saldoLoadedToken = null; // BH11-E-05: sesi baru nanti memuat saldo segar
     saveAccount(null);
     showLoggedIn();
+    renderNotifyButtons(); // BH11-E-04: sembunyikan tombol notify sesudah logout
     toast('Kamu sudah keluar');
   }
   function authMsg(text, ok) {
@@ -1450,6 +1901,7 @@
     var allOut = allStockOut();
     $('checkoutBtn').disabled = allOut || shopClosed;
     $('stockOutNotice').hidden = !allOut;
+    renderNotifyButtons();
     renderCart();
   }
 
@@ -1838,20 +2290,33 @@
       })
       .catch(function () { applyShopSettings(null); renderShipProgress(); return null; });
   }
-  /* ---- toko buka/tutup dari server (pengaturan toko) ----
-     Tanpa server / fetch gagal / open bukan false: toko dianggap BUKA
-     (jangan kunci toko statis). Dengan server dan open=false: spanduk
-     tutup tampil (teks dari openMessage server) dan semua tombol pesan
-     nonaktif. Status hanya dibaca saat halaman dimuat. */
+  /* ---- toko buka/tutup dari server (pengaturan toko + jadwal) ----
+     Tanpa server / fetch gagal / efektif bukan false: toko dianggap
+     BUKA (jangan kunci toko statis). Status efektif dari server
+     (effectiveOpen/effectiveMessage, dari jadwal buka/tutup otomatis);
+     fallback ke field manual open/openMessage untuk server lama.
+     Saat tutup: spanduk tutup tampil (teks pesan efektif) dan semua
+     tombol pesan nonaktif. Status hanya dibaca saat halaman dimuat. */
   var shopClosed = false;
-  var shopClosedMessage = 'Tutup, buka lagi jam 08:00';
+  var shopClosedMessage = 'Tutup, buka lagi jam 07:00';
   function applyShopSettings(d) {
-    shopClosed = !!(d && d.open === false);
+    var effOpen = (d && typeof d.effectiveOpen === 'boolean') ? d.effectiveOpen : (d ? d.open : undefined);
+    shopClosed = !!(d && effOpen === false);
+    var effMsg = (d && typeof d.effectiveMessage === 'string') ? d.effectiveMessage.trim() : '';
+    var manualMsg = (d && typeof d.openMessage === 'string') ? d.openMessage.trim() : '';
     if (shopClosed) {
-      var m = d && typeof d.openMessage === 'string' ? d.openMessage.trim() : '';
-      shopClosedMessage = m || 'Tutup, buka lagi jam 08:00';
+      shopClosedMessage = effMsg || manualMsg || 'Tutup, buka lagi jam 07:00';
     }
     applyShopClosed();
+    /* Status buka kecil di hero: pesan dari endpoint bila ada
+       (buka: 'Buka · tutup 20:00'; tutup: pesan dinamis). Tanpa pesan
+       dari server, baris status disembunyikan. */
+    var st = $('shopOpenStatus');
+    if (st) {
+      var statusMsg = effMsg || (shopClosed ? shopClosedMessage : '');
+      st.textContent = statusMsg;
+      st.hidden = !statusMsg;
+    }
   }
   function applyShopClosed() {
     var banner = $('closedBanner');
@@ -2665,6 +3130,17 @@
       });
       $('payQris').hidden = payMethod !== 'qris';
       $('payDana').hidden = payMethod !== 'dana';
+    } else if ((draft.metode === 'saldo' || draft.metode === 'saldo_partial') && isMemberLoggedIn()) {
+      /* BH11-E-06: pulihkan metode saldo bila sesi masih login. Saldo
+         yang tidak lagi memenuhi syarat diturunkan syncSaldoPayUI()
+         (ke partial/qris) begitu saldo termuat lewat loadSaldo. */
+      payMethod = draft.metode;
+      document.querySelectorAll('[data-method]').forEach(function (b) {
+        b.classList.toggle('selected', b.getAttribute('data-method') === payMethod);
+      });
+      $('payQris').hidden = payMethod !== 'qris';
+      $('payDana').hidden = payMethod !== 'dana';
+      syncSaldoPayUI();
     }
     if (draft.caraTerima === 'antar' || draft.caraTerima === 'ambil') {
       deliveryChoice.method = draft.caraTerima;
@@ -2744,6 +3220,7 @@
     if (shopClosed) return;
     if (cartCount(cart) === 0) return;
     if (!requireName($('cartNama'))) return;
+    proofLinkFrozen = false; // BH11-E-01b: checkout baru — tautan WA boleh dibangun ulang
     Promise.all([fetchStock(), fetchPromos()]).then(function () {
       if (allStockOut()) {
         toast('Stok habis, tunggu restok ya');
@@ -2758,6 +3235,8 @@
   });
   $('clearCartBtn').addEventListener('click', function () {
     cart = {}; save(); renderCart();
+    proofLinkFrozen = false; // BH11-E-01b: keranjang dikosongkan — tautan WA boleh dibangun ulang
+    proofSaldoFull = false; // BH11-E-01a: pesanan baru — bukan lagi bayar penuh saldo lama
     clearCheckoutDraft(); // C5: keranjang dikosongkan — draf ikut dihapus
     resetPaidButton(); // K5: pesanan baru mulai dengan tombol bayar aktif
     proofInput.value = '';
@@ -2794,13 +3273,18 @@
   });
   document.querySelectorAll('[data-method]').forEach(function (btn) {
     btn.addEventListener('click', function () {
-      payMethod = btn.getAttribute('data-method');
+      if (btn.disabled) return;
+      /* BH12-C-03R: tolak pilih metode saldo saat rantai rusak. */
+      var m = btn.getAttribute('data-method');
+      if ((m === 'saldo' || m === 'saldo_partial') && !saldoChainValid) {
+        toast('Saldo sedang diverifikasi — bayar pakai saldo ditahan dulu.');
+        return;
+      }
+      payMethod = m;
       document.querySelectorAll('[data-method]').forEach(function (b) {
         b.classList.toggle('selected', b === btn);
       });
-      $('payQris').hidden = payMethod !== 'qris';
-      $('payDana').hidden = payMethod !== 'dana';
-      updateProofLink();
+      renderPay();
     });
   });
   $('copyDanaBtn').addEventListener('click', function () {
@@ -2820,6 +3304,12 @@
      mengirim pesanan kedua. Tombol diaktifkan lagi hanya lewat
      resetPaidButton (pengiriman gagal — boleh coba ulang) atau
      clearCartAfterPayment / Kosongkan Keranjang (pesanan baru). */
+  /* BH11-E-01a: bayar penuh saldo tidak punya bukti transfer — tandai
+     di sini (saat masuk tampilan bukti) supaya handler proofBtn bisa
+     memberi pengecualian. Di-reset tiap percobaan bayar baru di bawah
+     dan saat keranjang dikosongkan; sesudah order sukses nilainya
+     bertahan selama pelanggan di tampilan bukti. */
+  var proofSaldoFull = false;
   $('paidBtn').addEventListener('click', function () {
     /* C6: server terputus — jangan biarkan pelanggan lanjut transfer
        dengan harga yang tidak bisa dicatat. (Tombol juga disabled,
@@ -2831,9 +3321,16 @@
        (save()) atau sesudah pesanan berhasil (setOrderId). */
     if (!requireSender($('paySender'))) return;
     if (!requireWa($('payWa'))) return;
-    if (!requireProof()) return;
+    /* Saldo penuh: tidak ada transfer, tidak ada bukti — lewati
+       requireProof. Saldo + transfer tetap butuh bukti sisa transfer. */
+    var saldoFullPay = payMethod === 'saldo' && saldoCoversTotal();
+    proofSaldoFull = saldoFullPay;
+    if (!saldoFullPay && !requireProof()) return;
+    if (payMethod === 'saldo' || payMethod === 'saldo_partial') ensureSaldoAttemptKey();
     $('paidBtn').disabled = true;
     if (proofDone) proofDone.hidden = !proofDataUrl;
+    var saldoNote = $('saldoProofNote');
+    if (saldoNote) saldoNote.hidden = !saldoFullPay;
     showView('proof');
   });
   function resetPaidButton() {
@@ -2853,13 +3350,19 @@
     // tautan WA dari keranjang; karena keranjang baru saja dikosongkan,
     // tautan itu akan jadi kosong. Simpan & pulihkan tautan yang sudah
     // jadi (berisi item + kode pesanan) supaya tombol WA tetap benar.
+    // BH11-E-01b: bekukan juga tautannya — loadSaldo() di akhir fungsi
+    // ini memicu renderPay -> updateProofLink yang membangun ulang
+    // tautan dari keranjang kosong (Total Rp0) sesudah pemulihan ini.
     var proofHref = null;
     var pb = $('proofBtn');
     if (pb) proofHref = pb.href;
+    proofLinkFrozen = true;
     cart = {}; save(); renderCart();
     clearCheckoutDraft(); // C5: pesanan tercatat — draf selesai
     if (pb && proofHref) pb.href = proofHref;
     resetPaidButton();
+    resetSaldoAttemptKey();
+    loadSaldo(true); // BH11-E-05: sesudah bayar saldo berkurang — muat ulang paksa
   }
   /* tombol WA bukti: pengirim/WA/foto harus lengkap — kalau ada yang
      kurang, kembali ke langkah bayar supaya kolomnya terlihat
@@ -2878,7 +3381,7 @@
       showView('pay');
       return;
     }
-    if (!proofDataUrl) {
+    if (!proofDataUrl && !proofSaldoFull) {
       e.preventDefault();
       showView('pay');
       flagEmpty(proofInput);
@@ -2986,6 +3489,18 @@
   document.querySelectorAll('#navLinks a').forEach(function (a) {
     a.addEventListener('click', function () { navCheck.checked = false; });
   });
+  /* Halaman khusus Saldo Anda — tetap 1 web: hash #saldo menampilkan
+     halaman saldo saja; hash lain menampilkan toko. Tombol kembali
+     menghapus hash (tetap di web yang sama). */
+  function syncSaldoPage() {
+    var on = (location.hash || '') === '#saldo';
+    document.body.classList.toggle('saldo-page', on);
+    if (on) window.scrollTo(0, 0);
+  }
+  window.addEventListener('hashchange', syncSaldoPage);
+  syncSaldoPage();
+  var saldoBackBtn = $('saldoBackBtn');
+  if (saldoBackBtn) saldoBackBtn.addEventListener('click', function () { location.hash = ''; syncSaldoPage(); });
 
   /* form Pesan Cepat -> WhatsApp: tombolnya tautan biasa, alamat lengkap
      sudah terpasang di HTML sejak halaman dimuat dan diperbarui setiap
@@ -3027,7 +3542,11 @@
     var qid = (fKueSel && fKueSel.options && fKueSel.selectedIndex >= 0)
       ? fKueSel.options[fKueSel.selectedIndex].getAttribute('data-id') : null;
     var qs = qid ? stockOf(qid) : null;
-    if (qs != null) jumlah = Math.min(jumlah, qs);
+    /* BH11-F-01: lantai 1 sesudah clamp stok — bila stok 0, jumlah
+       tidak boleh jadi 0 (pesan WA "x0"). Pesan tetap x1; pemilik
+       menolak/menginformasikan habis. Dipilih lantai 1 (risiko
+       terkecil) daripada mengeluarkan opsi kue habis dari #fKue. */
+    if (qs != null) jumlah = Math.max(1, Math.min(jumlah, qs));
     var catatan = ($('fCatatan').value || '').trim();
     var msg = 'Halo Kedai Kue Nia! Saya ' + nama + '. Saya mau pesan: ' + kue + ' x' + jumlah + '.'
       + (catatan ? ' Catatan: ' + catatan : '');
@@ -3291,6 +3810,13 @@
   probeSubscriptions();
   showLoggedIn();
   restoreSession();
+  /* BH11-E-05: JANGAN panggil loadSaldo()/loadNotifyReady() di boot —
+     restoreSession() -> applySessionLogin() sudah memuat keduanya
+     (loadSaldo via renderMemberCard, loadNotifyReady langsung); panggilan
+     boot ganda membuat GET /api/saldo + /api/notify-ready terpanggil 2x
+     saat /api/account/me lambat (guard loading hanya menahan yang
+     bersamaan, bukan berurutan). Tamu tetap 0x — keduanya guard
+     isMemberLoggedIn(). */
   updateCutoff();
   setInterval(updateCutoff, 60000);
   setTimeout(fetchOrderToasts, 4000);
@@ -3950,7 +4476,7 @@
     chatGreeted = true;
     var hist = $('chatHistory');
     if (hist && !hist.children.length) {
-      addChatMsg('Halo! Saya Nia, ada yang bisa dibantu? Tanya harga, ongkir, atau stok kue 😊', 'bot');
+      addChatMsg('Halo! Saya Nia, ada yang bisa dibantu? Tanya harga, ongkir, atau stok kue.', 'bot');
     }
   }
   function fitChatPanel() {
@@ -4005,6 +4531,11 @@
     getProof: function () { return proofDataUrl; }, setProof: setProof,
     getOrderId: function () { return lastOrderId; }, setOrderId: setOrderId,
     getPayMethod: function () { return payMethod; },
+    getSaldoBalance: function () { return saldoBalance; },
+    refreshSaldo: loadSaldo,
+    getSaldoPayment: getSaldoPayment,
+    refreshNotifyReady: loadNotifyReady,
+    renderNotifyButtons: renderNotifyButtons,
     resetPaidButton: resetPaidButton, clearCartAfterPayment: clearCartAfterPayment,
     retryOrder: retryOrder,
     trackOrder: trackOrder, statusLabel: statusLabel,
@@ -4020,6 +4551,7 @@
     getFreeShipThreshold: function () { return freeShipThreshold; },
     refreshShopSettings: fetchShopSettings, renderShipProgress: renderShipProgress,
     getShopClosed: function () { return shopClosed; },
+    applyShopSettings: applyShopSettings,
     applyShopClosed: applyShopClosed,
     refreshCakePhotos: fetchCakePhotos, applyCakePhotos: applyCakePhotos,
     getCakePhotos: function () { return cakePhotoMap; },

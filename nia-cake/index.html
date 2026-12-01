@@ -75,6 +75,7 @@
         <li><a href="#top">Home</a></li>
         <li><a href="#tentang">Tentang Kami</a></li>
         <li><a href="#menu">Menu</a></li>
+        <li><a href="#saldo">Saldo Anda</a></li>
         <li><a href="#kontak">Kontak</a></li>
       </ul>
     </nav>
@@ -94,23 +95,27 @@
     <div class="wrap hero-text">
       <h1>Jajanan Tradisional <em>Fresh</em>, Dibuat Setiap Hari</h1>
       <p>Dari klepon sampai dadar gulung — dibuat rumahan, manisnya pas, harga mulai Rp4.000.</p>
+      <!-- Tombol hero rapih 2x2: baris 1 Lihat Menu + Pesan Cepat,
+           baris 2 Gabung Member + Top-Up Saldo (gabung dulu, baru top-up).
+           Pil member: teks berubah saat login jadi tier + poin. -->
       <div class="hero-btns">
         <a class="btn btn-caramel" href="#menu">Lihat Menu</a>
         <a class="btn btn-outline" href="#pesan">Pesan Cepat</a>
+        <a class="hero-member hero-member-guest" id="heroMemberPill" href="#memberCard">
+          <svg class="hero-member-medal" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M10 9l1.2 1.2L14 7.5"/><path d="M8.6 13.4 7 21l5-2.6L17 21l-1.6-7.6"/></svg>
+          <span id="heroMemberPillText">Gabung Member</span>
+        </a>
+        <a class="btn btn-outline" href="#saldo">Top-Up Saldo</a>
       </div>
-      <!-- pil "Member" di hero (pintu masuk utama member — badge keluar dari
-           header supaya logo + ikon selaras): tamu = "Gabung Member",
-           login = tier + poin; ketuk -> kartu member -->
-      <a class="hero-member hero-member-guest" id="heroMemberPill" href="#memberCard">
-        <svg class="hero-member-medal" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M10 9l1.2 1.2L14 7.5"/><path d="M8.6 13.4 7 21l5-2.6L17 21l-1.6-7.6"/></svg>
-        <span id="heroMemberPillText">Gabung Member</span>
-      </a>
+      <!-- Status buka/tutup (jadwal otomatis): baris kecil DI BAWAH
+           .hero-btns — JANGAN pindah ke dalam .hero-btns (grid 2x2). -->
+      <p class="shop-open-status" id="shopOpenStatus" hidden></p>
     </div>
   </div>
 
   <div class="stats reveal">
     <div class="wrap">
-      <div><b>20+</b><span>Jenis Kue</span></div>
+      <div><b>6</b><span>Jenis Kue</span></div>
       <div><b>300+</b><span>Pelanggan Puas</span></div>
       <div><b>4.8 ★</b><span>Rating Pelanggan</span></div>
     </div>
@@ -139,6 +144,49 @@
     </div>
   </div>
 
+  <!-- Saldo Anda: HALAMAN KHUSUS top-up dalam 1 web (tampil hanya saat hash #saldo).
+       Isinya ikut status login member. -->
+  <section id="saldo">
+    <div class="wrap">
+      <button class="link-back" id="saldoBackBtn" type="button">← Kembali ke Toko</button>
+      <div class="sec-head">
+        <h2>Saldo Anda</h2>
+        <p>Top-up sekali, beli kue langsung pakai saldo — tanpa QRIS, tanpa kirim bukti.</p>
+      </div>
+      <div class="order-box" id="saldoBox" hidden>
+        <p class="saldo-balance">Saldo Anda: <b id="saldoBalance">Rp0</b></p>
+        <p class="order-note saldo-chain-warn" id="saldoChainWarn" hidden>Saldo sedang diverifikasi — bayar pakai saldo ditahan dulu. Coba lagi sebentar lagi.</p>
+        <p class="order-note saldo-note">Saldo dipakai bayar pesanan di checkout — tanpa transfer, tanpa bukti.</p>
+        <div class="saldo-topup">
+          <p class="dsec-title">Top-Up Saldo</p>
+          <div class="field">
+            <label for="topupAmount">Jumlah top-up (Rp10.000 – Rp500.000)</label>
+            <input id="topupAmount" type="number" min="10000" max="500000" step="1000" inputmode="numeric" placeholder="Contoh: 50000">
+            <span class="field-error-msg">Jumlah top-up harus Rp10.000 – Rp500.000</span>
+          </div>
+          <div class="topup-chips" role="group" aria-label="Jumlah top-up cepat">
+            <button class="chip" type="button" data-topup="10000">Rp10rb</button>
+            <button class="chip" type="button" data-topup="50000">Rp50rb</button>
+            <button class="chip" type="button" data-topup="100000">Rp100rb</button>
+            <button class="chip" type="button" data-topup="500000">Rp500rb</button>
+          </div>
+          <p class="topup-bonus" id="topupBonus">Bonus top-up HANYA untuk Rp500.000: +Rp15.000 (saldo jadi Rp515.000). Di bawah Rp500.000 tidak ada bonus.</p>
+          <button class="btn btn-caramel btn-block" id="topupBtn" type="button">Minta Top-Up</button>
+          <p class="track-msg" id="topupMsg" hidden></p>
+          <p class="order-note" id="topupWaWrap" hidden>Top-up menunggu persetujuan pemilik. Kirim bukti transfer ke WhatsApp toko: <a id="topupWaLink" href="https://wa.me/6285758981324" target="_blank" rel="noopener">Kirim bukti via WhatsApp</a></p>
+        </div>
+        <div class="saldo-history">
+          <p class="dsec-title">Riwayat Saldo</p>
+          <div id="saldoHistory"><p class="order-note">Memuat riwayat…</p></div>
+        </div>
+      </div>
+      <div class="order-box" id="saldoGuest">
+        <p class="order-note">Masuk sebagai member untuk melihat saldo dan top-up.</p>
+        <a class="btn btn-caramel btn-block" href="#accountBox">Masuk / Daftar Member</a>
+      </div>
+    </div>
+  </section>
+
   <section id="menu">
     <div class="wrap">
       <div class="sec-head reveal">
@@ -161,8 +209,9 @@
             <div class="card-foot"><span class="price">Rp5.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="risol">+ Keranjang</button>
-              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Risol%20Sayur%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Risol%20Sayur%20%28isi%204%29%20-%20Rp5.000." target="_blank" rel="noopener">Pesan</a>
               <button class="btn btn-share" type="button" data-share="risol" aria-label="Bagikan Risol Sayur"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
+              <button class="btn btn-outline notify-btn" type="button" data-notify="risol" hidden>Ingatkan saya kalau ready</button>
             </div>
           </div>
         </article>
@@ -174,8 +223,9 @@
             <div class="card-foot"><span class="price">Rp10.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="onde">+ Keranjang</button>
-              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Onde-onde%20Wijen%20%28isi%205%29%20-%20Rp10.000.">Pesan</a>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Onde-onde%20Wijen%20%28isi%205%29%20-%20Rp10.000." target="_blank" rel="noopener">Pesan</a>
               <button class="btn btn-share" type="button" data-share="onde" aria-label="Bagikan Onde-onde Wijen"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
+              <button class="btn btn-outline notify-btn" type="button" data-notify="onde" hidden>Ingatkan saya kalau ready</button>
             </div>
           </div>
         </article>
@@ -187,8 +237,9 @@
             <div class="card-foot"><span class="price">Rp5.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="nona">+ Keranjang</button>
-              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Nona%20Manis%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Nona%20Manis%20%28isi%204%29%20-%20Rp5.000." target="_blank" rel="noopener">Pesan</a>
               <button class="btn btn-share" type="button" data-share="nona" aria-label="Bagikan Nona Manis"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
+              <button class="btn btn-outline notify-btn" type="button" data-notify="nona" hidden>Ingatkan saya kalau ready</button>
             </div>
           </div>
         </article>
@@ -200,8 +251,9 @@
             <div class="card-foot"><span class="price">Rp5.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="klepon">+ Keranjang</button>
-              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Klepon%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Klepon%20%28isi%204%29%20-%20Rp5.000." target="_blank" rel="noopener">Pesan</a>
               <button class="btn btn-share" type="button" data-share="klepon" aria-label="Bagikan Klepon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
+              <button class="btn btn-outline notify-btn" type="button" data-notify="klepon" hidden>Ingatkan saya kalau ready</button>
             </div>
           </div>
         </article>
@@ -213,8 +265,9 @@
             <div class="card-foot"><span class="price">Rp4.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="lapis">+ Keranjang</button>
-              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Kue%20Lapis%20%28isi%204%29%20-%20Rp4.000.">Pesan</a>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Kue%20Lapis%20%28isi%204%29%20-%20Rp4.000." target="_blank" rel="noopener">Pesan</a>
               <button class="btn btn-share" type="button" data-share="lapis" aria-label="Bagikan Kue Lapis"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
+              <button class="btn btn-outline notify-btn" type="button" data-notify="lapis" hidden>Ingatkan saya kalau ready</button>
             </div>
           </div>
         </article>
@@ -226,14 +279,17 @@
             <div class="card-foot"><span class="price">Rp5.000</span></div>
             <div class="card-actions">
               <button class="btn btn-add" type="button" data-add="dadar">+ Keranjang</button>
-              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Dadar%20Gulung%20%28isi%204%29%20-%20Rp5.000.">Pesan</a>
+              <a class="btn btn-green" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20mau%20pesan%3A%20Dadar%20Gulung%20%28isi%204%29%20-%20Rp5.000." target="_blank" rel="noopener">Pesan</a>
               <button class="btn btn-share" type="button" data-share="dadar" aria-label="Bagikan Dadar Gulung"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg> Bagikan</button>
+              <button class="btn btn-outline notify-btn" type="button" data-notify="dadar" hidden>Ingatkan saya kalau ready</button>
             </div>
           </div>
         </article>
       </div>
     </div>
   </section>
+
+
 
   <section id="ulasan">
     <div class="wrap">
@@ -287,13 +343,13 @@
         </div>
         <div class="field">
           <label for="fJumlah">Jumlah (box)</label>
-          <input id="fJumlah" type="number" min="1" max="100" value="1">
+          <input id="fJumlah" type="number" min="1" max="100" placeholder="Contoh: 1">
         </div>
         <div class="field">
           <label for="fCatatan">Catatan (boleh kosong)</label>
           <input id="fCatatan" type="text" placeholder="Contoh: antar jam 10 pagi">
         </div>
-        <a id="orderWaBtn" class="btn btn-green btn-block" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20Pelanggan.%20Saya%20mau%20pesan%3A%20Risol%20Sayur%20(isi%204)%20-%20Rp5.000%20x1.">Kirim Pesanan via WhatsApp</a>
+        <a id="orderWaBtn" class="btn btn-green btn-block" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20Pelanggan.%20Saya%20mau%20pesan%3A%20Risol%20Sayur%20(isi%204)%20-%20Rp5.000%20x1." target="_blank" rel="noopener">Kirim Pesanan via WhatsApp</a>
         <p class="order-note">Atau chat langsung: 0857-5898-1324</p>
       </form>
     </div>
@@ -426,6 +482,7 @@
         <div id="accountLoggedIn" hidden>
           <p class="account-loggedin" id="accountLoggedInText"></p>
           <p class="account-tier" id="accountLoggedInTier" hidden></p>
+          <p class="saldo-balance" id="accountSaldoLine" hidden>Saldo Anda: <b id="accountSaldoBalance">Rp0</b> · <a href="#saldo">Top-Up</a></p>
           <button class="btn btn-outline btn-block" id="logoutBtn" type="button">Keluar</button>
         </div>
         <div id="accountForms">
@@ -644,6 +701,8 @@
           <div class="break-row" id="breakVoucherRow" hidden><span>Diskon voucher <span id="breakVoucherCode"></span></span><b id="breakVoucher">−Rp0</b></div>
           <div class="break-row" id="breakTierRow" hidden><span>Diskon member <span id="breakTierRowName"></span></span><b id="breakTier">−Rp0</b></div>
           <div class="break-row" id="breakFeeRow" hidden><span>Ongkir <span id="breakFeeZone"></span></span><b id="breakFee">Rp0</b></div>
+          <div class="break-row" id="breakSaldoRow" hidden><span>Bayar pakai Saldo Anda</span><b id="breakSaldo">−Rp0</b></div>
+          <div class="break-row" id="breakRemainRow" hidden><span>Sisa bayar via transfer</span><b id="breakRemain">Rp0</b></div>
         </div>
       </div>
       <div class="dsec">
@@ -687,6 +746,20 @@
           <p class="dana-empty" id="danaEmpty">Nomor DANA belum diisi.<br>Kirim nomor DANA ke pemilik toko untuk dipasang di sini.</p>
           <button class="btn btn-outline btn-block" id="copyDanaBtn" type="button" hidden>Salin Nomor DANA</button>
         </div>
+        <div id="paySaldo" class="pay-panel" hidden>
+          <p>Pesanan ini dibayar penuh dari Saldo Anda — tidak perlu transfer dan tidak perlu upload bukti.</p>
+        </div>
+      </div>
+      <!-- Saldo Nia di checkout: hanya tampil bila masuk sebagai member.
+           Total di layar hanya info — server yang menghitung tagihan. -->
+      <div class="dsec" id="saldoPaySec" hidden>
+        <p class="dsec-title">Saldo Anda</p>
+        <p class="saldo-pay-info">Saldo kamu: <b id="saldoPayBalance">Rp0</b> · <button class="link-back" id="saldoRefreshBtn" type="button">Muat ulang saldo</button></p>
+        <div class="method-row">
+          <button class="method-btn" type="button" data-method="saldo">Bayar penuh pakai saldo</button>
+          <button class="method-btn" type="button" data-method="saldo_partial">Saldo + transfer</button>
+        </div>
+        <p class="order-note" id="saldoPayHint" hidden></p>
       </div>
       <div class="dsec">
         <p class="dsec-title">Data Konfirmasi</p>
@@ -701,7 +774,7 @@
           <span class="field-error-msg">Nomor WhatsApp tidak valid</span>
         </div>
       </div>
-      <div class="dsec">
+      <div class="dsec" id="proofSec">
         <p class="dsec-title">Bukti Transfer</p>
         <div class="field" id="proofField">
           <label for="proofInput">Foto bukti transfer (wajib)</label>
@@ -731,6 +804,7 @@
       <button class="link-back" id="backToPayBtn" type="button">← Kembali</button>
       <h3>Kirim Bukti Transfer</h3>
       <p class="order-code" id="orderCodeLine" hidden>Kode pesanan kamu: <b id="orderCodeText"></b><br><span>Simpan kode ini untuk melacak pesananmu di bagian Lacak Pesanan.</span></p>
+      <p class="order-note" id="saldoProofNote" hidden>Pesanan ini dibayar penuh dari Saldo Anda — tidak perlu kirim bukti transfer. Tekan tombol WhatsApp di bawah sebagai konfirmasi pesanan.</p>
       <div class="proof-preview" id="proofPreviewDone" hidden>
         <img id="proofPreviewDoneImg" alt="Foto bukti transfer yang diunggah">
         <p class="proof-preview-ok">Foto bukti transfer sudah diunggah.</p>
@@ -740,7 +814,7 @@
         <li>Tekan tombol di bawah untuk membuka WhatsApp.</li>
         <li>Lampirkan foto yang sama di chat WhatsApp itu — tautan WhatsApp tidak bisa melampirkan foto otomatis.</li>
       </ol>
-      <a class="btn btn-green btn-block" id="proofBtn" href="https://wa.me/6285758981324">Kirim Bukti via WhatsApp</a>
+      <a class="btn btn-green btn-block" id="proofBtn" href="https://wa.me/6285758981324" target="_blank" rel="noopener">Kirim Bukti via WhatsApp</a>
       <button class="btn btn-block" id="retryOrderBtnProof" type="button" hidden>Coba lagi</button>
       <p class="pay-note">Pesanan + cara bayar sudah tertulis otomatis di pesan WhatsApp, tinggal lampirkan screenshot buktinya.</p>
     </div>
