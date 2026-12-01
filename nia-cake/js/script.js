@@ -70,6 +70,13 @@
      Foto QRIS dipasang di panel QRIS pada index.html (images/qris.jpg). */
   var DANA_NUMBER = '085788525365';
   var payMethod = 'qris';
+  /* BH18-B08-V3: pilihan metode bayar yang diklik pengguna secara manual.
+     QRIS adalah nilai default payMethod, jadi tanpa penanda ini klik QRIS
+     manual tidak bisa dibedakan dari "belum memilih" — restore saldo-only
+     akan menimpanya kembali ke saldo. Flag ini HANYA disetel oleh klik
+     tombol [data-method]; perubahan programatik (restore draf, syncSaldo,
+     kosongkan keranjang) TIDAK menyetelnya. */
+  var payMethodManual = false;
 
   function showView(v) {
     $('cartView').hidden = v !== 'cart';
@@ -186,11 +193,9 @@
     } else {
       lines.push('Ambil sendiri.');
     }
-    lines.push('Saya sudah bayar via ' + (method === 'qris' ? 'QRIS' : method === 'dana' ? 'Transfer DANA' : method === 'saldo' ? 'Saldo Anda' : 'Saldo Anda + transfer') + '.');
-    if (method === 'saldo' || method === 'saldo_partial') {
-      var sp = saldoPayAmount();
-      var remain = Math.max(0, t.total - sp);
-      lines.push('Dibayar pakai Saldo Anda ' + fmt(sp) + (remain > 0 ? ', sisa ' + fmt(remain) + ' via transfer.' : ' (lunas dari saldo).'));
+    lines.push('Saya sudah bayar via ' + (method === 'qris' ? 'QRIS' : method === 'dana' ? 'Transfer DANA' : 'Saldo Anda') + '.');
+    if (method === 'saldo') {
+      lines.push('Dibayar pakai Saldo Anda ' + fmt(saldoPayAmount()) + ' (lunas dari saldo).');
     }
     /* C6: server terputus — tandai pesan WA supaya pemilik tahu
        pesanan ini BELUM tercatat di dashboard. */
@@ -198,7 +203,6 @@
     if (sender) lines.push('Atas nama pengirim: ' + sender + '.');
     if (wa) lines.push('Nomor WhatsApp: ' + wa + '.');
     if (method === 'saldo' && saldoCoversTotal()) lines.push('Tidak ada bukti transfer — dibayar penuh dari Saldo Anda.');
-    else if (method === 'saldo_partial') lines.push('Bukti transfer sisa bayar saya lampirkan di chat ini.');
     else lines.push('Bukti transfer saya lampirkan di chat ini.');
     if (lastOrderId) lines.push('Kode pesanan: ' + lastOrderId + '.');
     if (notes) lines.push('Catatan: ' + notes);
@@ -824,21 +828,70 @@
        jalur login form (login/daftar/legacy) — supaya tombol
        "Ingatkan saya kalau ready" muncul tanpa reload. */
     loadNotifyReady();
+    /* BH17-B-08: sesi pulih belakangan (tanpa nia-account tercache) —
+       draf checkout metode saldo yang ditunda saat boot kini
+       dipulihkan di sini (restoreCheckoutDraft mode saldo-only). */
+    if (checkoutDraftSaldoPending) restoreCheckoutDraft(true);
     return true;
   }
+  /* BH18-B08-V1: batas waktu 10 dtk untuk /api/account/me (AbortController
+     + Promise.race — race dibutuhkan karena fetch yang digantung jaringan
+     setengah-mati bisa tidak pernah menolak meski sudah di-abort).
+     Bila gantung, sesi lanjut dengan fallback aman: draf tidak lagi
+     tertahan (checkoutDraftReady=true) sehingga perubahan checkout
+     tersimpan lagi dan checkout tetap bisa dipakai. Timeout BUKAN bukti
+     sesi tidak sah (server hanya lambat) — token + akun tercache TIDAK
+     dihapus, tidak seperti jalur 401/jaringan-putus di bawah. */
+  var ME_TIMEOUT_MS = 10000;
   function restoreSession() {
     var t = getSessionToken();
     if (!t || typeof fetch !== 'function') { showLoggedIn(); return Promise.resolve(null); }
-    return fetch('/api/account/me', { headers: { Authorization: 'Bearer ' + t } })
+    var controller = null;
+    var fetchOpts = { headers: { Authorization: 'Bearer ' + t } };
+    if (typeof AbortController !== 'undefined') {
+      try { controller = new AbortController(); fetchOpts.signal = controller.signal; } catch (e) { controller = null; }
+    }
+    var timedOut = false;
+    var timer = null;
+    var timeoutPromise = new Promise(function (resolve, reject) {
+      timer = setTimeout(function () {
+        timedOut = true;
+        if (controller) { try { controller.abort(); } catch (e) {} }
+        reject(new Error('me-timeout'));
+      }, ME_TIMEOUT_MS);
+    });
+    var mePromise = fetch('/api/account/me', fetchOpts)
       .then(function (r) { if (!r.ok) throw new Error('me-' + r.status); return r.json(); })
       .then(function (d) {
         if (!applySessionLogin(d)) throw new Error('me-no-account');
         return currentAccount;
-      })
-      .catch(function () {
-        setSessionToken(null);
-        if (currentAccount && currentAccount.viaSession) saveAccount(null);
+      });
+    return Promise.race([mePromise, timeoutPromise])
+      .then(function (v) { if (timer) clearTimeout(timer); return v; })
+      .catch(function (err) {
+        if (timer) clearTimeout(timer);
+        if (controller) { try { controller.abort(); } catch (e) {} }
+        if (!timedOut) {
+          /* Sesi definitif gagal (401/kadaluarsa/server/jaringan putus)
+             — token dihapus seperti sebelumnya, dan draf saldo yang
+             ditunda tidak akan pernah pulih (finalisasi BH17-B-08). */
+          setSessionToken(null);
+          if (currentAccount && currentAccount.viaSession) saveAccount(null);
+          checkoutDraftSaldoPending = false;
+        }
+        /* Timeout: token + akun tercache dipertahankan — server hanya
+           lambat, bukan bukti sesi mati; pemulihan bisa dicoba lagi
+           saat halaman dimuat ulang. Penundaan saldo juga DIBIARKAN:
+           /me yang akhirnya kembali (atau login manual lewat form)
+           masih bisa memulihkan draf saldo lewat applySessionLogin. */
         showLoggedIn();
+        /* BH17-B-08: sesi definitif gagal (401/kadaluarsa/server) —
+           draf saldo yang ditunda tidak akan pernah pulih; finalisasi
+           supaya penyimpanan draf normal jalan lagi. Ini BUKAN kasus
+           "belum ke-load": server sudah menjawab sesi tidak sah.
+           BH18-B08-V1: finalisasi yang sama juga jalan saat timeout —
+           draf tidak lagi tertahan selamanya. */
+        checkoutDraftReady = true;
         return null;
       });
   }
@@ -975,6 +1028,15 @@
   });
   var topupInput = $('topupAmount');
   if (topupInput) topupInput.addEventListener('input', function () { clearFlag(topupInput); updateTopupBonusHint(); });
+  /* BH17-D-09: sembunyikan kotak bayar top-up saat top-up gagal —
+     instruksi bayar (QRIS/DANA) hanya untuk top-up yang berhasil
+     dibuat (pending); top-up yang ditolak tidak boleh dibayar. */
+  function hideTopupPayBox() {
+    var wrap = $('topupWaWrap');
+    if (wrap) wrap.hidden = true;
+    var payBox = $('topupPayBox');
+    if (payBox) payBox.hidden = true;
+  }
   $('topupBtn').addEventListener('click', function () {
     if (!isMemberLoggedIn()) { topupMsg('Masuk dulu sebagai member untuk top-up.'); return; }
     var input = $('topupAmount');
@@ -982,6 +1044,7 @@
     if (!Number.isInteger(raw) || raw < 10000 || raw > 500000) {
       flagEmpty(input);
       topupMsg('Jumlah top-up harus Rp10.000 – Rp500.000.');
+      hideTopupPayBox();
       return;
     }
     var btn = $('topupBtn');
@@ -995,16 +1058,18 @@
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (x) {
         btn.disabled = false;
-        if (x.status === 401) { topupMsg('Sesi member habis — silakan login lagi.'); return; }
-        if (x.status === 429) { topupMsg('Terlalu sering minta top-up — coba lagi nanti.'); return; }
-        if (x.status !== 200 && x.status !== 201) { topupMsg((x.d && x.d.error) || 'Top-up gagal — coba lagi.'); return; }
+        if (x.status === 401) { topupMsg('Sesi member habis — silakan login lagi.'); hideTopupPayBox(); return; }
+        if (x.status === 429) { topupMsg('Terlalu sering minta top-up — coba lagi nanti.'); hideTopupPayBox(); return; }
+        if (x.status !== 200 && x.status !== 201) { topupMsg((x.d && x.d.error) || 'Top-up gagal — coba lagi.'); hideTopupPayBox(); return; }
         topupMsg('Top-up ' + fmt(raw) + ' menunggu persetujuan pemilik.'
           + (raw === 500000 ? ' Bonus +Rp15.000 masuk setelah disetujui.' : ''), true);
         var wrap = $('topupWaWrap');
         if (wrap) wrap.hidden = false;
+        var payBox = $('topupPayBox');
+        if (payBox) payBox.hidden = false;
         loadSaldo(true); // BH11-E-05: top-up berhasil — saldo memang berubah, muat ulang paksa
       })
-      .catch(function () { btn.disabled = false; topupMsg('Top-up butuh server — coba lagi saat server kembali.'); });
+      .catch(function () { btn.disabled = false; topupMsg('Top-up butuh server — coba lagi saat server kembali.'); hideTopupPayBox(); });
   });
   /* BH12-D-01: tombol "Muat ulang saldo" di checkout — muat ulang paksa
      + umpan balik singkat. */
@@ -1014,10 +1079,12 @@
   });
   /* ---- bayar pakai saldo di checkout ----
      Saldo membayar SETELAH diskon + ongkir (total layar hanya info).
-     'saldo' = penuh, butuh saldo >= total; 'saldo_partial' = saldo
-     habis dipakai + sisa via transfer (tetap butuh bukti sisa). */
+     'saldo' = penuh SAJA, butuh saldo >= total. TIDAK ada bayar
+     sebagian (saldo + transfer dihapus atas permintaan user 2026-12-01:
+     "ribet") — bila saldo kurang, tombol saldo nonaktif dan pesanan
+     dibayar penuh via transfer; saldo tidak terpotong sama sekali. */
   function saldoPayAmount() {
-    if (payMethod !== 'saldo' && payMethod !== 'saldo_partial') return 0;
+    if (payMethod !== 'saldo') return 0;
     if (!saldoLoaded) return 0;
     if (!saldoChainValid) return 0; /* BH12-C-03R: rantai rusak — saldo tidak boleh dipakai */
     return Math.min(saldoBalance, totals().total);
@@ -1029,8 +1096,11 @@
     var sec = $('saldoPaySec');
     var loggedIn = isMemberLoggedIn();
     if (sec) sec.hidden = !loggedIn;
+    /* Tombol saldo di baris metode utama: hanya untuk member yang masuk. */
+    var saldoBtn = $('saldoMethodBtn');
+    if (saldoBtn) saldoBtn.hidden = !loggedIn;
     /* Metode saldo tidak sah tanpa sesi — kembalikan ke QRIS. */
-    if (!loggedIn && (payMethod === 'saldo' || payMethod === 'saldo_partial')) {
+    if (!loggedIn && payMethod === 'saldo') {
       payMethod = 'qris';
       document.querySelectorAll('[data-method]').forEach(function (b) {
         b.classList.toggle('selected', b.getAttribute('data-method') === 'qris');
@@ -1038,7 +1108,7 @@
     }
     /* BH12-C-03R: rantai saldo rusak — metode saldo tidak sah;
        kembalikan ke QRIS (pola yang sama seperti tanpa sesi). */
-    if (loggedIn && !saldoChainValid && (payMethod === 'saldo' || payMethod === 'saldo_partial')) {
+    if (loggedIn && !saldoChainValid && payMethod === 'saldo') {
       payMethod = 'qris';
       document.querySelectorAll('[data-method]').forEach(function (b) {
         b.classList.toggle('selected', b.getAttribute('data-method') === 'qris');
@@ -1047,24 +1117,22 @@
     var bal = $('saldoPayBalance');
     if (bal) bal.textContent = fmt(saldoBalance);
     var t = totals();
-    /* BH11-E-02: metode 'saldo' basi — total membesar sesudah dipilih
-       (tambah item di keranjang) sehingga saldo tak lagi menutup total.
-       Turunkan otomatis ke partial (saldo > 0) atau QRIS + perbarui
-       tombol selected. Jangan turunkan bila saldo belum termuat
-       (saldoLoaded false) — saldo masih bisa mencukupi. */
+    /* 2026-12-01 (user: "ribet"): TIDAK ada bayar sebagian — metode
+       'saldo' basi (total membesar sesudah dipilih sehingga saldo tak
+       lagi menutup total) kembali ke QRIS, saldo tidak terpotong.
+       Jangan ubah bila saldo belum termuat (saldoLoaded false) — saldo
+       masih bisa mencukupi. */
     if (loggedIn && payMethod === 'saldo' && saldoLoaded && t.total > 0 && saldoBalance < t.total) {
-      payMethod = saldoBalance > 0 ? 'saldo_partial' : 'qris';
+      payMethod = 'qris';
       document.querySelectorAll('[data-method]').forEach(function (b) {
-        b.classList.toggle('selected', b.getAttribute('data-method') === payMethod);
+        b.classList.toggle('selected', b.getAttribute('data-method') === 'qris');
       });
     }
     var pay = saldoPayAmount();
-    var remain = Math.max(0, t.total - pay);
     var saldoRow = $('breakSaldoRow'), remainRow = $('breakRemainRow');
-    if (saldoRow) saldoRow.hidden = !(pay > 0 && (payMethod === 'saldo' || payMethod === 'saldo_partial'));
+    if (saldoRow) saldoRow.hidden = !(pay > 0 && payMethod === 'saldo');
     if (saldoRow && pay > 0) $('breakSaldo').textContent = '−' + fmt(pay);
-    if (remainRow) remainRow.hidden = !(payMethod === 'saldo_partial' && remain > 0);
-    if (remainRow && remain > 0) $('breakRemain').textContent = fmt(remain);
+    if (remainRow) remainRow.hidden = true; /* tidak ada lagi baris sisa (tanpa partial) */
     var full = saldoCoversTotal();
     var paySaldoPanel = $('paySaldo');
     if (paySaldoPanel) paySaldoPanel.hidden = !(payMethod === 'saldo' && full);
@@ -1075,13 +1143,10 @@
     if (proofSec) proofSec.hidden = full;
     var paidBtn = $('paidBtn');
     if (paidBtn) paidBtn.textContent = full ? 'Bayar Pakai Saldo' : 'Saya Sudah Transfer';
-    /* Tombol metode saldo: 'saldo' butuh saldo >= total, 'saldo_partial'
-       butuh saldo > 0. Nonaktif + petunjuk bila tidak memenuhi. */
-    document.querySelectorAll('#saldoPaySec [data-method="saldo"]').forEach(function (b) {
-      b.disabled = !saldoLoaded || !saldoChainValid || saldoBalance < t.total || t.total <= 0;
-    });
-    document.querySelectorAll('#saldoPaySec [data-method="saldo_partial"]').forEach(function (b) {
-      b.disabled = !saldoLoaded || !saldoChainValid || saldoBalance <= 0;
+    /* Satu tombol saldo: aktif HANYA bila saldo menutup total — kurang
+       dari total = nonaktif (tanpa partial; user 2026-12-01 "ribet"). */
+    document.querySelectorAll('[data-method="saldo"]').forEach(function (b) {
+      b.disabled = !saldoLoaded || !saldoChainValid || saldoBalance <= 0 || t.total <= 0 || saldoBalance < t.total;
     });
     var hint = $('saldoPayHint');
     if (hint) {
@@ -1090,8 +1155,7 @@
       else if (loggedIn && !saldoLoaded) msg = 'Memuat saldo…';
       else if (loggedIn && saldoBalance <= 0) msg = 'Saldo kamu masih Rp0 — top-up dulu di Saldo Anda.';
       else if (loggedIn && full) msg = 'Pesanan ini dibayar penuh dari Saldo Anda — tanpa transfer, tanpa bukti.';
-      else if (loggedIn && payMethod === 'saldo_partial' && remain > 0) msg = 'Saldo membayar ' + fmt(pay) + ', sisa ' + fmt(remain) + ' dibayar via transfer di bawah.';
-      else if (loggedIn && saldoBalance < t.total) msg = 'Saldo kamu ' + fmt(saldoBalance) + ' — kurang ' + fmt(t.total - saldoBalance) + ' dari total. Pilih Saldo + transfer untuk sisanya.';
+      else if (loggedIn && saldoBalance < t.total) msg = 'Saldo kamu ' + fmt(saldoBalance) + ' — kurang ' + fmt(t.total - saldoBalance) + ' dari total. Top-up dulu di Saldo Anda, atau bayar penuh via transfer di bawah. Saldo tidak terpotong.';
       hint.textContent = msg;
       hint.hidden = !msg;
     }
@@ -1122,17 +1186,14 @@
   /* Dibaca hook agen (window.KueNia.getSaldoPayment) untuk body.payment
      POST /api/order. Di luar metode saldo -> null (bukan pembayaran saldo). */
   function getSaldoPayment() {
-    if (payMethod !== 'saldo' && payMethod !== 'saldo_partial') return null;
+    if (payMethod !== 'saldo') return null;
     /* BH12-C-03R: jangan pernah kirim pembayaran saldo saat rantai rusak. */
     if (!saldoChainValid) return null;
-    /* BH11-E-02: jangan pernah kirim method:'saldo' yang mustahil lolos
-       (saldo < total — server menjawab 400, pesanan tak tercatat).
-       Turunkan ke partial bila ada saldo, else null (transfer biasa). */
-    if (payMethod === 'saldo' && !saldoCoversTotal()) {
-      if (saldoLoaded && saldoBalance > 0) return { method: 'saldo_partial', idempotencyKey: ensureSaldoAttemptKey() };
-      return null;
-    }
-    return { method: payMethod, idempotencyKey: ensureSaldoAttemptKey() };
+    /* 2026-12-01 (user: "ribet"): tanpa partial — saldo yang tidak
+       menutup total = bukan pembayaran saldo (server menjawab 400 bila
+       dipaksa). Kembalikan null: pesanan jalan sebagai transfer biasa. */
+    if (!saldoCoversTotal()) return null;
+    return { method: 'saldo', idempotencyKey: ensureSaldoAttemptKey() };
   }
   /* ---- Ingatkan Kalau Ready ----
      Tombol dibuat statis di tiap kartu (hidden) dan dihidupkan di sini:
@@ -1277,6 +1338,20 @@
         p.hidden = p.getAttribute('data-acct-panel') !== mode;
       });
       authMsg('');
+    });
+  });
+  /* ---- Tombol mata (lihat/sembunyikan password member) ---- */
+  var EYE_OPEN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg>';
+  var EYE_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-6.5 0-10-8-10-8a18.45 18.45 0 0 1 5.06-6.06"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12A3 3 0 1 1 9.88 9.88"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+  document.querySelectorAll('.pw-eye').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var input = document.getElementById(btn.getAttribute('data-target'));
+      if (!input) return;
+      var show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      btn.innerHTML = show ? EYE_OFF_SVG : EYE_OPEN_SVG;
+      btn.setAttribute('aria-label', show ? 'Sembunyikan password' : 'Lihat password');
+      btn.setAttribute('aria-pressed', show ? 'true' : 'false');
     });
   });
   /* Masuk: email + password -> token sesi 30 hari. */
@@ -3086,16 +3161,34 @@
      pribadi + bisa melebihi kuota) — pelanggan diberi tahu jelas
      lewat #draftNotice bahwa bukti harus diunggah ulang. */
   var checkoutDraftReady = false;
+  /* BH17-B-08: draf metode saldo yang ditunda karena sesi member
+     belum pulih saat boot (ada token tapi /api/account/me belum
+     kembali dan akun tidak tercache). Selama true, restoreCheckoutDraft
+     belum boleh menandai draf siap disimpan — lihat restore di bawah. */
+  var checkoutDraftSaldoPending = false;
   var CHECKOUT_DRAFT_KEY = 'nia-checkout-draft';
   function saveCheckoutDraft() {
     if (!checkoutDraftReady) return;
     try {
+      /* BH18-B08-V1: QRIS fallback (bukan pilihan manual) tidak boleh
+         menghapus niat saldo yang tersimpan: bila metode saat ini qris
+         hanya karena sesi belum/tidak pulih dan pengguna tidak pernah
+         mengklik metode, simpan kembali metode draf lama ('saldo').
+         Pilihan manual (payMethodManual) selalu menang — klik QRIS
+         eksplisit TETAP tersimpan sebagai qris (B08-V3). Aturan ini
+         juga yang membuat observasi W3-V2c ("draf tetap saldo sesudah
+         401") bertahan walau pengguna mengetik sesudah finalisasi. */
+      var metode = payMethod;
+      if (metode === 'qris' && !payMethodManual) {
+        var prev = getCheckoutDraft();
+        if (prev && prev.metode === 'saldo') metode = 'saldo';
+      }
       localStorage.setItem(CHECKOUT_DRAFT_KEY, JSON.stringify({
         nama: ($('cartNama').value || ''),
         catatan: ($('cartNotes').value || ''),
         pengirim: ($('paySender').value || ''),
         wa: ($('payWa').value || ''),
-        metode: payMethod,
+        metode: metode,
         caraTerima: deliveryChoice.method,
         zoneId: deliveryChoice.zoneId,
         fulfil: fulfilChoice
@@ -3110,9 +3203,48 @@
   function getCheckoutDraft() {
     try { return JSON.parse(localStorage.getItem(CHECKOUT_DRAFT_KEY) || 'null'); } catch (e) { return null; }
   }
-  function restoreCheckoutDraft() {
+  function restoreCheckoutDraft(saldoOnly) {
     var draft = getCheckoutDraft();
-    checkoutDraftReady = true;
+    if (saldoOnly) {
+      /* BH17-B-08 (mode saldo-only, dipanggil dari applySessionLogin
+         sesudah sesi pulih): hanya pulihkan metode saldo yang ditunda
+         saat boot — JANGAN tulis ulang nama/catatan/dll (pelanggan
+         mungkin sudah mengetik di antaranya). Bila pelanggan sudah
+         memilih metode lain sendiri (dana), hormati pilihannya. */
+      checkoutDraftSaldoPending = false;
+      checkoutDraftReady = true;
+      /* BH18-B08-V3: hormati pilihan manual pengguna — klik tombol
+         metode apa pun (termasuk QRIS, yang tak terbedakan dari default
+         tanpa flag) mengalahkan draf saldo. Flag dikonsumsi di sini. */
+      var manualChoice = payMethodManual;
+      if (!draft || draft.metode !== 'saldo' || !isMemberLoggedIn() || payMethod === 'dana' || manualChoice) {
+        if (manualChoice) updateProofLink(); /* flag masih true — save menulis pilihan manual */
+        payMethodManual = false;
+        return false;
+      }
+      payMethodManual = false;
+      payMethod = 'saldo';
+      document.querySelectorAll('[data-method]').forEach(function (b) {
+        b.classList.toggle('selected', b.getAttribute('data-method') === payMethod);
+      });
+      $('payQris').hidden = payMethod !== 'qris';
+      $('payDana').hidden = payMethod !== 'dana';
+      syncSaldoPayUI();
+      updateProofLink(); /* saveCheckoutDraft kini jalan — draf tersimpan tetap metode saldo */
+      return true;
+    }
+    /* BH17-B-08: draf metode saldo + sesi masih menggantung (ada token
+       tapi /api/account/me belum kembali dan akun tidak tercache) —
+       TUNDA checkoutDraftReady sampai sesi final. Selama ditunda,
+       saveCheckoutDraft() tidak jalan, jadi draf tersimpan TIDAK
+       tertimpa menjadi metode:"qris" hanya karena akun belum ke-load.
+       Metode saldo dipulihkan belakangan oleh applySessionLogin().
+       Draf 'saldo_partial' lama TIDAK ditunda di sini: fitur itu
+       memang sudah dihapus (2026-12-01, user: "ribet") — diabaikan
+       kapan pun, bukan karena sesi belum pulih. */
+    var deferSaldo = !!(draft && draft.metode === 'saldo' && !isMemberLoggedIn() && getSessionToken());
+    checkoutDraftSaldoPending = deferSaldo;
+    checkoutDraftReady = !deferSaldo;
     if (!draft || typeof draft !== 'object') return false;
     var hasAny = !!(draft.nama || draft.catatan || draft.pengirim || draft.wa ||
       (draft.metode && draft.metode !== 'qris') || (draft.caraTerima && draft.caraTerima !== 'ambil') ||
@@ -3130,10 +3262,11 @@
       });
       $('payQris').hidden = payMethod !== 'qris';
       $('payDana').hidden = payMethod !== 'dana';
-    } else if ((draft.metode === 'saldo' || draft.metode === 'saldo_partial') && isMemberLoggedIn()) {
+    } else if (draft.metode === 'saldo' && isMemberLoggedIn()) {
       /* BH11-E-06: pulihkan metode saldo bila sesi masih login. Saldo
-         yang tidak lagi memenuhi syarat diturunkan syncSaldoPayUI()
-         (ke partial/qris) begitu saldo termuat lewat loadSaldo. */
+         yang tidak lagi memenuhi syarat dikembalikan ke QRIS oleh
+         syncSaldoPayUI() begitu saldo termuat lewat loadSaldo.
+         Draf 'saldo_partial' lama diabaikan (fitur dihapus 2026-12-01). */
       payMethod = draft.metode;
       document.querySelectorAll('[data-method]').forEach(function (b) {
         b.classList.toggle('selected', b.getAttribute('data-method') === payMethod);
@@ -3249,6 +3382,7 @@
        mengosongkan nama pelanggan dan catatan — pesanan berikutnya
        tidak diam-diam memakai metode/nama pesanan sebelumnya. */
     payMethod = 'qris';
+    payMethodManual = false; /* BH18-B08-V3: reset programatik — bukan pilihan pengguna */
     document.querySelectorAll('[data-method]').forEach(function (b) {
       b.classList.toggle('selected', b.getAttribute('data-method') === 'qris');
     });
@@ -3276,11 +3410,12 @@
       if (btn.disabled) return;
       /* BH12-C-03R: tolak pilih metode saldo saat rantai rusak. */
       var m = btn.getAttribute('data-method');
-      if ((m === 'saldo' || m === 'saldo_partial') && !saldoChainValid) {
+      if (m === 'saldo' && !saldoChainValid) {
         toast('Saldo sedang diverifikasi — bayar pakai saldo ditahan dulu.');
         return;
       }
       payMethod = m;
+      payMethodManual = true; /* BH18-B08-V3: pilihan eksplisit pengguna */
       document.querySelectorAll('[data-method]').forEach(function (b) {
         b.classList.toggle('selected', b === btn);
       });
@@ -3322,11 +3457,11 @@
     if (!requireSender($('paySender'))) return;
     if (!requireWa($('payWa'))) return;
     /* Saldo penuh: tidak ada transfer, tidak ada bukti — lewati
-       requireProof. Saldo + transfer tetap butuh bukti sisa transfer. */
+       requireProof. */
     var saldoFullPay = payMethod === 'saldo' && saldoCoversTotal();
     proofSaldoFull = saldoFullPay;
     if (!saldoFullPay && !requireProof()) return;
-    if (payMethod === 'saldo' || payMethod === 'saldo_partial') ensureSaldoAttemptKey();
+    if (payMethod === 'saldo') ensureSaldoAttemptKey();
     $('paidBtn').disabled = true;
     if (proofDone) proofDone.hidden = !proofDataUrl;
     var saldoNote = $('saldoProofNote');

@@ -751,6 +751,17 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         <p class="note" id="agentKeyEnvNote" hidden></p>
         <p class="note">Kunci dari dashboard dipakai duluan — kunci env FadeHost hanya cadangan kalau tidak ada kunci dashboard. Kunci tidak pernah ditampilkan utuh, dan kunci API ikut terlindungi PIN dashboard.</p>
       </div>
+      <div class="dash-form" id="agentModelCard" style="margin-top:12px;">
+        <h2 style="margin-bottom:6px;">Model Gemini</h2>
+        <p class="note" style="margin-top:0;">Kalau kunci valid di tools lain tapi dashboard bilang "server sibuk", itu modelnya yang sedang penuh di Google — bukan kuncinya. Samakan model di sini dengan model yang dipakai tools lain itu.</p>
+        <div class="agent-key-row">
+          <input id="agentModelInput" type="text" placeholder="gemini-2.8-flash" autocomplete="off">
+          <button class="btn btn-green btn-small" id="agentModelSaveBtn" type="button">Simpan Model</button>
+        </div>
+        <p id="agentModelStatus" style="margin-top:12px;">Memuat model…</p>
+        <p id="agentModelMsg" hidden></p>
+        <p class="note">Rantai coba: model di atas, lalu cadangan, lalu model ketiga otomatis. Ganti model langsung aktif, tanpa Redeploy.</p>
+      </div>
       <p class="note">Kunci API Gemini gratisan bisa kadaluarsa. Kalau status 'Key bermasalah', tempel kunci baru di kartu APIKEY di bawah (langsung aktif, tanpa Redeploy); env GEMINI_API_KEY di panel FadeHost tetap bisa dipakai sebagai cadangan. Tanpa kunci pun agen tetap jalan memakai aturan toko (mode aturan).</p>
     </div>
   </section>
@@ -766,11 +777,12 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 <p class="page-desc">Di sini kamu melihat saran agen — termasuk saran produksi besok.</p>
 <section>
     <h2>Saran Agen</h2>
+    <p class="note" id="saranUpdated"></p>
     <div class="suggest"><ul id="suggestList"><li>Memuat saran…</li></ul></div>
     <div class="suggest" style="margin-top:12px;">
       <b>Saran produksi besok</b>
       <ul id="productionList"><li>Memuat…</li></ul>
-      <p class="note">Aturan: laku hari ini N box → buat N+2 box besok (maks 30); tidak laku dan stok ≤ 5 box → buat 5 box; tidak laku dan stok aman → tidak usah buat.</p>
+      <p class="note">Aturan: laku hari ini N box → buat N+2 box besok (maks 30); tidak laku dan stok ≤ 5 box → buat 5 box; tidak laku dan stok aman → tidak usah buat. Bila hari ini belum ada penjualan yang disetujui, dipakai hari terakhir yang ada penjualan (maks 7 hari ke belakang) — tanggal datanya tertulis di tiap baris.</p>
     </div>
   </section>
 </div>
@@ -815,7 +827,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     </div>
   </section>
 <section>
-    <h2>Notifikasi Pesanan (HP &amp; Laptop)</h2>
+    <h2>Notifikasi Pesanan, Langganan &amp; Top-Up (HP &amp; Laptop)</h2>
     <p class="note" id="pushStatus">Memuat status notifikasi…</p>
     <div class="toolbar">
       <button class="btn btn-green" id="pushEnableBtn" type="button">Aktifkan Notifikasi Pesanan</button>
@@ -823,7 +835,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       <button class="btn btn-outline" id="pushDisableBtn" type="button">Nonaktifkan di perangkat ini</button>
     </div>
     <p class="note" id="pushMsg" hidden></p>
-    <p class="note">Begitu aktif, tiap ada pesanan baru HP/laptop berbunyi + bergetar walau dashboard tidak dibuka. Batasan jujur: perangkat harus nyala dan ada internet saat notifikasi dikirim; iPhone butuh iOS 16.4+ dan situs ditambahkan ke Home Screen dulu (buka dari ikon Home Screen, bukan tab Safari biasa), lalu izinkan notifikasi di sana; di laptop, notifikasi muncul selama browser (Chrome/Edge) berjalan — boleh diminimalkan, cukup di taskbar. Situs statis (GitHub Pages) tidak bisa push — fitur ini hanya jalan di server ini.</p>
+    <p class="note">Begitu aktif, tiap ada pesanan baru, langganan baru, atau permintaan top-up, HP/laptop berbunyi + bergetar walau dashboard tidak dibuka. Batasan jujur: perangkat harus nyala dan ada internet saat notifikasi dikirim; iPhone butuh iOS 16.4+ dan situs ditambahkan ke Home Screen dulu (buka dari ikon Home Screen, bukan tab Safari biasa), lalu izinkan notifikasi di sana; di laptop, notifikasi muncul selama browser (Chrome/Edge) berjalan — boleh diminimalkan, cukup di taskbar. Situs statis (GitHub Pages) tidak bisa push — fitur ini hanya jalan di server ini.</p>
   <p class="note">Notifikasi: dashboard memeriksa pesanan baru setiap 15 detik. Kalau ada pesanan baru, muncul badge "Pesanan baru!" dan bunyi beep pendek — beep hanya berbunyi setelah kamu berinteraksi dengan halaman (klik/ketik), karena browser memblokir suara sebelum itu. Klik badge atau tombol Muat Ulang Data untuk menghilangkan badge.</p>
   </section>
 <section>
@@ -937,11 +949,20 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     if (token) headers['Authorization'] = 'Bearer ' + token;
     opts.headers = headers;
     var controller = null, timer = null;
+    /* W2b: timeout per panggilan — default 10 dtk (R3-14, melindungi
+       siklus refresh), tapi panggilan agen (simpan/uji kunci, tes agen,
+       chat) boleh menunggu lebih lama: server butuh sampai 15 dtk PER
+       model di rantai (3 model = 45 dtk) dan FadeHost→Google lambat.
+       Sebelum perbaikan ini dfetch MEMBATALKAN semua panggilan agen di
+       10 dtk — user selalu melihat "Gagal koneksi ke server" walau
+       kunci valid dan server akhirnya berhasil. */
+    var timeoutMs = (opts.timeoutMs && Number(opts.timeoutMs) > 0) ? Number(opts.timeoutMs) : 10000;
+    delete opts.timeoutMs;
     if (typeof AbortController !== 'undefined' && !opts.signal) {
       try {
         controller = new AbortController();
         opts.signal = controller.signal;
-        timer = setTimeout(function () { try { controller.abort(); } catch (e) { /* abaikan */ } }, 10000);
+        timer = setTimeout(function () { try { controller.abort(); } catch (e) { /* abaikan */ } }, timeoutMs);
       } catch (e) { controller = null; }
     }
     return fetch(url, opts).then(function (r) {
@@ -1127,7 +1148,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     var homeEl = $('homeAgentText');
     if (homeEl) homeEl.textContent = 'Memeriksa…';
     setAgentBadge('memeriksa');
-    return dfetch('/api/agent-health?force=1').then(function (r) { return r.json(); }).then(function (d) {
+    return dfetch('/api/agent-health?force=1', { timeoutMs: 30000 /* W2b: health check mengetes kunci ke Google — rantai 3 model × 8 dtk = maks 24 dtk */ }).then(function (r) { return r.json(); }).then(function (d) {
       var label = setAgentBadge(d.status);
       if (el) el.textContent = agentHealthText(d, label);
       if (homeEl) homeEl.textContent = agentHealthText(d, label);
@@ -1541,9 +1562,24 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       d.suggestions.forEach(function (s) { html += '<li>' + esc(s) + '</li>'; });
       if (d.catatan) html += '<li><i>' + esc(d.catatan) + '</i></li>';
       $('suggestList').innerHTML = html;
+      /* BH17 (jejak kesegaran saran): tampilkan kapan saran dibuat +
+         tanggal data acuannya, supaya pemilik melihat saran memang
+         diperbarui hari itu. */
+      var upd = $('saranUpdated');
+      if (upd) {
+        upd.textContent = (d.generatedAtWib || d.generatedAt)
+          ? 'Diperbarui: ' + (d.generatedAtWib || d.generatedAt) + (d.referenceLabel ? ', data ' + d.referenceLabel : '')
+          : '';
+      }
       var ph = '';
       (d.perItem || []).forEach(function (it) {
-        ph += '<li>' + esc(it.name) + ' — laku hari ini ' + it.soldToday + ' box, stok ' + it.stock
+        /* BH17: tiap baris menyebut asal datanya (basisLabel: "hari
+           ini, 1 Des 2026" / "kemarin, 30 Nov 2026" / "belum ada
+           penjualan 7 hari terakhir") + angka yang dipakai menghitung
+           saran (soldBasis; fallback ke soldToday untuk respons lama). */
+        var soldBasis = (it.soldBasis !== undefined && it.soldBasis !== null) ? it.soldBasis : it.soldToday;
+        var basisTxt = it.basisLabel ? ' (' + esc(it.basisLabel) + ')' : '';
+        ph += '<li>' + esc(it.name) + ' — laku ' + soldBasis + ' box' + basisTxt + ', stok ' + it.stock
           + ' box, saran buat besok: <b>' + it.suggest + ' box</b></li>';
       });
       if (ph) $('productionList').innerHTML = ph;
@@ -1711,7 +1747,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           + '<p class="order-items">Dipakai ' + v.usedCount + ' dari ' + v.maxUses
           + (v.expiresAt ? ' · Kedaluwarsa: ' + esc(v.expiresAt) : ' · Tanpa kedaluwarsa') + '</p>'
           + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-voucher-toggle="' + esc(v.code) + '">'
-          + (v.active ? 'Nonaktifkan' : 'Aktifkan') + '</button></div>'
+          + (v.active ? 'Nonaktifkan' : 'Aktifkan') + '</button>'
+          + ' <button class="btn btn-red btn-small" type="button" data-voucher-delete="' + esc(v.code) + '" data-voucher-used="' + (v.usedCount || 0) + '">Hapus</button></div>'
           + '</div>';
       });
       list.innerHTML = html;
@@ -2518,11 +2555,17 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
      Setujui). Penjaga refreshInFlight: siklus dilewati bila refresh
      sebelumnya belum selesai. */
   var refreshInFlight = false;
+  /* BH17-D-08: satu refresh susulan yang antre — bila refreshAll()
+     dipanggil selagi siklus sedang berjalan (mis. sesudah Hapus
+     voucher sukses), jangan gugur diam-diam: tandai dan jalankan
+     sesudah siklus yang berjalan selesai, supaya daftar langsung
+     ter-update. */
+  var refreshPending = false;
   function refreshAll() {
-    if (refreshInFlight) return;
+    if (refreshInFlight) { refreshPending = true; return; }
     refreshInFlight = true;
     var jobs = [];
-    [loadStatus, loadAgentHealth, loadAgentKey, loadAgentLog,
+    [loadStatus, loadAgentHealth, loadAgentKey, loadAgentModel, loadAgentLog,
       loadDailySummary, loadWeeklySummary, loadVisits, loadReport,
       loadOrders, loadPromos, loadStock, loadPrices, loadCosting,
       loadPushStatus, loadSuggestions, loadAlerts, loadVouchers,
@@ -2537,7 +2580,11 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     /* R3-14: reset penjaga di finally — siklus refresh berikutnya
        tetap jalan walau satu siklus gagal / ada job yang reject. */
     var allJobs = Promise.all(jobs);
-    var resetFlag = function () { refreshInFlight = false; };
+    var resetFlag = function () {
+      refreshInFlight = false;
+      /* BH17-D-08: jalankan refresh susulan yang antre (bila ada). */
+      if (refreshPending) { refreshPending = false; refreshAll(); }
+    };
     if (allJobs && typeof allJobs.finally === 'function') allJobs.finally(resetFlag);
     else allJobs.then(resetFlag, resetFlag);
   }
@@ -2587,6 +2634,25 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     btn.disabled = true;
     dfetch('/api/vouchers/' + encodeURIComponent(btn.getAttribute('data-voucher-toggle')) + '/toggle', { method: 'POST' })
       .then(function () { refreshAll(); }).catch(function () { actionFailed(btn, 'Ubah status voucher'); });
+  });
+  // Hapus voucher (dengan konfirmasi; bila sudah pernah dipakai, ingatkan).
+  $('voucherList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-voucher-delete]');
+    if (!btn) return;
+    var code = btn.getAttribute('data-voucher-delete');
+    var used = Number(btn.getAttribute('data-voucher-used') || 0);
+    var warn = used > 0 ? '\nVoucher ini sudah dipakai ' + used + ' kali — pesanan lama tetap menyimpan potongannya, tapi voucher tidak bisa dipakai lagi.' : '';
+    if (!window.confirm('Hapus voucher ' + code + '?' + warn + '\nVoucher yang sudah dihapus tidak bisa dikembalikan.')) return;
+    btn.disabled = true;
+    dfetch('/api/vouchers/' + encodeURIComponent(code), { method: 'DELETE' })
+      /* BH17-D-07: dfetch TIDAK menolak pada 404 (hanya 401 yang
+         ditangani) — periksa r.ok sebelum refresh, supaya hapus yang
+         ditolak server (mis. voucher sudah tidak ada) tidak
+         diperlakukan sebagai sukses diam-diam. */
+      .then(function (r) {
+        if (!r.ok) { actionFailed(btn, 'Hapus voucher'); return; }
+        refreshAll();
+      }).catch(function () { actionFailed(btn, 'Hapus voucher'); });
   });
   // Voucher reward 20% sekali pakai untuk pelanggan setia.
   $('loyalList').addEventListener('click', function (e) {
@@ -2803,9 +2869,15 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     dfetch('/api/agent/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message: msg })
+      body: JSON.stringify({ message: msg }),
+      timeoutMs: 60000 /* W2b: chat memanggil Gemini — rantai 3 model × 15 dtk = maks 45 dtk */
     }).then(function (r) { return r.json(); }).then(function (d) {
       $('chatLog').innerHTML += '<p class="chat-msg"><b>Nia AI:</b> ' + esc(d.reply || 'Maaf, saya tidak bisa menjawab sekarang.') + '</p>';
+      $('chatLog').scrollTop = $('chatLog').scrollHeight;
+    }).catch(function () {
+      /* W2b: sebelumnya tanpa .catch — chat yang dibatalkan timeout
+         diam-diam tidak pernah menampilkan balasan apa pun. */
+      $('chatLog').innerHTML += '<p class="chat-msg"><b>Nia AI:</b> ' + esc('Maaf, jawaban tidak sampai — server/Gemini lambat. Coba kirim lagi.') + '</p>';
       $('chatLog').scrollTop = $('chatLog').scrollHeight;
     });
     $('chatLog').scrollTop = $('chatLog').scrollHeight;
@@ -3147,6 +3219,37 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       statusEl.textContent = 'Status kunci tidak bisa dimuat — periksa koneksi ke server.';
     });
   }
+  /* ---- Model Gemini (pengaturan dashboard, 2026-12-01) ---- */
+  function loadAgentModel() {
+    var statusEl = $('agentModelStatus');
+    if (!statusEl) return Promise.resolve();
+    return dfetch('/api/agent-model').then(function (r) { return r.json(); }).then(function (d) {
+      var input = $('agentModelInput');
+      if (input && d && d.model) input.value = d.model;
+      if (d && d.chain) statusEl.textContent = 'Model aktif: ' + d.model + ' — rantai coba: ' + d.chain.join(' → ') + '.';
+    }).catch(function () {
+      statusEl.textContent = 'Model tidak bisa dimuat — periksa koneksi ke server.';
+    });
+  }
+  function setAgentModelMsg(text, kind) {
+    var msg = $('agentModelMsg');
+    msg.textContent = text;
+    msg.hidden = false;
+    msg.className = kind === 'ok' ? 'ok' : (kind === 'warn' ? 'warn' : 'err');
+  }
+  $('agentModelSaveBtn').addEventListener('click', function () {
+    var input = $('agentModelInput');
+    var model = (input.value || '').trim();
+    if (!model) { setAgentModelMsg('Isi dulu nama modelnya — contoh: gemini-2.5-flash.', 'err'); return; }
+    setAgentModelMsg('Menyimpan model…', 'ok');
+    dfetch('/api/agent-model', { method: 'POST', body: JSON.stringify({ model: model }) }).then(function (r) {
+      return r.json().then(function (d) { return { status: r.status, d: d }; });
+    }).then(function (x) {
+      if (x.status !== 200 || !x.d.ok) { setAgentModelMsg((x.d && x.d.error) || 'Gagal menyimpan model.', 'err'); return; }
+      setAgentModelMsg('Model disimpan: ' + x.d.model + '. Tekan "Simpan & Tes Kunci" untuk memastikan kunci jalan dengan model ini.', 'ok');
+      loadAgentModel(); loadAgentHealth();
+    }).catch(function () { setAgentModelMsg('Gagal menyimpan model — periksa koneksi ke server.', 'err'); });
+  });
   function setAgentKeyMsg(text, kind) {
     var msg = $('agentKeyMsg');
     msg.textContent = text;
@@ -3184,7 +3287,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     dfetch('/api/agent-key', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: key })
+      body: JSON.stringify({ key: key }),
+      timeoutMs: 60000 /* W2b: simpan mengetes kunci ke Google — rantai 3 model × 15 dtk = maks 45 dtk; timeout dfetch 10 dtk membatalkannya */
     }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (res) {
         if (res.status === 200 && res.d && res.d.ok) {
@@ -3282,7 +3386,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     dfetch('/api/agent-key/test', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: key })
+      body: JSON.stringify({ key: key }),
+      timeoutMs: 60000 /* W2b: uji kunci ke Google — rantai 3 model × 15 dtk = maks 45 dtk */
     }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (res) {
         $('apiKeyModalTestBtn').disabled = false;
@@ -3317,7 +3422,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     dfetch('/api/agent-key', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ key: key })
+      body: JSON.stringify({ key: key }),
+      timeoutMs: 60000 /* W2b: simpan mengetes kunci ke Google — rantai 3 model × 15 dtk = maks 45 dtk */
     }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (res) {
         if (res.status === 200 && res.d && res.d.ok) {

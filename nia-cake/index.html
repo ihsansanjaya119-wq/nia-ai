@@ -174,6 +174,16 @@
           <button class="btn btn-caramel btn-block" id="topupBtn" type="button">Minta Top-Up</button>
           <p class="track-msg" id="topupMsg" hidden></p>
           <p class="order-note" id="topupWaWrap" hidden>Top-up menunggu persetujuan pemilik. Kirim bukti transfer ke WhatsApp toko: <a id="topupWaLink" href="https://wa.me/6285758981324" target="_blank" rel="noopener">Kirim bukti via WhatsApp</a></p>
+          <div class="pay-panel topup-pay" id="topupPayBox" hidden>
+            <p class="dsec-title">Bayar top-up ke sini</p>
+            <p>Scan QRIS di bawah, atau transfer DANA ke nomor berikut — lalu kirim bukti (foto/screenshot) via WhatsApp di atas.</p>
+            <img src="images/qris.jpg" class="qris-img" alt="Kode QRIS Kedai Kue Nia — scan untuk bayar top-up">
+            <p class="qris-merchant">Kedai Kue Nia</p>
+            <p class="qris-nmid">NMID: ID1025371443462</p>
+            <a class="btn btn-outline btn-block" href="images/qris.jpg" download="QRIS-Kedai-Kue-Nia.jpg">Simpan Gambar QRIS</a>
+            <p>atau transfer DANA ke:</p>
+            <p class="dana-number">085788525365</p>
+          </div>
         </div>
         <div class="saldo-history">
           <p class="dsec-title">Riwayat Saldo</p>
@@ -501,7 +511,7 @@
             </div>
             <div class="field">
               <label for="accLoginPass">Password</label>
-              <input id="accLoginPass" type="password" placeholder="Password akunmu" autocomplete="current-password">
+              <span class="pw-wrap"><input id="accLoginPass" type="password" placeholder="Password akunmu" autocomplete="current-password"><button class="pw-eye" type="button" data-target="accLoginPass" aria-label="Lihat password" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
               <span class="field-error-msg">Isi dulu password kamu</span>
             </div>
             <button class="btn btn-caramel btn-block" id="loginBtn" type="submit">Masuk</button>
@@ -519,7 +529,7 @@
             </div>
             <div class="field">
               <label for="accRegPass">Password (minimal 6 karakter)</label>
-              <input id="accRegPass" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password">
+              <span class="pw-wrap"><input id="accRegPass" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password"><button class="pw-eye" type="button" data-target="accRegPass" aria-label="Lihat password" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
               <span class="field-error-msg">Password minimal 6 karakter</span>
             </div>
             <div class="field">
@@ -549,7 +559,7 @@
             </div>
             <div class="field">
               <label for="accLegacyPass">Password baru (minimal 6 karakter)</label>
-              <input id="accLegacyPass" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password">
+              <span class="pw-wrap"><input id="accLegacyPass" type="password" placeholder="Minimal 6 karakter" autocomplete="new-password"><button class="pw-eye" type="button" data-target="accLegacyPass" aria-label="Lihat password" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button></span>
               <span class="field-error-msg">Password minimal 6 karakter</span>
             </div>
             <button class="btn btn-caramel btn-block" id="legacyBtn" type="submit">Buat Password</button>
@@ -730,7 +740,8 @@
       <div class="dsec">
         <p class="dsec-title">Cara Bayar</p>
         <div class="method-row">
-          <button class="method-btn selected" type="button" data-method="qris">QRIS</button>
+          <button class="method-btn" type="button" data-method="saldo" id="saldoMethodBtn" hidden>Bayar pakai saldo</button>
+          <button class="method-btn selected" type="button" data-method="qris">Bayar pakai QRIS</button>
           <button class="method-btn" type="button" data-method="dana">Transfer DANA</button>
         </div>
         <div id="payQris" class="pay-panel">
@@ -755,10 +766,6 @@
       <div class="dsec" id="saldoPaySec" hidden>
         <p class="dsec-title">Saldo Anda</p>
         <p class="saldo-pay-info">Saldo kamu: <b id="saldoPayBalance">Rp0</b> · <button class="link-back" id="saldoRefreshBtn" type="button">Muat ulang saldo</button></p>
-        <div class="method-row">
-          <button class="method-btn" type="button" data-method="saldo">Bayar penuh pakai saldo</button>
-          <button class="method-btn" type="button" data-method="saldo_partial">Saldo + transfer</button>
-        </div>
         <p class="order-note" id="saldoPayHint" hidden></p>
       </div>
       <div class="dsec">

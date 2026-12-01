@@ -1811,7 +1811,7 @@ function healthErrorDetail(e) {
     return 'Server Google sibuk — coba lagi sebentar. Kunci belum divonis tidak valid.';
   }
   if (c.kind === 'retired') {
-    return 'Model Gemini ini sudah dipensiunkan Google — perbarui model di kode server (GEMINI_MODEL). Bukan salah kunci; mencoba lagi dengan model ini tidak akan membantu.';
+    return 'Model Gemini ini sudah dipensiunkan Google — perbarui model di Pengaturan Agen AI (kolom Model Gemini). Bukan salah kunci; mencoba lagi dengan model ini tidak akan membantu.';
   }
   return 'Gemini tidak bisa dihubungi — periksa koneksi atau kunci.';
 }
@@ -4566,28 +4566,68 @@ function relatedItems(orders, itemId) {
     return { id: id, name: MENU[id].name, price: priceOf(id), count: counts[id] };
   }).sort(function (a, b) { return b.count - a.count; });
 }
-function soldTodayByItem(orders) {
-  const today = todayKeyJakarta(new Date());
+/* BH17 (saran produksi): penjualan per kue pada SATU tanggal kalender
+   (kunci YYYY-MM-DD zona Asia/Jakarta) — hanya pesanan disetujui. */
+function soldByItemOnDate(orders, dateKey) {
   const sold = {};
-  orders.forEach(function (o) {
-    /* B8 (konsistensi): "terjual hari ini" hanya dari pesanan disetujui. */
+  (orders || []).forEach(function (o) {
+    /* B8 (konsistensi): "terjual" hanya dari pesanan disetujui. */
     if (POINT_STATUSES.indexOf(o.status) === -1) return;
     /* R3-54: pakai approvedAt bila ada, fallback createdAt; tanggal
-       invalid (R3-05) -> todayKeyJakarta '' -> tidak cocok -> dilewati. */
-    if (todayKeyJakarta(new Date(effectiveOrderDate(o))) !== today) return;
+       invalid (R3-05) -> jakartaDateKey '' -> tidak cocok -> dilewati. */
+    if (jakartaDateKey(new Date(effectiveOrderDate(o))) !== dateKey) return;
     (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
   });
   return sold;
 }
+function soldTodayByItem(orders) {
+  return soldByItemOnDate(orders, jakartaDateKey(new Date()));
+}
+/* BH17 — basis tanggal saran produksi (dipakai productionSuggestions,
+   ruleSuggestions, /api/suggestions, buildDailySummary): hari ini bila
+   hari ini SUDAH ada penjualan disetujui; bila belum ada sama sekali,
+   mundur ke hari terakhir (maks 7 hari ke belakang) yang ada penjualan
+   disetujui; bila 7 hari kosong juga, basis = hari ini tanpa penjualan
+   (hasSales=false) supaya saran 0 + label jujur, bukan angka karangan.
+   Alasan: productionSuggestions lama hanya memakai laku HARI INI —
+   sebelum ada pesanan disetujui hari itu, semua saran 0 box tiap pagi
+   dan halaman Saran tampak mati. Label dipakai apa adanya di dashboard
+   ("hari ini, 1 Des 2026" / "kemarin, 30 Nov 2026" / "29 Nov 2026" /
+   "belum ada penjualan 7 hari terakhir"). */
+function suggestionBasis(orders) {
+  for (let back = 0; back <= 7; back++) {
+    const d = new Date(Date.now() - back * 24 * 3600 * 1000);
+    const key = jakartaDateKey(d);
+    const sold = soldByItemOnDate(orders, key);
+    const total = Object.keys(sold).reduce(function (s, id) { return s + (sold[id] || 0); }, 0);
+    if (total > 0) {
+      const long = jakartaDateLong(d);
+      return { dateKey: key, dateLong: long, isToday: back === 0, hasSales: true,
+        label: back === 0 ? 'hari ini, ' + long : (back === 1 ? 'kemarin, ' + long : long),
+        sold: sold };
+    }
+  }
+  const today = new Date();
+  return { dateKey: jakartaDateKey(today), dateLong: jakartaDateLong(today), isToday: true,
+    hasSales: false, label: 'belum ada penjualan 7 hari terakhir', sold: {} };
+}
 /* Aturan saran produksi besok (deterministik, didokumentasikan di README):
-   laku hari ini N (>0) -> saran N+2 box (maks 30); laku 0 dan stok <= 5 ->
-   saran 5 box; laku 0 dan stok aman -> saran 0. */
-function productionSuggestions(orders, stock) {
-  const sold = soldTodayByItem(orders);
+   laku N (>0) -> saran N+2 box (maks 30); laku 0 dan stok <= 5 ->
+   saran 5 box; laku 0 dan stok aman -> saran 0.
+   BH17: "laku" di sini = penjualan pada TANGGAL BASIS (lihat
+   suggestionBasis) — hari ini bila ada, kalau tidak hari terakhir
+   yang ada penjualan (maks 7 hari). soldToday tetap dilaporkan apa
+   adanya (penjualan hari ini yang sebenarnya); soldBasis = angka yang
+   dipakai menghitung saran; basisLabel menyebut asal datanya. */
+function productionSuggestions(orders, stock, basis) {
+  const b = basis || suggestionBasis(orders);
+  const soldNow = soldTodayByItem(orders);
   return Object.keys(MENU).map(function (id) {
-    const s = sold[id] || 0;
+    const s = b.sold[id] || 0;
     const suggest = s > 0 ? Math.min(s + 2, 30) : (stock[id] <= 5 ? 5 : 0);
-    return { id: id, name: MENU[id].name, soldToday: s, stock: stock[id], suggest: suggest };
+    return { id: id, name: MENU[id].name, soldToday: soldNow[id] || 0, soldBasis: s,
+      stock: stock[id], suggest: suggest,
+      basisDate: b.dateKey, basisLabel: b.label, basisIsToday: b.isToday, basisHasSales: b.hasSales };
   });
 }
 
@@ -4618,7 +4658,11 @@ function buildDailySummary(orders, stock) {
     if ((sold[id] || 0) > bestQty) { bestId = id; bestQty = sold[id]; }
   });
   const bestSellerYesterday = bestId ? { id: bestId, name: MENU[bestId].name, qty: bestQty } : null;
-  const productionToday = productionSuggestions(orders || [], stock)
+  /* BH17: saran produksi di ringkasan memakai basis tanggal yang sama
+     (suggestionBasis) — bila memakai fallback, teks menyebut tanggal
+     sumbernya supaya ringkasan tetap koheren. */
+  const prodBasis = suggestionBasis(orders || []);
+  const productionToday = productionSuggestions(orders || [], stock, prodBasis)
     .filter(function (p) { return p.suggest > 0; })
     .map(function (p) { return { id: p.id, name: p.name, suggest: p.suggest }; });
   const lowStock = Object.keys(MENU)
@@ -4636,7 +4680,10 @@ function buildDailySummary(orders, stock) {
       ' (' + bestSellerYesterday.qty + ' box).');
   }
   if (productionToday.length) {
-    lines.push('Saran produksi hari ini (' + todayLong + '): ' +
+    let basisNote = '';
+    if (!prodBasis.hasSales) basisNote = ', berdasarkan stok menipis (belum ada penjualan 7 hari terakhir)';
+    else if (!prodBasis.isToday) basisNote = ', berdasarkan penjualan ' + prodBasis.label;
+    lines.push('Saran produksi hari ini (' + todayLong + ')' + basisNote + ': ' +
       productionToday.map(function (p) { return p.name + ' ' + p.suggest + ' box'; }).join(', ') + '.');
   } else {
     lines.push('Hari ini (' + todayLong + ') tidak ada saran produksi tambahan.');
@@ -5566,7 +5613,7 @@ function agentMessageFor(order) {
   return 'Pesanan ' + order.nama + ' dicatat: ' + itemsSummary(order.items) +
     ', total ' + fmt(order.total) + '.';
 }
-function ruleSuggestions(orders, stock) {
+function ruleSuggestions(orders, stock, basis) {
   const out = [];
   Object.keys(MENU).forEach(function (id) {
     if (stock[id] <= 5) {
@@ -5574,16 +5621,20 @@ function ruleSuggestions(orders, stock) {
         ' box, besok bikin ' + Math.max(10, 20 - stock[id]) + ' box lagi.');
     }
   });
-  const sold = {};
-  orders.forEach(function (o) {
-    /* B8 (konsistensi): "paling laku" hanya dari pesanan disetujui. */
-    if (POINT_STATUSES.indexOf(o.status) === -1) return;
-    (o.items || []).forEach(function (it) { sold[it.id] = (sold[it.id] || 0) + it.qty; });
-  });
+  /* BH17: "paling laku" dihitung dari penjualan pada TANGGAL BASIS
+     (suggestionBasis — hari ini, atau hari terakhir yang ada penjualan
+     maks 7 hari ke belakang), bukan dari semua pesanan sepanjang masa —
+     supaya baris ini konsisten dengan saran produksi perItem dan
+     tanggal acuannya jelas. */
+  const b = basis || suggestionBasis(orders);
+  const sold = b.sold;
   let best = null, bestQty = 0;
   Object.keys(sold).forEach(function (id) { if (sold[id] > bestQty) { best = id; bestQty = sold[id]; } });
-  if (best) out.push('Kue paling laku: ' + MENU[best].name + ' (' + bestQty + ' box terjual).');
+  if (best) out.push('Kue paling laku (' + b.label + '): ' + MENU[best].name + ' (' + bestQty + ' box terjual).');
   if (out.length === 0) out.push('Stok semua kue aman (masing-masing di atas 5 box). Belum ada pesanan yang perlu perhatian.');
+  /* BH17: jejak tanggal acuan — saran aturan tidak lagi identik tiap
+     hari saat data kosong; baris ini selalu menyebut tanggal data. */
+  out.push('Data penjualan acuan: ' + b.label + '.');
   return out;
 }
 /* ---- Knowledge base TANYA-JAWAB DASAR (identitas + hal dasar) ----
@@ -6024,13 +6075,35 @@ function qtyBoxForCake(text, id) {
      dikenal. "0." + string ini adalah nilai pecahannya. */
   var _b15parseFrac = function (s) {
     var toks = String(s || '').trim().split(/\s+/);
-    var digits = '', last = null;
+    var digits = '', last = null, afterPuluh = false;
     for (var i = 0; i < toks.length; i++) {
       var t = toks[i];
-      if (/^\d+$/.test(t)) { digits += t; last = t; continue; }
-      if (t === 'nol') { digits += '0'; last = '0'; continue; }
-      if (_b15num[t] != null) { digits += String(_b15num[t]); last = String(_b15num[t]); continue; }
-      if (_b15tens[t] != null) { digits += String(_b15tens[t]); last = String(_b15tens[t]); continue; }
+      if (/^\d+$/.test(t)) {
+        /* BH16-D-02: digit SATU angka sesudah "puluh" MENGGANTIKAN
+           digit satuan, bukan append — "dua puluh lima" -> "25",
+           bukan "205" (dulu "20" + append "5"). Digit multi-angka
+           tetap append (bukan bentuk baku sesudah "puluh"). */
+        if (afterPuluh && t.length === 1) { digits = digits.slice(0, -1) + t; last = t; }
+        else { digits += t; last = t; }
+        afterPuluh = false;
+        continue;
+      }
+      if (t === 'nol') {
+        if (afterPuluh) { digits = digits.slice(0, -1) + '0'; last = '0'; }
+        else { digits += '0'; last = '0'; }
+        afterPuluh = false;
+        continue;
+      }
+      if (_b15num[t] != null) {
+        var dv = String(_b15num[t]);
+        /* BH16-D-02: sama seperti digit — "dua puluh lima" -> "25".
+           "sepuluh" (= 10, dua digit) tidak menggantikan satuan. */
+        if (afterPuluh && dv.length === 1) { digits = digits.slice(0, -1) + dv; last = dv; }
+        else { digits += dv; last = dv; }
+        afterPuluh = false;
+        continue;
+      }
+      if (_b15tens[t] != null) { digits += String(_b15tens[t]); last = String(_b15tens[t]); afterPuluh = false; continue; }
       if (t === 'belas' || t === 'puluh') {
         if (last == null) return null;
         var d = parseInt(last, 10);
@@ -6038,6 +6111,10 @@ function qtyBoxForCake(text, id) {
         var nv = t === 'belas' ? 10 + d : d * 10;
         digits = digits.slice(0, digits.length - last.length) + String(nv);
         last = String(nv);
+        /* BH16-D-02: hanya "puluh" yang membuka slot satuan untuk
+           digit berikutnya; "belas" menutup ("dua belas" = 12 utuh,
+           digit sesudahnya append seperti semula). */
+        afterPuluh = (t === 'puluh');
         continue;
       }
       return null;
@@ -6052,9 +6129,371 @@ function qtyBoxForCake(text, id) {
     if (boxes !== Math.floor(boxes)) return '1,5 box';
     return (boxes > 99 ? 100 : boxes) + ' box';
   };
+  /* BH16-B-02/D-01: desimal x SATUAN BESAR/PULUH — "nol koma lima
+     ratus box" = 50 box, "dua koma lima puluh box" = 125 -> 99,
+     "0,5 ratus box" = 50, "1,5 puluh box" = 75. BH15 hanya menutup
+     desimal + lusin/pecahan, sehingga ekor satuan di sini ditelan
+     mentah oleh normalisasi BH14 di bawah ("lima ratus" -> 500,
+     "lima puluh" -> 50): "nol koma lima ratus box" jadi "nol koma
+     500 box" (99 box, padahal 50) dan "0,5 ratus box" jadi
+     "0,500 box" (ditolak reBad). Dihitung di sini, SEBELUM
+     normalisasi BH14, menjadi jumlah box bulat ((N + 0,M) x nilai
+     satuan; bukan bulat -> penanda "1,5 box" supaya reBad menolak;
+     > 99 -> "100 box" jalur overLimit). "puluh" sebagai satuan:
+     ekor "M puluh" adalah bilangan puluhan M x 10 ("lima puluh"
+     = 50), jadi pengalinya = digit pecahan sebagai bilangan 2 digit
+     ("5" -> 50, "50" -> 50, "20" -> 20): "dua koma lima puluh box"
+     = 2,5 x 50 = 125 -> 99; "1,5 puluh box" = 75. */
+  var _b15unitVal = { ratus: 100, ribu: 1000, juta: 1000000, miliar: 1000000000 };
+  var _b15decUnitBox = function (intPart, fracDigits, unit) {
+    var n = _b15parseNum(intPart);
+    if (n == null) return null;
+    var mult = unit === 'puluh' ? parseInt((String(fracDigits) + '0').slice(0, 2), 10) : _b15unitVal[unit];
+    if (mult == null || !(mult > 0)) return '1,5 box';
+    var v = n + (fracDigits ? parseFloat('0.' + fracDigits) : 0);
+    var boxes = v * mult;
+    if (boxes !== Math.floor(boxes)) return '1,5 box';
+    return (boxes > 99 ? 100 : boxes) + ' box';
+  };
+  /* BH17-B-03/B-04: penafsir angka-depan opsional untuk pola pecahan —
+     dipakai pola BH16-B-03 di bawah dan pola pecahan x satuan BH11.
+     Awalan boleh bilangan kata bulat ("dua" -> 2), desimal kata
+     ("dua koma lima" -> 2,5), atau digit ("2"/"2,5"). Null bila
+     awalan tidak bisa diparse (pola dibiarkan apa adanya). */
+  var _b17leadBase = function (lead) {
+    if (lead == null) return 0;
+    var dm = lead.match(/^(.*\S)\s+(?:koma|titik)\s+(.+)$/);
+    if (dm) {
+      var ln = _b15parseNum(dm[1]);
+      var lfd = _b15parseFrac(dm[2]);
+      if (ln == null || lfd == null) return null;
+      return ln + parseFloat('0.' + lfd);
+    }
+    if (/^\d+(?:[,.]\d+)?$/.test(lead)) return parseFloat(lead.replace(',', '.'));
+    var ln2 = _b15parseNum(lead);
+    if (ln2 == null) return null;
+    return ln2;
+  };
+  /* BH18-P-01..P-12: SATU normalisasi bersama desimal x satuan x
+     lusin / pecahan / ilmiah — pengganti tambal-pola per varian
+     (rekomendasi ronde 11-18 yang belum pernah dijalankan). Satu pass
+     di sini, SEBELUM pola BH16/BH15/BH14 di bawah: kenali frasa
+     kuantitas yang LANGSUNG mendahului nama kue (opsional "box" di
+     antaranya), parse dengan satu tata bahasa kecil, lalu ganti
+     dengan "N box" (bulat), "100 box" (> 99, jalur overLimit),
+     "1,5 box" (bukan bulat -> reBad menolak), atau "0 box" (nol).
+     Bila parse gagal total -> teks dibiarkan apa adanya (perilaku
+     lama tetap jalan, termasuk guard koma-ganda lama). Yang ditutup:
+     - desimal kata/digit x satuan (ratus/ribu/juta/miliar/puluh) x
+       lusin, dengan/tanpa box, dengan/tanpa perempat/pertiga
+       (P-01 s.d. P-05): "dua koma lima ratus lusin klepon" =
+       2,5 x 100 x 12 = 3000 -> 99; "0,05 puluh lusin" =
+       0,05 x 50 x 12 = 30. "puluh" sesudah desimal dibaca sebagai
+       bilangan puluhannya ("lima puluh" = 50, "nol lima puluh" =
+       50, "lima belas puluh" -> pengali 10, 2,15 x 10 = 21,5 tolak).
+     - "N puluh <kue>" tanpa box (P-06): "lima belas puluh klepon"
+       = 150 -> 99; "satu puluh klepon" = 10.
+     - desimal kata x puluh tanpa box (P-07): "dua koma satu puluh
+       klepon" = 2,1 x 10 = 21; "dua koma lima belas puluh klepon"
+       = 21,5 -> tolak.
+     - pecahan-depan x puluh x lusin (P-08): "setengah puluh lusin"
+       = 0,5 x 10 x 12 = 60; "dua setengah puluh lusin" = 300 -> 99.
+       Lead DESIMAL + pecahan + lusin tanpa angka dibaca desimal x
+       pecahan-lusin ("dua koma lima setengah lusin" = 2,5 x 6 = 15,
+       BH16-D-06), sedangkan lead BULAT dibaca (N + pecahan) x 12
+       ("dua setengah lusin" = 30).
+     - ilmiah x satuan/puluh/lusin (P-09 s.d. P-11): "1e2 ratus
+       klepon" = 100 x 100 -> 99; "1e1 puluh lusin" = 1200 -> 99;
+       "1,5e1 lusin" = 15 x 12 = 180 -> 99. Ilmiah tanpa satuan /
+       lusin ("1e2 box", "2,5e1 box") TIDAK dicocokkan -> tetap
+       ditolak reBad seperti sebelumnya.
+     - koma ganda (P-12): >= 2 kata "koma"/"titik" dalam frasa
+       kuantitas -> penanda "1,5 box" (tolak). */
+  var _b18unitVal = { ratus: 100, ribu: 1000, juta: 1000000, miliar: 1000000000 };
+  var _b18fracVal = { setengah: 1 / 2, seperempat: 1 / 4, sepertiga: 1 / 3 };
+  var _b18numWord = { nol: 0, satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9, sepuluh: 10, sebelas: 11, duabelas: 12, tigabelas: 13, empatbelas: 14, limabelas: 15, enambelas: 16, tujuhbelas: 17, delapanbelas: 18, sembilanbelas: 19 };
+  var _b18tensWord = { duapuluh: 20, tigapuluh: 30, empatpuluh: 40, limapuluh: 50, enampuluh: 60, tujuhpuluh: 70, delapanpuluh: 80, sembilanpuluh: 90 };
+  var _b18isNumTok = function (t) {
+    return /^\d+$/.test(t) || _b18numWord[t] != null || _b18tensWord[t] != null ||
+      t === 'seratus' || t === 'duaratus' || t === 'seribu' || t === 'sejuta' || t === 'semiliar' ||
+      t === 'ratus' || t === 'ribu' || t === 'juta' || t === 'miliar' || t === 'puluh' || t === 'belas';
+  };
+  var _b18isFracTok = function (t) {
+    return /^\d+$/.test(t) || _b18numWord[t] != null || _b18tensWord[t] != null || t === 'puluh' || t === 'belas';
+  };
+  /* Parser frasa bilangan kata -> bilangan bulat, atau null. Sama
+     seperti _b15parseNum, ditambah "puluh" sesudah belasan ("lima
+     belas puluh" = 150) dan "puluh" sendiri (= 10) — keduanya null
+     di _b15parseNum dan selama ini membuat "lima belas puluh
+     klepon" (P-06) dan "setengah puluh lusin" (P-08) jatuh. */
+  var _b18parseNum = function (toks) {
+    var total = 0, cur = 0, last = 0, seen = false;
+    var mult = { ratus: 100, ribu: 1000, juta: 1000000, miliar: 1000000000 };
+    for (var i = 0; i < toks.length; i++) {
+      var t = toks[i];
+      if (/^\d+$/.test(t)) { var dv = parseInt(t, 10); cur += dv; last = dv; seen = true; continue; }
+      if (_b18numWord[t] != null) { cur += _b18numWord[t]; last = _b18numWord[t]; seen = true; continue; }
+      if (_b18tensWord[t] != null) { cur += _b18tensWord[t]; last = _b18tensWord[t]; seen = true; continue; }
+      if (t === 'seratus') { cur += 100; last = 100; seen = true; continue; }
+      if (t === 'duaratus') { cur += 200; last = 200; seen = true; continue; }
+      if (t === 'seribu' || t === 'sejuta' || t === 'semiliar') {
+        total += t === 'seribu' ? 1000 : t === 'sejuta' ? 1000000 : 1000000000;
+        cur = 0; last = 0; seen = true; continue;
+      }
+      if (t === 'puluh') {
+        if (last >= 1 && last <= 19) { cur = cur - last + last * 10; last = last * 10; seen = true; continue; }
+        if (!seen) { cur = 10; last = 10; seen = true; continue; }
+        return null;
+      }
+      if (t === 'belas') {
+        if (last < 1 || last > 9) return null;
+        cur = cur - last + (last + 10); last = last + 10; seen = true; continue;
+      }
+      if (mult[t]) {
+        var m = mult[t];
+        /* BH18: "nol" sebelum satuan = 0 x satuan ("nol ratus" = 0,
+           "nol ribu" = 0), BUKAN 1 x satuan ("ratus" sendiri tetap
+           100; "dua ratus" tetap 200). */
+        if (m >= 1000) { total += cur === 0 ? (seen ? 0 : m) : cur * m; cur = 0; last = 0; }
+        else { var _b18base = last > 0 ? last : (seen ? 0 : 1); cur = cur - last + _b18base * m; last = _b18base * m; }
+        seen = true; continue;
+      }
+      return null;
+    }
+    if (!seen) return null;
+    return total + cur;
+  };
+  /* Bagian lusin di posisi i: [lusin] -> 12, [perempat|pertiga lusin]
+     -> 3/4, selain itu -> 1 (tidak makan token). */
+  var _b18lusinAt = function (w, i) {
+    if (w[i] === 'lusin') return { f: 12, n: 1 };
+    if ((w[i] === 'perempat' || w[i] === 'pertiga') && w[i + 1] === 'lusin')
+      return { f: w[i] === 'perempat' ? 3 : 4, n: 2 };
+    return { f: 1, n: 0 };
+  };
+  /* Konsumsi frasa bilangan (kata/digit) dari posisi i; null bila kosong. */
+  var _b18numAt = function (w, i) {
+    var j = i;
+    while (j < w.length && _b18isNumTok(w[j])) j++;
+    if (j === i) return null;
+    var v = _b18parseNum(w.slice(i, j));
+    if (v == null) return null;
+    return { v: v, n: j - i };
+  };
+  /* Konsumsi desimal kata "INT koma FRAC" dari posisi i; null bila
+     bukan desimal. Kembalikan {v, mult, n} — mult adalah pengali
+     "puluh" bila frasa pecahan mengandungnya ("lima puluh" -> 50),
+     selain itu 1. */
+  var _b18decWordAt = function (w, i) {
+    var ip = _b18numAt(w, i);
+    if (ip == null) return null;
+    var j = i + ip.n;
+    if (w[j] !== 'koma' && w[j] !== 'titik') return null;
+    j++;
+    var fs = j;
+    while (j < w.length && _b18isFracTok(w[j])) j++;
+    if (j === fs) return null;
+    var ft = w.slice(fs, j);
+    var pulIdx = -1;
+    for (var k = 0; k < ft.length; k++) if (ft[k] === 'puluh') pulIdx = k;
+    var fracDigits, mult = 1;
+    if (pulIdx >= 0) {
+      fracDigits = _b15parseFrac(ft.slice(0, pulIdx).join(' '));
+      if (fracDigits == null) return null;
+      var mv = _b18parseNum(ft);
+      mult = mv == null ? 10 : mv;
+    } else {
+      fracDigits = _b15parseFrac(ft.join(' '));
+      if (fracDigits == null) return null;
+    }
+    var v = ip.v + parseFloat('0.' + fracDigits);
+    return { v: v, mult: mult, n: j - i };
+  };
+  /* Satu parser kuantitas untuk window token w (tanpa "box" akhir).
+     Kembalikan jumlah box (boleh pecahan -> penanda tolak di pemanggil,
+     boleh 0), atau null bila frasa tidak dikenali sama sekali. */
+  var _b18parseQty = function (w) {
+    var n = w.length, i, p, lz, v;
+    /* (a) Pecahan-depan: [lead] FRAC [num] [lusin]. Lead boleh desimal
+       kata, desimal digit, atau bilangan bulat; boleh juga absen. */
+    var lead = 0, leadDec = false, hasLead = false;
+    var dw = _b18decWordAt(w, 0);
+    if (dw != null && (w[dw.n] === 'setengah' || w[dw.n] === 'seperempat' || w[dw.n] === 'sepertiga')) {
+      lead = dw.v; leadDec = true; hasLead = true; p = dw.n;
+    } else if (/^\d+[,.]\d+$/.test(w[0] || '') && (w[1] === 'setengah' || w[1] === 'seperempat' || w[1] === 'sepertiga')) {
+      lead = parseFloat(w[0].replace(',', '.')); leadDec = true; hasLead = true; p = 1;
+    } else {
+      var ln = _b18numAt(w, 0);
+      if (ln != null && (w[ln.n] === 'setengah' || w[ln.n] === 'seperempat' || w[ln.n] === 'sepertiga')) {
+        lead = ln.v; leadDec = false; hasLead = true; p = ln.n;
+      }
+    }
+    var f0 = hasLead ? p : 0;
+    if (w[f0] === 'setengah' || w[f0] === 'seperempat' || w[f0] === 'sepertiga') {
+      var fv = _b18fracVal[w[f0]];
+      var q = f0 + 1;
+      var nn = _b18numAt(w, q);
+      var nv = 1, nq = q;
+      if (nn != null) { nv = nn.v; nq = q + nn.n; }
+      var lzA = _b18lusinAt(w, nq);
+      if ((nn != null || lzA.n > 0) && nq + lzA.n === n) {
+        if (nn == null) return leadDec ? lead * fv * lzA.f : (lead + fv) * lzA.f;
+        return (lead + fv) * nv * lzA.f;
+      }
+    }
+    /* (b) Desimal kata: INT koma FRAC [satuan] [lusin]. */
+    var dw2 = _b18decWordAt(w, 0);
+    if (dw2 != null) {
+      var p2 = dw2.n, mult2 = dw2.mult;
+      if (w[p2] === 'ratus' || w[p2] === 'ribu' || w[p2] === 'juta' || w[p2] === 'miliar') {
+        if (mult2 !== 1) return null;
+        mult2 = _b18unitVal[w[p2]]; p2++;
+      }
+      var lzB = _b18lusinAt(w, p2);
+      if (p2 + lzB.n === n) return dw2.v * mult2 * lzB.f;
+    }
+    /* (c) Desimal digit: "2,5" [satuan] [lusin]. "puluh" sesudah
+       desimal digit = digit pecahan x 10 ("1,5 puluh" -> 50,
+       "0,05 puluh" -> 50). */
+    if (/^\d+[,.]\d+$/.test(w[0] || '')) {
+      var fd = w[0].split(/[,.]/)[1];
+      var dv = parseFloat(w[0].replace(',', '.'));
+      var p3 = 1, mult3 = 1;
+      if (w[1] === 'ratus' || w[1] === 'ribu' || w[1] === 'juta' || w[1] === 'miliar') { mult3 = _b18unitVal[w[1]]; p3 = 2; }
+      else if (w[1] === 'puluh') { mult3 = parseInt(fd, 10) * 10; p3 = 2; }
+      var lzC = _b18lusinAt(w, p3);
+      if (p3 + lzC.n === n) return dv * mult3 * lzC.f;
+    }
+    /* (d) Notasi ilmiah: "1e2"/"1,5e1" [satuan] [lusin]. WAJIB ada
+       satuan atau lusin — tanpa itu ("1e2 box") bukan jumlah. */
+    if (/^\d+(?:[,.]\d+)?e[+-]?\d+$/i.test(w[0] || '')) {
+      var sv = parseFloat(w[0].replace(',', '.'));
+      var p4 = 1, mult4 = 1, has4 = false;
+      if (w[1] === 'ratus' || w[1] === 'ribu' || w[1] === 'juta' || w[1] === 'miliar') { mult4 = _b18unitVal[w[1]]; p4 = 2; has4 = true; }
+      else if (w[1] === 'puluh') { mult4 = 10; p4 = 2; has4 = true; }
+      var lzD = _b18lusinAt(w, p4);
+      if (lzD.n > 0) has4 = true;
+      if (has4 && p4 + lzD.n === n) return sv * mult4 * lzD.f;
+    }
+    /* (e) Bilangan polos: [num] [lusin]; "selusin" = 12. */
+    if (w[0] === 'selusin') {
+      var lzE = _b18lusinAt(w, 1);
+      if (1 + lzE.n === n) return 12 * lzE.f;
+    } else {
+      var nn5 = _b18numAt(w, 0);
+      if (nn5 != null) {
+        var lzF = _b18lusinAt(w, nn5.n);
+        if (nn5.n + lzF.n === n) return nn5.v * lzF.f;
+      }
+    }
+    return null;
+  };
+  /* Terapkan parser bersama pada frasa kuantitas yang langsung
+     mendahului nama kue ini. Token dihitung mundur dari nama kue;
+     koma (",") di akhir token TIDAK dikupas — angka sebelum koma
+     ("5000, 5 klepon") adalah angka lain, bukan bagian kuantitas. */
+  var _b18pos = low.indexOf(MENU[id].name.toLowerCase());
+  if (_b18pos === -1) _b18pos = low.indexOf(id);
+  if (_b18pos !== -1) {
+    var _b18qt = /^(?:\d+|\d+[,.]\d+|\d+(?:[,.]\d+)?e[+-]?\d+|nol|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|duabelas|tigabelas|empatbelas|limabelas|enambelas|tujuhbelas|delapanbelas|sembilanbelas|duapuluh|tigapuluh|empatpuluh|limapuluh|enampuluh|tujuhpuluh|delapanpuluh|sembilanpuluh|seratus|duaratus|seribu|sejuta|semiliar|ratus|ribu|juta|miliar|puluh|belas|koma|titik|lusin|perempat|pertiga|setengah|seperempat|sepertiga|box|selusin)$/i;
+    var _b18pre = low.slice(0, _b18pos);
+    var _b18toks = [];
+    var _b18tre = /\S+/g, _b18tm;
+    while ((_b18tm = _b18tre.exec(_b18pre)) !== null) {
+      var _b18w = _b18tm[0].replace(/^[.;:!?'"()\[\]]+|[.;:!?'"()\[\]]+$/g, '');
+      _b18toks.push({ w: _b18w, start: _b18tm.index });
+    }
+    var _b18i = _b18toks.length;
+    while (_b18i > 0 && _b18qt.test(_b18toks[_b18i - 1].w)) _b18i--;
+    var _b18win = _b18toks.slice(_b18i);
+    if (_b18win.length > 0) {
+      var _b18words = _b18win.map(function (t) { return t.w; });
+      if (_b18words[_b18words.length - 1] === 'box') _b18words.pop();
+      var _b18res = null;
+      var _b18seps = 0;
+      for (var _b18k = 0; _b18k < _b18words.length; _b18k++)
+        if (_b18words[_b18k] === 'koma' || _b18words[_b18k] === 'titik') _b18seps++;
+      if (_b18seps >= 2) _b18res = 'REJ';
+      else if (_b18words.length > 0) _b18res = _b18parseQty(_b18words);
+      if (_b18res != null) {
+        var _b18rep;
+        /* BH18: jepit galat floating-point (mis. 2,2 x 25 x 3 =
+           165,00000000000003; sepertiga x 10 x 12 = 39,9999...) ke
+           bilangan bulat terdekat bila selisihnya < 1e-9 — kalau
+           tidak, kasus bulat tertolak dan kasus pecahan lolos. */
+        if (typeof _b18res === 'number' && Math.abs(_b18res - Math.round(_b18res)) < 1e-9) _b18res = Math.round(_b18res);
+        if (_b18res === 'REJ' || _b18res !== Math.floor(_b18res)) _b18rep = '1,5 box ';
+        else if (_b18res === 0) _b18rep = '0 box ';
+        else if (_b18res > 99) _b18rep = '100 box ';
+        else _b18rep = _b18res + ' box ';
+        low = low.slice(0, _b18win[0].start) + _b18rep + low.slice(_b18pos);
+      }
+    }
+  }
+  /* BH16-B-03: pecahan DI DEPAN angka — "setengah dua lusin" = 12 box,
+     "setengah lima box" = 2,5 box -> ditolak. HARUS SEBELUM pola
+     pecahan biasa di bawah: tanpa ini "setengah" diabaikan begitu saja
+     dan "dua lusin" dibaca telanjang (24 box). "setengah ratus lusin"
+     ikut tertutup (BH16-D-05): "ratus" adalah token bilangan (= 100)
+     bagi _b15parseNum, jadi 0,5 x 100 lusin = 600 -> "100 box"
+     (jalur overLimit). Bukan bulat -> penanda "1,5 box" supaya reBad
+     di bawah menolaknya, seperti "setengah box".
+     BH17-B-03/B-04: angka-depan OPSIONAL ikut dihitung — "dua
+     setengah ratus" = (2 + 0,5) x 100 = 250 -> 99, "dua koma lima
+     setengah ratus" = (2,5 + 0,5) x 100 = 300 -> 99. Tanpa ini pola
+     hanya mencocokkan substring "setengah ratus box" dan membuang
+     awalan "dua"/"dua koma lima". "N setengah lusin" TIDAK ikut
+     tertutup: pola ini menuntut bilangan sesudah pecahan, jadi
+     "dua setengah lusin box" tetap jatuh ke pola setengah-lusin
+     (= 30 box). Koma ganda -> penanda "1,5 box" (guard seperti
+     pola (1)). */
+  low = low.replace(new RegExp('\\b(?:(' + _b15intPhrase + '\\s+(?:koma|titik)\\s+' + _b15fracPhrase + '|' + _b15intPhrase + '|\\d+(?:[,.]\\d+)?)\\s+)?(setengah|seperempat|sepertiga)\\s+' + _b15intPhrase + '\\s+(lusin\\s+box|box)\\b', 'g'), function (m, lead, _g2, _g3, _g4, f, numPart, unit, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box';
+    var base = _b17leadBase(lead);
+    if (base == null) return m;
+    var n = _b15parseNum(numPart);
+    if (n == null) return m;
+    var v = (base + (f === 'setengah' ? 1 / 2 : f === 'seperempat' ? 1 / 4 : 1 / 3)) * n * (unit.indexOf('lusin') === 0 ? 12 : 1);
+    if (v !== Math.floor(v)) return '1,5 box';
+    return (v > 99 ? 100 : v) + ' box';
+  });
+  /* BH16-D-06: desimal KATA + pecahan-lusin — "dua koma lima setengah
+     lusin" = 2,5 x 6 = 15 box (bacaan harfiah: desimal dikali pecahan
+     lusin). Tanpa ini BH15(1) gagal ("setengah" menyela antara
+     pecahan dan "lusin"), lalu normalisasi BH14 mengubah "lima" jadi
+     "5" dan pola setengah-lusin membaca "5 setengah lusin" = 66 box
+     (salah di semua bacaan). Bukan bulat -> penanda "1,5 box".
+     BH17-D-01: guard koma-ganda seperti pola (1) — "dua koma lima
+     koma lima setengah lusin box" menelan ekor "lima koma lima
+     setengah lusin" (= 33 box) dan membuang "dua koma" di depannya;
+     bila tepat sebelum frasa yang cocok masih ada "koma"/"titik"
+     yang tidak tercakup, frasanya malformed -> penanda "1,5 box". */
+  low = low.replace(new RegExp('\\b' + _b15intPhrase + '\\s+(?:koma|titik)\\s+' + _b15fracPhrase + '\\s+(setengah|seperempat|sepertiga)\\s+lusin\\s+box\\b', 'g'), function (m, intPart, fracPart, f, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box';
+    var fd = _b15parseFrac(fracPart);
+    if (fd == null) return m;
+    var r = _b15decLusinBox(intPart, fd, f === 'setengah' ? 6 : f === 'seperempat' ? 3 : 4);
+    return r == null ? m : r;
+  });
+  /* BH16-D-03 (keputusan koordinator F05): notasi ilmiah x lusin
+     dipahami sebagai bilangan — "1e2 lusin box" = 100 lusin = 1200
+     box -> 99 overLimit (sesuai tabel repro hunt + driver B16-F05),
+     BUKAN ditolak. "1e2 box" tanpa lusin tetap ditolak reBad seperti
+     sebelumnya. HARUS sebelum pola lusin di bawah. */
+  low = low.replace(/(^| )([0-9]+)e([+-]?[0-9]+) +(lusin|perempat|pertiga)(?= |$)/g, function (m, pre, base, exp, unit) {
+    var v = parseInt(base, 10) * Math.pow(10, parseInt(exp, 10));
+    if (!isFinite(v) || v !== Math.floor(v) || v < 0) return pre + '1,5 box';
+    return pre + v + ' ' + unit;
+  });
   /* (1) Desimal KATA + lusin/pecahan: "dua koma lima lusin" = 30 box,
-     "satu koma lima pertiga lusin" = 6 box, "nol koma lima lusin" = 6. */
-  low = low.replace(new RegExp('\\b' + _b15intPhrase + '\\s+(?:koma|titik)\\s+' + _b15fracPhrase + '\\s+(?:(perempat|pertiga)\\s+)?lusin\\s+box\\b', 'g'), function (m, intPart, fracPart, frac) {
+     "satu koma lima pertiga lusin" = 6 box, "nol koma lima lusin" = 6.
+     BH16-D-03: koma ganda ("dua koma lima koma lima lusin box") —
+     pola ini menelan ekor "lima koma lima lusin" = 66 box dan
+     membuang "dua koma" di depannya. Bila tepat sebelum frasa yang
+     cocok masih ada "koma"/"titik" yang tidak tercakup, frasanya
+     malformed -> penanda "1,5 box" supaya reBad menolaknya. */
+  low = low.replace(new RegExp('\\b' + _b15intPhrase + '\\s+(?:koma|titik)\\s+' + _b15fracPhrase + '\\s+(?:(perempat|pertiga)\\s+)?lusin\\s+box\\b', 'g'), function (m, intPart, fracPart, frac, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box';
     var fd = _b15parseFrac(fracPart);
     if (fd == null) return m;
     var r = _b15decLusinBox(intPart, fd, frac === 'perempat' ? 3 : frac === 'pertiga' ? 4 : 12);
@@ -6067,9 +6506,44 @@ function qtyBoxForCake(text, id) {
     var r = _b15decLusinBox(intPart, fracDigits, frac === 'perempat' ? 3 : frac === 'pertiga' ? 4 : 12);
     return r == null ? m : r;
   });
+  /* BH16-B-02 (1b) Desimal KATA + satuan besar/puluh: "nol koma
+     lima ratus box" = 50 box, "nol koma dua lima ratus box" = 25,
+     "nol koma nol lima ribu box" = 50, "dua koma lima puluh box"
+     = 125 -> 99. HARUS sesudah (1)/(2) (yang menuntut "lusin") dan
+     SEBELUM normalisasi BH14 — kalau tidak, "lima ratus" jadi
+     "500" dan ekornya ditelan sebagai jumlah box. Regex backtrack
+     frasa pecahan bila perlu ("lima puluh" -> pecahan "lima" +
+     satuan "puluh"). */
+  low = low.replace(new RegExp('\\b' + _b15intPhrase + '\\s+(?:koma|titik)\\s+' + _b15fracPhrase + '\\s+(ratus|ribu|juta|miliar|puluh)\\s+box\\b', 'g'), function (m, intPart, fracPart, unit) {
+    var fd = _b15parseFrac(fracPart);
+    if (fd == null) return m;
+    var r = _b15decUnitBox(intPart, fd, unit);
+    return r == null ? m : r;
+  });
+  /* BH16-D-01 (2b) Desimal DIGIT + satuan besar/puluh: "0,5 ratus
+     box" = 50, "1,5 puluh box" = 75, "0,25 ratus box" = 25,
+     "2,5 ratus box" = 250 -> 99. "2,5 box" (tanpa satuan) tidak
+     tersentuh — tetap ditolak reBad; "0,5 lusin" sudah ditangani
+     (2) di atas. */
+  low = low.replace(/\b(\d+)[,.](\d+)\s+(ratus|ribu|juta|miliar|puluh)\s+box\b/g, function (m, intPart, fracDigits, unit) {
+    var r = _b15decUnitBox(intPart, fracDigits, unit);
+    return r == null ? m : r;
+  });
   /* (3) Urutan terbalik "N lusin setengah/seperempat/sepertiga":
      "dua lusin setengah" = 30 box, "nol lusin setengah" = 6 box. */
   low = low.replace(new RegExp('\\b' + _b15intPhrase + '\\s+lusin\\s+(setengah|seperempat|sepertiga)\\s+box\\b', 'g'), function (m, intPart, f) {
+    var n = _b15parseNum(intPart);
+    if (n == null) return m;
+    var fb = f === 'setengah' ? 6 : f === 'seperempat' ? 3 : 4;
+    var boxes = n * 12 + fb;
+    return (boxes > 99 ? 100 : boxes) + ' box';
+  });
+  /* BH16-D-04: "N lusin setengah/seperempat/sepertiga lusin" —
+     "dua lusin setengah lusin" = 30 box. Tanpa ini pola setengah-lusin
+     di bawah menelan "setengah lusin box" saja (6 box) dan "dua lusin"
+     di depannya diabaikan. Sama seperti BH15(3) di atas, hanya dengan
+     kata "lusin" kedua. */
+  low = low.replace(new RegExp('\\b' + _b15intPhrase + '\\s+lusin\\s+(setengah|seperempat|sepertiga)\\s+lusin\\s+box\\b', 'g'), function (m, intPart, f) {
     var n = _b15parseNum(intPart);
     if (n == null) return m;
     var fb = f === 'setengah' ? 6 : f === 'seperempat' ? 3 : 4;
@@ -6113,9 +6587,21 @@ function qtyBoxForCake(text, id) {
   low = low.replace(new RegExp('\\b(?:' + _oneAlt + '\\s+ratus|seratus)\\s+(?:' + _oneAlt + '\\s+puluh\\s+(?:' + _oneAlt + '\\s+)?|' + _oneAlt + '\\s+)?(?:(miliar|juta|ribu)\\s+)?box\\b', 'g'), '100 box');
   /* "N puluh/belas" + satuan besar: "dua puluh ribu", "dua belas juta". */
   low = low.replace(new RegExp('\\b(?:' + _oneAlt + '\\s+(?:puluh|belas)|' + _tensWord + ')\\s+(miliar|juta|ribu)\\s+box\\b', 'g'), '100 box');
-  /* Pecahan x satuan: "setengah juta" = 500.000, "setengah ratus" = 50. */
-  low = low.replace(/\b(setengah|seperempat|sepertiga)\s+(ratus|ribu|juta|miliar)\s+box\b/g, function (m, f, u) {
-    var v = _fracVal[f] * _unitVal[u];
+  /* Pecahan x satuan: "setengah juta" = 500.000, "setengah ratus" = 50.
+     BH17-B-03/B-04: angka di DEPAN pecahan ikut dihitung — "dua
+     setengah ratus" = (2 + 0,5) x 100 = 250 -> 99, "dua koma lima
+     setengah ratus" = (2,5 + 0,5) x 100 = 300 -> 99. Tanpa ini pola
+     hanya mencocokkan substring "setengah ratus box" dan membuang
+     awalan "dua"/"dua koma lima". Awalan ditafsir _b17leadBase di
+     atas (bilangan kata bulat, desimal kata "N koma M", atau digit).
+     Koma ganda ("dua koma lima koma lima setengah ratus box") ->
+     penanda "1,5 box" supaya reBad menolaknya (guard seperti
+     pola (1)). */
+  low = low.replace(new RegExp('\\b(?:(' + _b15intPhrase + '\\s+(?:koma|titik)\\s+' + _b15fracPhrase + '|' + _b15intPhrase + '|\\d+(?:[,.]\\d+)?)\\s+)?(setengah|seperempat|sepertiga)\\s+(ratus|ribu|juta|miliar)\\s+box\\b', 'g'), function (m, lead, _g2, _g3, _g4, f, u, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box';
+    var base = _b17leadBase(lead);
+    if (base == null) return m;
+    var v = (base + _fracVal[f]) * _unitVal[u];
     if (v !== Math.floor(v)) return '1,5 box';
     return (v > 99 ? 100 : v) + ' box';
   });
@@ -6272,6 +6758,192 @@ function qtyBoxForCake(text, id) {
   low = low.replace(/\b(nol|satu|dua|tiga|empat|lima|enam|tujuh|delapan|sembilan|sepuluh|sebelas|duabelas|tigabelas|empatbelas|limabelas|enambelas|tujuhbelas|delapanbelas|sembilanbelas|duapuluh|tigapuluh|empatpuluh|limapuluh|enampuluh|tujuhpuluh|delapanpuluh|sembilanpuluh|seratus|duaratus|seribu|sejuta|semiliar)\s+box\b/g, function (m, w) {
     var nums = { nol: 0, satu: 1, dua: 2, tiga: 3, empat: 4, lima: 5, enam: 6, tujuh: 7, delapan: 8, sembilan: 9, sepuluh: 10, sebelas: 11, duabelas: 12, tigabelas: 13, empatbelas: 14, limabelas: 15, enambelas: 16, tujuhbelas: 17, delapanbelas: 18, sembilanbelas: 19, duapuluh: 20, tigapuluh: 30, empatpuluh: 40, limapuluh: 50, enampuluh: 60, tujuhpuluh: 70, delapanpuluh: 80, sembilanpuluh: 90, seratus: 100, duaratus: 200, seribu: 1000, sejuta: 1000000, semiliar: 1000000000 };
     return nums[w] + ' box';
+  });
+  /* BH16-B-01: kuantitas TANPA kata "box" — "berapa harga 5 klepon?"
+     selama ini jatuh ke default 1 box (harga satuan saja), padahal
+     kuantitasnya disebut jelas. Semua pola di atas menuntut "box";
+     di sini, SESUDAH semua normalisasi kata-jadi-digit (jadi teks
+     sudah berbentuk digit: "dua puluh" -> "20", "dua koma lima
+     lusin" -> "2 koma 5 lusin"), kenali frasa kuantitas yang
+     LANGSUNG mendahului nama kue ini dan ubah jadi "N box" supaya
+     mesin mentions/reBad di bawah memakainya persis seperti bentuk
+     ber-"box". Konservatif: angka HANYA dibaca sebagai kuantitas
+     bila langsung mendahului nama kue atau kata satuan
+     (lusin/perempat/pertiga/setengah/koma) — angka lain (harga,
+     tanggal) tidak tersentuh. "berapa harga klepon?" (tanpa angka)
+     tetap default 1 box. Urutan: desimal+lusin dulu, lalu pecahan
+     lusin, lalu lusin polos, lalu angka polos; bentuk pecahan tanpa
+     lusin ("setengah klepon", "20 setengah klepon") jadi penanda
+     "1,5 box" supaya ditolak seperti "setengah box"/"2,5 box".
+     BH16-D-03 (bagian tanpa-"box"): notasi ilmiah sebelum
+     lusin/nama kue ("1e2 lusin klepon", "1e2 klepon") BUKAN jumlah
+     — jadi penanda "1,5 box" supaya reBad menolaknya, seperti
+     "1e2 box". HARUS sebelum pola lusin di bawah: tanpa ini "2
+     lusin" di dalam "1e2 lusin" ikut tercocok (12 box). */
+  var _b16esc = function (s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); };
+  var _b16cakeAlt = _b16esc(MENU[id].name.toLowerCase());
+  if (id !== MENU[id].name.toLowerCase()) _b16cakeAlt += '|' + _b16esc(id);
+  var _b16cake = '((?:kue\\s+)?(?:' + _b16cakeAlt + '))';
+  var _b16decBox = function (intPart, fracJoined, perBox) {
+    var v = parseInt(intPart, 10) + parseFloat('0.' + fracJoined);
+    var boxes = v * perBox;
+    if (boxes !== Math.floor(boxes)) return '1,5 box';
+    return (boxes > 99 ? 100 : boxes) + ' box';
+  };
+  low = low.replace(new RegExp('\\b\\d+e[+-]?\\d+\\s*(?:(?:lusin|perempat|pertiga)\\s+)?' + _b16cake, 'g'), function (m, cake) {
+    return '1,5 box ' + cake;
+  });
+  /* Desimal DIGIT + lusin: "1,5 lusin klepon" = 18 box. */
+  low = low.replace(new RegExp('\\b(\\d+)[,.](\\d+)\\s+(?:(perempat|pertiga)\\s+)?lusin\\s+' + _b16cake, 'g'), function (m, ip, fd, frac, cake) {
+    return _b16decBox(ip, fd, frac === 'perempat' ? 3 : frac === 'pertiga' ? 4 : 12) + ' ' + cake;
+  });
+  /* Desimal KATA + lusin (sudah jadi digit: "2 koma 5 lusin" = 30,
+     "2 koma 2 5 lusin" = 27 — token pecahan digabung seperti
+     BH10-B-03: "0 5" -> "05", "2 5" -> "25").
+     BH16-D-03: koma ganda tanpa "box" ("dua koma lima koma lima
+     lusin klepon") — pola ini menelan ekornya (= 66 box); bila
+     tepat sebelum frasa yang cocok masih ada "koma"/"titik" yang
+     tidak tercakup, frasanya malformed -> penanda "1,5 box". */
+  low = low.replace(new RegExp('\\b(\\d+)\\s+(?:koma|titik)\\s+(\\d+(?:\\s+\\d+)*)\\s+(?:(perempat|pertiga)\\s+)?lusin\\s+' + _b16cake, 'g'), function (m, ip, ft, frac, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    return _b16decBox(ip, ft.replace(/\s+/g, ''), frac === 'perempat' ? 3 : frac === 'pertiga' ? 4 : 12) + ' ' + cake;
+  });
+  /* BH17-D-02/D-03/D-04: desimal KATA + satuan besar/puluh TANPA
+     "box" — "dua koma lima ratus klepon" = 250 -> 99, "nol koma lima
+     ratus klepon" = 50, "dua koma lima puluh klepon" = 125 -> 99.
+     Padanan tanpa-box dari BH16-B-02 (1b). HARUS sebelum pola desimal
+     tanpa-lusin di bawah: normalisasi BH14 sudah mengubah "lima
+     ratus" -> 500 dan "lima puluh" -> 50, jadi teks di sini berbentuk
+     "2 koma 500 klepon" / "2 koma 50 klepon" — token sesudah koma
+     adalah (pecahan x nilai satuan). Nilai satuan U dicoba dari besar
+     ke kecil (miliar/juta/ribu/ratus), lalu "puluh" (token kelipatan
+     10, >= 20): D=500 -> 2,5 x 100; D=50 -> 2,5 x 50; D=20 -> 2,2 x
+     20 (= 44, sama seperti bentuk ber-"box"). Token pecahan boleh
+     lebih dari satu ("0 koma 0 500 klepon" = 0,05 x 100 = 5): hanya
+     token TERAKHIR yang dibaca sebagai nilai satuan, token
+     sebelumnya adalah digit pecahan. D yang bukan kelipatan satuan
+     ("5", "15", "25") bukan satuan — dibiarkan apa adanya supaya
+     pola desimal tanpa-lusin di bawah menolaknya. D=10 sengaja TIDAK
+     dibaca "puluh" ("dua koma sepuluh" = 2,10 -> ditolak, seperti
+     ber-"box"). Koma ganda -> penanda "1,5 box" (guard seperti
+     pola (1)). Bukan bulat -> "1,5 box"; > 99 -> "100 box". */
+  var _b17units = [1000000000, 1000000, 1000, 100];
+  low = low.replace(new RegExp('\\b(\\d+)\\s+(?:koma|titik)\\s+(\\d+(?:\\s+\\d+)*)\\s+' + _b16cake, 'g'), function (m, ip, ft, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    var toks = ft.split(/\s+/);
+    var d = parseInt(toks[toks.length - 1], 10);
+    var unit = null, mm = null;
+    for (var _ui = 0; _ui < _b17units.length; _ui++) {
+      var _u = _b17units[_ui];
+      if (d % _u === 0 && d / _u >= 1) { unit = _u; mm = d / _u; break; }
+    }
+    if (unit == null && d % 10 === 0 && d >= 20) { unit = d; mm = d / 10; }
+    if (unit == null) return m;
+    var digits = toks.slice(0, -1).join('') + String(mm);
+    var v = parseInt(ip, 10) + parseFloat('0.' + digits);
+    var boxes = v * unit;
+    if (boxes !== Math.floor(boxes)) return '1,5 box ' + cake;
+    return (boxes > 99 ? 100 : boxes) + ' box ' + cake;
+  });
+  /* Desimal TANPA lusin ("1,5 klepon", "dua koma lima klepon") bukan
+     jumlah box bulat — penanda invalid seperti "2,5 box". */
+  low = low.replace(new RegExp('\\b(\\d+)[,.](\\d+)\\s+' + _b16cake, 'g'), function (m, ip, fd, cake) {
+    return '1,5 box ' + cake;
+  });
+  low = low.replace(new RegExp('\\b(\\d+)\\s+(?:koma|titik)\\s+(\\d+(?:\\s+\\d+)*)\\s+' + _b16cake, 'g'), function (m, ip, ft, cake) {
+    return '1,5 box ' + cake;
+  });
+  /* "N lusin setengah/seperempat/sepertiga": "2 lusin setengah
+     klepon" = 30 box.
+     BH17-D-06: guard koma-ganda — "dua koma lima koma lima lusin
+     setengah klepon" menelan ekor "5 lusin setengah" (= 66 box);
+     bila tepat sebelum frasa yang cocok masih ada "koma"/"titik"
+     yang tidak tercakup, frasanya malformed -> penanda "1,5 box". */
+  low = low.replace(new RegExp('\\b(\\d+)\\s+lusin\\s+(setengah|seperempat|sepertiga)\\s+' + _b16cake, 'g'), function (m, n, f, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    var fb = f === 'setengah' ? 6 : f === 'seperempat' ? 3 : 4;
+    var boxes = parseInt(n, 10) * 12 + fb;
+    return (boxes > 99 ? '100 box' : boxes + ' box') + ' ' + cake;
+  });
+  /* BH17-B-01/B-02: pecahan DI DEPAN angka TANPA "box" — padanan
+     tanpa-box dari BH16-B-03. Teks di sini sudah berbentuk digit
+     ("setengah 2 lusin klepon", "setengah 5 klepon"): pecahan x N x
+     (12 bila "lusin", 1 bila langsung nama kue). "setengah 2 lusin
+     klepon" = 12 box; "setengah 5 klepon" = 2,5 box -> penanda
+     "1,5 box" supaya reBad menolaknya. HARUS sebelum pola "Pecahan
+     + lusin" di bawah, kalau tidak "2 lusin" di dalamnya dibaca
+     telanjang (24 box). Koma ganda -> penanda "1,5 box". */
+  low = low.replace(new RegExp('\\b(setengah|seperempat|sepertiga)\\s+(\\d+)\\s+(?:(lusin)\\s+)?' + _b16cake, 'g'), function (m, f, n, lusin, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    var v = (f === 'setengah' ? 1 / 2 : f === 'seperempat' ? 1 / 4 : 1 / 3) * parseInt(n, 10) * (lusin ? 12 : 1);
+    if (v !== Math.floor(v)) return '1,5 box ' + cake;
+    return (v > 99 ? 100 : v) + ' box ' + cake;
+  });
+  /* BH17-D-05: pecahan x satuan x lusin TANPA "box" — "setengah ratus
+     lusin klepon" = 0,5 x 100 x 12 = 600 -> 99. Padanan tanpa-box
+     dari BH16-D-05 (yang ber-"box" sudah benar). "ratus" di sini
+     masih berbentuk kata: normalisasi BH14 tidak mengubah "setengah
+     ratus" (tidak ada angka/kata bilangan di depannya). */
+  low = low.replace(new RegExp('\\b(setengah|seperempat|sepertiga)\\s+(ratus|ribu|juta|miliar)\\s+lusin\\s+' + _b16cake, 'g'), function (m, f, u, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    var v = _fracVal[f] * _unitVal[u] * 12;
+    if (v !== Math.floor(v)) return '1,5 box ' + cake;
+    return (v > 99 ? 100 : v) + ' box ' + cake;
+  });
+  /* BH17-B-05: "N setengah <satuan>" TANPA "box" — padanan tanpa-box
+     dari BH17-B-03: "dua setengah ratus klepon" = (2 + 0,5) x 100 =
+     250 -> 99; "setengah ratus klepon" = 50. Awalan N boleh bilangan
+     bulat digit atau desimal kata ("2 koma 5 setengah ratus
+     klepon" = (2,5 + 0,5) x 100 = 300 -> 99). Bukan bulat ->
+     penanda "1,5 box"; > 99 -> "100 box". Koma ganda -> penanda
+     "1,5 box". */
+  low = low.replace(new RegExp('\\b(?:(\\d+)\\s+(?:koma|titik)\\s+(\\d+(?:\\s+\\d+)*)|(\\d+))?\\s*(setengah|seperempat|sepertiga)\\s+(ratus|ribu|juta|miliar)\\s+' + _b16cake, 'g'), function (m, ip, ft, n, f, u, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    var base = 0;
+    if (ip != null) base = parseInt(ip, 10) + parseFloat('0.' + ft.replace(/\s+/g, ''));
+    else if (n != null) base = parseInt(n, 10);
+    var v = (base + _fracVal[f]) * _unitVal[u];
+    if (v !== Math.floor(v)) return '1,5 box ' + cake;
+    return (v > 99 ? 100 : v) + ' box ' + cake;
+  });
+  /* Pecahan + lusin: "setengah lusin klepon" = 6, "2 setengah lusin
+     klepon" = 30.
+     BH17-D-06: guard koma-ganda (seperti pola di atas) — "dua koma
+     lima koma lima setengah lusin klepon" menelan ekor "5 setengah
+     lusin" (= 66 box). */
+  low = low.replace(new RegExp('\\b(?:(\\d+)\\s+)?(setengah|seperempat|sepertiga)\\s+lusin\\s+' + _b16cake, 'g'), function (m, n, f, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    var fb = f === 'setengah' ? 6 : f === 'seperempat' ? 3 : 4;
+    return (((parseInt(n, 10) || 0) * 12) + fb) + ' box ' + cake;
+  });
+  /* "N perempat/pertiga lusin": "2 perempat lusin klepon" = 6.
+     BH17-D-06: guard koma-ganda (seperti pola di atas). */
+  low = low.replace(new RegExp('\\b(?:(\\d+)\\s+)?(perempat|pertiga)\\s+lusin\\s+' + _b16cake, 'g'), function (m, n, f, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    var fb = f === 'perempat' ? 3 : 4;
+    var nn = n == null ? 1 : parseInt(n, 10);
+    return (nn * fb) + ' box ' + cake;
+  });
+  /* Lusin polos: "2 lusin klepon" = 24, "0 lusin klepon" = 0 box,
+     "lusin klepon" = 12.
+     BH17-D-06: guard koma-ganda (seperti pola di atas). */
+  low = low.replace(new RegExp('\\b(?:(\\d+)\\s+)?lusin\\s+' + _b16cake, 'g'), function (m, n, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    var nn = n == null ? 1 : parseInt(n, 10);
+    return (nn * 12) + ' box ' + cake;
+  });
+  low = low.replace(new RegExp('\\bselusin\\s+' + _b16cake, 'g'), function (m, cake, offset, str) {
+    if (/(?:koma|titik)\s*$/.test(str.slice(0, offset))) return '1,5 box ' + cake;
+    return '12 box ' + cake;
+  });
+  /* Pecahan TANPA lusin ("setengah klepon", "20 setengah klepon",
+     "3 perempat klepon") bukan jumlah box bulat — penanda invalid. */
+  low = low.replace(new RegExp('\\b(?:(\\d+)\\s+)?(setengah|seperempat|sepertiga|perempat|pertiga)\\s+' + _b16cake, 'g'), function (m, n, f, cake) {
+    return '1,5 box ' + cake;
+  });
+  /* Angka polos: "5 klepon" = 5 box, "20 klepon" = 20 box. */
+  low = low.replace(new RegExp('\\b(\\d+)\\s+' + _b16cake, 'g'), function (m, n, cake) {
+    return n + ' box ' + cake;
   });
   var pos = low.indexOf(MENU[id].name.toLowerCase());
   if (pos === -1) pos = low.indexOf(id);
@@ -6974,11 +7646,14 @@ function ruleAskReply(question, stock) {
    tidak disentuh sampai tes lolos. Tanpa override, pakai kunci efektif
    (dashboard dulu, lalu env).
    GEMINI_MODEL — SATU-SATUNYA tempat nama model ditulis (callGemini dan
-   callGeminiVision sama-sama memakainya). Google mempensiunkan model
-   2.0-flash 1 Jun 2026 ("This model ... is no longer available. Please
-   update your code to use models/gemini-3.8-flash") — pensiun berikutnya
-   tinggal ganti SATU baris ini, bukan berburu string di file. */
-var GEMINI_MODEL = 'gemini-3.8-flash';
+   callGeminiVision sama-sama memakainya). Default = gemini-2.8-flash:
+   model yang dipakai tools user dan TERBUKTI jalan, sementara 3.8-flash /
+   3.6-flash overload di Google ("server sibuk" padahal kunci valid).
+   Google mempensiunkan model 2.0-flash 1 Jun 2026 ("This model ... is no
+   longer available. Please update your code to use models/gemini-3.8-flash")
+   — pensiun berikutnya tinggal ganti SATU baris ini, bukan berburu string
+   di file, atau ganti dari dashboard (Pengaturan Agen AI). */
+var GEMINI_MODEL = 'gemini-2.8-flash';
 /* BH8 (fallback model, disetujui user): bila model utama menjawab
    429/503/sibuk — atau dipensiunkan (404) — callGemini/callGeminiVision
    OTOMATIS mencoba model ini sekali (urutan auth sama, lewat
@@ -6987,6 +7662,43 @@ var GEMINI_MODEL = 'gemini-3.8-flash';
    panggil sama. Bila fallback juga sibuk -> status 'server-sibuk',
    BUKAN 'key-bermasalah'. */
 var GEMINI_MODEL_FALLBACK = 'gemini-3.6-flash';
+/* Model Gemini BISA DIUBAH dari dashboard (Pengaturan Agen AI) — disimpan
+   di DATA_DIR/gemini-model.json (bukan di kode), jadi owner bisa memakai
+   model yang sama dengan tools lain bila model bawaan sedang sibuk di
+   Google. Kunci TIDAK PERNAH salah saat yang sibuk modelnya: kunci yang
+   valid di tools lain tapi "server sibuk" di dashboard = model 3.8/3.6
+   sedang overload, bukan kunci ditolak. Rantai coba: model pengaturan ->
+   cadangan pengaturan -> GEMINI_MODEL_EXTRA (model ketiga, dicoba terakhir
+   bila dua pertama sama-sama sibuk/pensiun; bila namanya pensiun, 404-nya
+   dilewati klasifikasi 'busy' — lihat resolveGeminiChainError). */
+var GEMINI_MODEL_EXTRA = 'gemini-2.5-flash';
+var GEMINI_MODEL_FILE = path.join(DATA_DIR, 'gemini-model.json');
+function normalizeGeminiModelName(v) {
+  var s = String(v || '').trim().replace(/^models\//i, '');
+  if (!/^[A-Za-z0-9][A-Za-z0-9.\-]*$/.test(s) || s.length > 64) return null;
+  return s;
+}
+function loadGeminiModelConfig() {
+  var out = { model: GEMINI_MODEL, fallback: GEMINI_MODEL_FALLBACK };
+  var d = null;
+  try { d = loadJson(GEMINI_MODEL_FILE, null); } catch (e) { d = null; }
+  if (d && typeof d === 'object') {
+    var m = normalizeGeminiModelName(d.model);
+    if (m) out.model = m;
+    var f = normalizeGeminiModelName(d.fallback);
+    if (f) out.fallback = f;
+  }
+  return out;
+}
+function geminiModelChain() {
+  var c = loadGeminiModelConfig();
+  var chain = [c.model, c.fallback, GEMINI_MODEL_EXTRA];
+  var seen = {}, out = [];
+  chain.forEach(function (m) { if (m && !seen[m]) { seen[m] = true; out.push(m); } });
+  return out;
+}
+function getGeminiModel() { return loadGeminiModelConfig().model; }
+function getGeminiFallbackModel() { return loadGeminiModelConfig().fallback; }
 var GEMINI_API_BASE = (process.env.GEMINI_API_BASE || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
 function geminiAuthAttempts(key) {
   var bearer = { name: 'bearer', headers: { 'Authorization': 'Bearer ' + key } };
@@ -7112,46 +7824,52 @@ async function callGeminiPath(prompt, modelPath, timeoutMs, keyOverride) {
    pesannya adalah pesan error PEMENANG — jadi classifyGeminiError,
    markGeminiFailure, handler simpan/"Uji", dan checkProofWithGemini
    semuanya melihat jenis yang SUDAH diselesaikan tanpa perubahan. */
-function resolveGeminiFallbackError(primaryErr, fallbackErr) {
-  var cp = classifyGeminiError(primaryErr);
-  var cf = classifyGeminiError(fallbackErr);
-  var winner;
-  if (cp.kind === cf.kind) winner = fallbackErr;
-  else if (cp.kind === 'busy' || cf.kind === 'busy') winner = (cp.kind === 'busy') ? primaryErr : fallbackErr;
-  else if (cp.kind === 'invalid' || cf.kind === 'invalid') winner = (cp.kind === 'invalid') ? primaryErr : fallbackErr;
-  else if (cp.kind === 'retired' || cf.kind === 'retired') winner = (cp.kind === 'retired') ? primaryErr : fallbackErr;
-  else winner = primaryErr;
+/* Rantai model (pengaturan dashboard): coba tiap model di geminiModelChain()
+   selama gagalnya 'busy'/'retired'. Error kunci INVALID tidak di-fallback
+   (kunci salah tetap salah di model mana pun) — langsung dilempar.
+   Bila semua model gagal, error yang dilempar dipilih dari SEMUA error:
+   jenis sementara ('busy') mengalahkan vonis permanen ('retired'/'invalid'),
+   supaya model utama yang hanya sibuk tidak divonis pensiun karena model
+   ketiga yang pensiun. (Dulu BH9-C-01: pola yang sama untuk 2 model.) */
+function resolveGeminiChainError(errors) {
+  var kinds = errors.map(function (e) { return classifyGeminiError(e).kind; });
+  var pick = kinds.indexOf('busy') !== -1 ? 'busy'
+    : kinds.indexOf('invalid') !== -1 ? 'invalid'
+    : kinds.indexOf('retired') !== -1 ? 'retired' : 'other';
+  var winner = errors[kinds.indexOf(pick)] || errors[0];
   try {
-    winner.primaryKind = cp.kind;
-    winner.fallbackKind = cf.kind;
-    winner.primaryMessage = primaryErr && primaryErr.message;
-    winner.fallbackMessage = fallbackErr && fallbackErr.message;
+    winner.chainKinds = kinds;
+    winner.primaryKind = kinds[0];
+    winner.fallbackKind = kinds[kinds.length - 1];
+    winner.primaryMessage = errors[0] && errors[0].message;
+    winner.fallbackMessage = errors[errors.length - 1] && errors[errors.length - 1].message;
+    winner.triedModels = geminiModelChain();
   } catch (e) {}
   return winner;
 }
-/* BH8 fallback model: model utama sibuk (429/503/5xx/timeout/respons
-   kosong) atau pensiun (404) -> coba SEKALI ke GEMINI_MODEL_FALLBACK
-   dengan urutan auth yang sama, sebelum menyerah. Error kunci invalid
-   TIDAK di-fallback (kunci salah tetap salah di model mana pun).
-   BH9-C-01: bila fallback gagal, error yang dilempar BUKAN mentah-mentah
-   error fallback — lihat resolveGeminiFallbackError: jenis sementara
-   ('busy') mengalahkan vonis permanen ('retired'), supaya 3.8 yang
-   hanya sibuk tidak divonis pensiun karena 3.6 yang pensiun. */
+function resolveGeminiFallbackError(primaryErr, fallbackErr) {
+  return resolveGeminiChainError([primaryErr, fallbackErr]);
+}
+/* Rantai model (pengaturan dashboard): model utama sibuk (429/503/5xx/
+   timeout/respons kosong) atau pensiun (404) -> coba model berikutnya di
+   geminiModelChain() dengan urutan auth yang sama, sebelum menyerah.
+   Error kunci invalid TIDAK di-fallback (kunci salah tetap salah di model
+   mana pun). Bila semua gagal, error dipilih oleh resolveGeminiChainError
+   (jenis sementara 'busy' mengalahkan vonis permanen). */
 async function callGemini(prompt, timeoutMs, keyOverride) {
-  try {
-    return await callGeminiPath(prompt, '/v1beta/models/' + GEMINI_MODEL + ':generateContent', timeoutMs, keyOverride);
-  } catch (e) {
-    var c = classifyGeminiError(e);
-    if ((c.kind === 'busy' || c.kind === 'retired') &&
-        GEMINI_MODEL_FALLBACK && GEMINI_MODEL_FALLBACK !== GEMINI_MODEL) {
-      try {
-        return await callGeminiPath(prompt, '/v1beta/models/' + GEMINI_MODEL_FALLBACK + ':generateContent', timeoutMs, keyOverride);
-      } catch (e2) {
-        throw resolveGeminiFallbackError(e, e2);
-      }
+  var errors = [];
+  var chain = geminiModelChain();
+  for (var i = 0; i < chain.length; i++) {
+    try {
+      return await callGeminiPath(prompt, '/v1beta/models/' + chain[i] + ':generateContent', timeoutMs, keyOverride);
+    } catch (e) {
+      var c = classifyGeminiError(e);
+      errors.push(e);
+      if (c.kind === 'busy' || c.kind === 'retired') continue;
+      throw e;
     }
-    throw e;
   }
+  throw resolveGeminiChainError(errors);
 }
 /* ---- panggil Gemini vision (untuk pemeriksaan foto bukti transfer) ----
    Mengirim gambar sebagai inlineData base64 + satu pertanyaan singkat.
@@ -7167,22 +7885,19 @@ async function callGeminiVisionPath(prompt, mimeType, b64, modelPath, keyOverrid
   return geminiTextFromData(data);
 }
 async function callGeminiVision(prompt, mimeType, b64, keyOverride) {
-  try {
-    return await callGeminiVisionPath(prompt, mimeType, b64, '/v1beta/models/' + GEMINI_MODEL + ':generateContent', keyOverride);
-  } catch (e) {
-    var c = classifyGeminiError(e);
-    if ((c.kind === 'busy' || c.kind === 'retired') &&
-        GEMINI_MODEL_FALLBACK && GEMINI_MODEL_FALLBACK !== GEMINI_MODEL) {
-      try {
-        return await callGeminiVisionPath(prompt, mimeType, b64, '/v1beta/models/' + GEMINI_MODEL_FALLBACK + ':generateContent', keyOverride);
-      } catch (e2) {
-        /* BH9-C-01: pola fallback sama dengan callGemini — error
-           fallback tidak boleh menutupi jenis error utama. */
-        throw resolveGeminiFallbackError(e, e2);
-      }
+  var errors = [];
+  var chain = geminiModelChain();
+  for (var i = 0; i < chain.length; i++) {
+    try {
+      return await callGeminiVisionPath(prompt, mimeType, b64, '/v1beta/models/' + chain[i] + ':generateContent', keyOverride);
+    } catch (e) {
+      var c = classifyGeminiError(e);
+      errors.push(e);
+      if (c.kind === 'busy' || c.kind === 'retired') continue;
+      throw e;
     }
-    throw e;
   }
+  throw resolveGeminiChainError(errors);
 }
 /* Periksa foto bukti transfer secara ASINKRON (fire-and-forget): dipanggil
    SETELAH pesanan disimpan + respons 201 dikirim, jadi tidak pernah
@@ -7784,6 +8499,26 @@ async function sendOrderPush(order) {
   return sendPushToAll(payload);
 }
 
+async function sendSubscriptionPush(sub) {
+  var payload = {
+    title: 'Langganan baru! ' + sub.id,
+    body: sub.name + ' — ' + sub.itemName + ' setiap ' + sub.day + ' — ' + sub.qty + ' box — WA ' + sub.wa,
+    url: '/dashboard',
+    tag: sub.id
+  };
+  return sendPushToAll(payload);
+}
+
+async function sendTopupPush(rec, memberLabel) {
+  var payload = {
+    title: 'Permintaan top-up! ' + rec.id,
+    body: (memberLabel || rec.userId) + ' — ' + fmt(rec.amount) + ' — menunggu persetujuan',
+    url: '/dashboard',
+    tag: rec.id
+  };
+  return sendPushToAll(payload);
+}
+
 /* ---- util HTTP ---- */
 function sendJson(res, code, obj) {
   const body = JSON.stringify(obj);
@@ -7875,6 +8610,7 @@ async function handleApi(req, res, url) {
     ['POST', '/api/vouchers'],
     ['POST', '/api/vouchers/reward'],
     ['POST', '/api/vouchers/'],
+    ['DELETE', '/api/vouchers/'],
     ['POST', '/api/points/redeem'],
     ['POST', '/api/zones'],
     ['POST', '/api/push/subscribe'],
@@ -7883,6 +8619,8 @@ async function handleApi(req, res, url) {
     ['POST', '/api/push/test'],
     ['POST', '/api/agent/chat'],
     ['DELETE', '/api/agent-key'],
+    ['GET', '/api/agent-model'],
+    ['POST', '/api/agent-model'],
     ['POST', '/api/cake-photo/'],
     ['POST', '/api/approve/'],
     ['POST', '/api/orders/'],
@@ -8096,7 +8834,13 @@ async function handleApi(req, res, url) {
        400/401/403 -> invalid (tidak disimpan); 429/503/5xx/timeout ->
        server sibuk (tidak disimpan DULU, bukan vonis invalid). */
     try {
-      await callGemini('Jawab hanya dengan: OK', 8000, key);
+      /* BH18-M3: timeout simpan disamakan dengan jalur Uji = 15 dtk
+         (bukan 8) — dari FadeHost ke Google bisa lambat; timeout pendek
+         salah vonis 'server sibuk' sehingga kunci VALID gagal disimpan
+         padahal 'Uji' lolos. Timeout ini per percobaan model di rantai
+         (sama seperti jalur Uji), jadi perilaku lain tidak berubah:
+         invalid tetap ditolak, busy tetap dibedakan dari invalid. */
+      await callGemini('Jawab hanya dengan: OK', 15000, key);
     } catch (e) {
       var c = classifyGeminiError(e);
       var gm = googleMessageFromError(e);
@@ -8130,7 +8874,9 @@ async function handleApi(req, res, url) {
       return sendJson(res, 429, { ok: false, status: 'busy', message: 'Terlalu banyak pengujian kunci — coba lagi sebentar.' });
     }
     try {
-      await callGemini('Jawab hanya dengan: OK', 8000, key);
+      /* Tes kunci calon: timeout 15 dtk (bukan 8) — dari FadeHost ke
+         Google bisa lambat; timeout pendek salah vonis 'server sibuk'. */
+      await callGemini('Jawab hanya dengan: OK', 15000, key);
     } catch (e) {
       var c = classifyGeminiError(e);
       var gm = googleMessageFromError(e);
@@ -8139,10 +8885,10 @@ async function handleApi(req, res, url) {
          c.kind === 'retired' ? 'model Gemini dipensiunkan Google.' : 'ditolak Google (invalid).'), 'info');
       /* BH8-C-05: model pensiun — status sendiri, tanpa ajakan coba lagi. */
       if (c.kind === 'retired') {
-        return sendJson(res, 200, { ok: false, status: 'model-pensiun', message: 'Model Gemini ini sudah dipensiunkan Google' + (gm ? ' — ' + gm : '') + '. Perbarui model di kode server (GEMINI_MODEL). Bukan salah kunci.' });
+        return sendJson(res, 200, { ok: false, status: 'model-pensiun', message: 'Model Gemini ini sudah dipensiunkan Google' + (gm ? ' — ' + gm : '') + '. Perbarui model di Pengaturan Agen AI (kolom Model Gemini). Bukan salah kunci.' });
       }
       if (c.kind === 'busy') {
-        return sendJson(res, 200, { ok: false, status: 'busy', message: 'Server Google sibuk' + (gm ? ' — ' + gm : '') + '. Coba lagi sebentar.' });
+        return sendJson(res, 200, { ok: false, status: 'busy', message: 'Server Google sibuk untuk model ' + geminiModelChain().join(', ') + (gm ? ' — ' + gm : '') + '. Kunci TIDAK ditolak — coba lagi sebentar, atau ganti model di Pengaturan Agen AI (samakan dengan model yang dipakai tools lain).' });
       }
       return sendJson(res, 200, { ok: false, status: 'invalid', message: 'Kunci ditolak Google' + (gm ? ' — ' + gm : '') + '.' });
     }
@@ -8169,6 +8915,34 @@ async function handleApi(req, res, url) {
     logAgent('kunci', 'Kunci API Gemini dari dashboard dihapus — agen kembali ke ' +
       (process.env.GEMINI_API_KEY ? 'kunci env.' : 'mode aturan.'), 'info');
     return sendJson(res, 200, { ok: true, deleted: had });
+  }
+
+  /* ---- Model Gemini (pengaturan dashboard, 2026-12-01) ----
+     Kunci yang valid di tools lain tapi "server sibuk" di dashboard =
+     model bawaan sedang overload di Google. Owner bisa mengganti model
+     dari dashboard (disimpan di DATA_DIR/gemini-model.json — ikut
+     tersimpan di /data FadeHost, selamat dari Redeploy; TIDAK ikut ZIP).
+     GET: model aktif + cadangan + rantai + default kode.
+     POST: {model, fallback?} — nama divalidasi (huruf/angka/titik/dash);
+     ganti model membersihkan cache kesehatan supaya status dihitung ulang. */
+  if (req.method === 'GET' && pathname === '/api/agent-model') {
+    var mc = loadGeminiModelConfig();
+    return sendJson(res, 200, { ok: true, model: mc.model, fallback: mc.fallback,
+      chain: geminiModelChain(), defaults: { model: GEMINI_MODEL, fallback: GEMINI_MODEL_FALLBACK } });
+  }
+  if (req.method === 'POST' && pathname === '/api/agent-model') {
+    let mbody;
+    try { mbody = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { ok: false, error: 'Isi tidak valid.' }); }
+    var newModel = normalizeGeminiModelName(mbody && mbody.model);
+    if (!newModel) return sendJson(res, 400, { ok: false, error: 'Nama model tidak valid — contoh: gemini-2.5-flash.' });
+    var newFallbackRaw = mbody && mbody.fallback;
+    var newFallback = (newFallbackRaw === undefined || newFallbackRaw === null || String(newFallbackRaw).trim() === '')
+      ? loadGeminiModelConfig().fallback : normalizeGeminiModelName(newFallbackRaw);
+    if (!newFallback) return sendJson(res, 400, { ok: false, error: 'Nama model cadangan tidak valid — contoh: gemini-3.6-flash.' });
+    saveJson(GEMINI_MODEL_FILE, { model: newModel, fallback: newFallback });
+    clearHealthCache();
+    logAgent('kunci', 'Model Gemini diubah ke ' + newModel + ' (cadangan ' + newFallback + ').', 'info');
+    return sendJson(res, 200, { ok: true, model: newModel, fallback: newFallback, chain: geminiModelChain() });
   }
 
   /* ---- Ringkasan harian (fitur lomba 5): GET /api/daily-summary ---- */
@@ -8432,7 +9206,12 @@ async function handleApi(req, res, url) {
     return sendJson(res, 200, cakePhotoMap());
   }
   if (req.method === 'POST' && pathname.indexOf('/api/cake-photo/') === 0) {
-    const cakeId = decodeURIComponent(pathname.slice('/api/cake-photo/'.length));
+    /* BH18-C2: decode tanpa try/catch melempar URIError untuk path
+       %-encoding rusak (mis. '/api/cake-photo/%') -> 500. ID tidak
+       valid -> 400 (pola yang sama seperti BH17-B-07 voucher). */
+    let cakeId;
+    try { cakeId = decodeURIComponent(pathname.slice('/api/cake-photo/'.length)); }
+    catch (e) { return sendJson(res, 400, { error: 'ID kue tidak valid.' }); }
     if (!MENU[cakeId]) return sendJson(res, 400, { error: 'Kue tidak dikenal.' });
     let cakeBody;
     try { cakeBody = JSON.parse(await readBody(req, 20 * 1024 * 1024)); } catch (e) {
@@ -8621,7 +9400,10 @@ async function handleApi(req, res, url) {
   // bukan oracle keberadaan pesanan; 5x last4 salah per IP+orderId
   // -> 429 selama 5 menit (orderLookupFails, BH6-A: di file).
   if (req.method === 'GET' && pathname.indexOf('/api/order/') === 0) {
-    const id = decodeURIComponent(pathname.slice('/api/order/'.length));
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; kode tidak valid -> 400. */
+    let id;
+    try { id = decodeURIComponent(pathname.slice('/api/order/'.length)); }
+    catch (e) { return sendJson(res, 400, { error: 'Kode pesanan tidak valid.' }); }
     const lookupIp = clientIp(req);
     if (orderLookupBlocked(lookupIp, id)) {
       return sendJson(res, 429, { error: 'Terlalu banyak percobaan verifikasi — coba lagi 5 menit lagi.' });
@@ -8720,7 +9502,10 @@ async function handleApi(req, res, url) {
   // Setujui / tolak / hentikan promo: POST /api/promos/:id/approve|reject|stop
   if (req.method === 'POST' && pathname.indexOf('/api/promos/') === 0) {
     const parts = pathname.slice('/api/promos/'.length).split('/');
-    const id = decodeURIComponent(parts[0] || '');
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; ID tidak valid -> 400. */
+    let id;
+    try { id = decodeURIComponent(parts[0] || ''); }
+    catch (e) { return sendJson(res, 400, { error: 'ID promo tidak valid.' }); }
     const action = parts[1] || '';
     if (['approve', 'reject', 'stop'].indexOf(action) === -1) {
       return sendJson(res, 404, { error: 'Aksi promo tidak dikenal.' });
@@ -8808,7 +9593,15 @@ async function handleApi(req, res, url) {
     }
     const orders = loadOrders();
     const stock = loadStock();
-    const perItem = productionSuggestions(orders, stock);
+    /* BH17: jejak kesegaran — tiap respons membawa waktu dibuat (WIB)
+       + tanggal acuan data, supaya dashboard bisa menunjukkan saran
+       memang diperbarui hari itu (bukan angka basi yang tampak mati). */
+    const basis = suggestionBasis(orders);
+    const perItem = productionSuggestions(orders, stock, basis);
+    const now = new Date();
+    const freshness = { generatedAt: now.toISOString(),
+      generatedAtWib: jakartaDateLong(now) + ', ' + jakartaNowHM(now) + ' WIB',
+      referenceDate: basis.dateKey, referenceLabel: basis.label };
     if (shouldUseGemini()) {
       try {
         const prompt = 'Kamu asisten toko kue Nia di Sukadana. ' + shopContext(stock) +
@@ -8817,12 +9610,12 @@ async function handleApi(req, res, url) {
         const text = await callGemini(prompt);
         const suggestions = text.split('\n').map(function (s) { return s.replace(/^[-•\d.)\s]+/, '').trim(); })
           .filter(function (s) { return s.length > 0; });
-        if (suggestions.length) return sendJson(res, 200, { mode: 'gemini', suggestions: suggestions, perItem: perItem });
+        if (suggestions.length) return sendJson(res, 200, Object.assign({ mode: 'gemini', suggestions: suggestions, perItem: perItem }, freshness));
       } catch (e) { markGeminiFailure(e); /* jatuh ke mode aturan di bawah */ }
-      const s = ruleSuggestions(orders, stock);
-      return sendJson(res, 200, { mode: 'simulasi', suggestions: s, perItem: perItem, catatan: 'Gemini tidak bisa dihubungi, memakai saran aturan.' });
+      const s = ruleSuggestions(orders, stock, basis);
+      return sendJson(res, 200, Object.assign({ mode: 'simulasi', suggestions: s, perItem: perItem, catatan: 'Gemini tidak bisa dihubungi, memakai saran aturan.' }, freshness));
     }
-    return sendJson(res, 200, { mode: 'simulasi', suggestions: ruleSuggestions(orders, stock), perItem: perItem });
+    return sendJson(res, 200, Object.assign({ mode: 'simulasi', suggestions: ruleSuggestions(orders, stock, basis), perItem: perItem }, freshness));
   }
 
   /* ---- SALDO NIA (fitur 2026-12-01): saldo member + top-up + audit ----
@@ -8882,6 +9675,7 @@ async function handleApi(req, res, url) {
       topups.push(rec);
       saveSaldoTopups(topups);
       releaseFileLock();
+      try { sendTopupPush(rec, auth.account.name || auth.account.email || rec.userId).catch(function () {}); } catch (e) {}
       return sendJson(res, 201, { topupId: topupId, status: 'pending' });
     } finally { releaseFileLock(); }
   }
@@ -8890,7 +9684,10 @@ async function handleApi(req, res, url) {
      Idempotent: putusan ke-2 = no-op, kembalikan state sekarang. */
   if (req.method === 'POST' && pathname.indexOf('/api/saldo/topup/') === 0) {
     const rest = pathname.slice('/api/saldo/topup/'.length).split('/');
-    const topupId = decodeURIComponent(rest[0] || '');
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; ID tidak valid -> 400. */
+    let topupId;
+    try { topupId = decodeURIComponent(rest[0] || ''); }
+    catch (e) { return sendJson(res, 400, { error: 'ID top-up tidak valid.' }); }
     const action = rest[1] || '';
     if (rest.length !== 2 || (action !== 'approve' && action !== 'reject')) {
       return sendJson(res, 404, { error: 'API tidak ditemukan.' });
@@ -9709,7 +10506,10 @@ async function handleApi(req, res, url) {
   }
 
   if (req.method === 'POST' && pathname.indexOf('/api/approve/') === 0) {
-    const id = decodeURIComponent(pathname.slice('/api/approve/'.length));
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; ID tidak valid -> 400. */
+    let id;
+    try { id = decodeURIComponent(pathname.slice('/api/approve/'.length)); }
+    catch (e) { return sendJson(res, 400, { error: 'ID pesanan tidak valid.' }); }
     let body;
     try { body = JSON.parse(await readBody(req)); } catch (e) { return sendJson(res, 400, { error: 'Isi tidak valid.' }); }
     let orders = loadOrders();
@@ -9753,6 +10553,13 @@ async function handleApi(req, res, url) {
          disetujui — guard R3-06 tetap mencegah pemakaian ganda yang
          disetujui. */
       if (order.voucher && order.voucher.code && (order.voucher.discountAmount || 0) > 0) {
+        /* O-02 (BH17, DISENGAJA — jangan "diperbaiki"): guard ini hanya
+           memeriksa bila voucher MASIH ditemukan (vChk tidak null).
+           Bila voucher sudah dihapus pemilik, vChk null dan guard
+           dilewati — pesanan pending yang disetujui tetap mendapat
+           diskon sesuai snapshot voucher di pesanan. Konsisten dengan
+           filosofi "pesanan lama tetap menyimpan potongannya" (lihat
+           juga komentar handler DELETE voucher). */
         var vChk = loadVouchers().find(function (x) { return canonVoucherCode(x.code) === canonVoucherCode(order.voucher.code); });
         var vEff = vChk ? voucherApprovedUses(vChk, orders) + 1 : 0;
         if (vChk && vEff > vChk.maxUses) {
@@ -9805,7 +10612,10 @@ async function handleApi(req, res, url) {
      salah tekan bisa diperbaiki dengan menekan tahap yang benar. */
   if (req.method === 'POST' && pathname.indexOf('/api/orders/') === 0) {
     const parts = pathname.slice('/api/orders/'.length).split('/');
-    const id = decodeURIComponent(parts[0] || '');
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; ID tidak valid -> 400. */
+    let id;
+    try { id = decodeURIComponent(parts[0] || ''); }
+    catch (e) { return sendJson(res, 400, { error: 'ID pesanan tidak valid.' }); }
     if (parts[1] !== 'status' || parts.length !== 2) {
       return sendJson(res, 404, { error: 'API tidak ditemukan.' });
     }
@@ -9873,6 +10683,10 @@ async function handleApi(req, res, url) {
        di voucherApprovedUses). */
     if (target === 'diterima' && order.status === 'perlu-persetujuan') {
       if (order.voucher && order.voucher.code && (order.voucher.discountAmount || 0) > 0) {
+        /* O-02 (BH17, DISENGAJA — jalur ubah-status, sama seperti
+           /api/approve di atas): voucher yang sudah dihapus (vChk2
+           null) tidak memblokir persetujuan — diskon snapshot pesanan
+           tetap diberikan. */
         var vChk2 = loadVouchers().find(function (x) { return canonVoucherCode(x.code) === canonVoucherCode(order.voucher.code); });
         var vEff2 = vChk2 ? voucherApprovedUses(vChk2, orders) + 1 : 0;
         if (vChk2 && vEff2 > vChk2.maxUses) {
@@ -10119,7 +10933,12 @@ async function handleApi(req, res, url) {
   if (req.method === 'POST' && pathname.indexOf('/api/vouchers/') === 0) {
     const rparts = pathname.slice('/api/vouchers/'.length).split('/');
     if (rparts[1] === 'recalculate' && rparts.length === 2) {
-      const rcode = decodeURIComponent(rparts[0] || '').trim().toUpperCase();
+      /* BH17-B-07: decode tanpa try/catch di sini melempar URIError
+         untuk kode %-encoding rusak (mis. '%252' ganda-decode jadi
+         '%2' yang tidak valid) -> 500. Kode tidak valid -> 400. */
+      let rcode;
+      try { rcode = decodeURIComponent(rparts[0] || '').trim().toUpperCase(); }
+      catch (e) { return sendJson(res, 400, { error: 'Kode voucher tidak valid.' }); }
       try { await readBody(req); } catch (e) { /* body boleh kosong */ }
       const rvouchers = loadVouchers();
       const rv = rvouchers.find(function (x) { return canonVoucherCode(x.code) === rcode; });
@@ -10136,7 +10955,12 @@ async function handleApi(req, res, url) {
   // Aktif/nonaktifkan voucher: POST /api/vouchers/:code/toggle
   if (req.method === 'POST' && pathname.indexOf('/api/vouchers/') === 0) {
     const parts = pathname.slice('/api/vouchers/'.length).split('/');
-    const code = decodeURIComponent(parts[0] || '').trim().toUpperCase();
+    /* BH17-B-07: seperti recalculate di atas — decode kode tanpa
+       try/catch melempar URIError untuk '%'-encoding rusak -> 500
+       sebelum sempat menjawab 400/404. */
+    let code;
+    try { code = decodeURIComponent(parts[0] || '').trim().toUpperCase(); }
+    catch (e) { return sendJson(res, 400, { error: 'Kode voucher tidak valid.' }); }
     const action = parts[1] || '';
     if (action !== 'toggle') return sendJson(res, 404, { error: 'Aksi voucher tidak dikenal.' });
     try { await readBody(req); } catch (e) { /* body boleh kosong */ }
@@ -10146,6 +10970,112 @@ async function handleApi(req, res, url) {
     v.active = !v.active;
     saveVouchers(vouchers);
     return sendJson(res, 200, { voucher: v });
+  }
+  // Hapus voucher: DELETE /api/vouchers/:code (owner-only — prefix
+  // DELETE /api/vouchers/ sudah di OWNER_ROUTES). Pesanan lama tetap
+  // menyimpan potongan vouchernya (tercatat di pesanan); yang hilang
+  // hanya vouchernya — tidak bisa dipakai lagi untuk pesanan baru.
+  // O-01 (BH17, DISENGAJA — jangan "diperbaiki"): menghapus voucher
+  // SETIA- (reward pelanggan setia) JUGA me-reset aturan R2-09 —
+  // R2-09 hanya melihat voucher yang masih hidup di file, jadi
+  // sesudah SETIA- dihapus member boleh diterbitkan reward baru
+  // (POST /api/vouchers/reward -> 201 lagi). Hapus = batalkan reward;
+  // pemilik yang salah hapus tidak bisa membatalkan reward baru itu.
+  if (req.method === 'DELETE' && pathname.indexOf('/api/vouchers/') === 0) {
+    let dcode = '';
+    try { dcode = decodeURIComponent(pathname.slice('/api/vouchers/'.length).split('/')[0] || '').trim().toUpperCase(); } catch (e) { return sendJson(res, 400, { error: 'Kode voucher tidak valid.' }); }
+    const dparts = pathname.slice('/api/vouchers/'.length).split('/');
+    if (!dcode || dparts.length !== 1) return sendJson(res, 404, { error: 'Voucher tidak ditemukan.' });
+    const dvouchers = loadVouchers();
+    const didx = dvouchers.findIndex(function (x) { return canonVoucherCode(x.code) === dcode; });
+    if (didx === -1) return sendJson(res, 404, { error: 'Voucher tidak ditemukan.' });
+    const removed = dvouchers[didx];
+    dvouchers.splice(didx, 1);
+    saveVouchers(dvouchers);
+    /* BH17-B-06 (keputusan perbaikan, dicatat): DELETE voucher POIN-
+       HARUS mengembalikan poin member — penukaran poin yang mendasari
+       voucher itu di-void (redemption.void=true, yang SUDAH dilewati
+       hitungan poin di batchAccountPoints/redeemedPoints, jadi poin
+       kembali dan tahan restart), dicatat di Jejak Agen. Hanya
+       redemption yang voucherCode-nya SAMA dengan kode yang dihapus
+       DAN belum void yang disentuh — redemption voucher lain tidak
+       berubah. Keputusan soal usedCount>0: YA, poin tetap
+       dikembalikan bila voucher sudah dipakai pesanan yang SUDAH
+       disetujui dengan diskon > 0 (diskon sudah dinikmati), poin
+       TIDAK dikembalikan — poin sudah terpakai sah. BH18-R-01
+       (opsi a) MENGUBAH aturan pending: voucher yang dipakai
+       pesanan yang MASIH perlu-persetujuan JUGA tidak di-refund
+       saat hapus — pesanan pending yang disetujui SESUDAH hapus
+       tetap mendapat diskon sesuai snapshot-nya (itu O-02,
+       perilaku disengaja), jadi refund saat hapus + diskon saat
+       approve = nilai voucher ganda. Poin tetap terpakai selama
+       pesanan pending itu hidup; bila pesanan itu akhirnya
+       DITOLAK, poin kembali lewat jalur tolak (bukan lewat
+       DELETE). Keputusan kembalikan-poin di sini dinilai dari
+       keadaan SAAT hapus. Voucher SETIA-/biasa tidak menyentuh
+       poin. */
+    /* BH18-R-01 (opsi a — default aman): DELETE voucher POIN- JANGAN
+       refund poin bila ada pesanan perlu-persetujuan yang memakai
+       voucher itu (lihat komentar B-06 di atas). */
+    let pointsRefunded = 0;
+    let refundSkipped = null; // 'approved-use' | 'pending-order' | null
+    if (canonVoucherCode(removed.code).indexOf('POIN-') === 0) {
+      const dorders = loadOrders();
+      const consumedByApproved = dorders.some(function (o) {
+        if (!o.voucher || canonVoucherCode(o.voucher.code) !== canonVoucherCode(removed.code)) return false;
+        if (POINT_STATUSES.indexOf(o.status) === -1) return false;
+        /* Diskon efektif — fallback yang sama seperti
+           applyRejectSideEffects untuk pesanan lama tanpa
+           discountAmount (hitung dari discountPct x subtotal). */
+        let disc = o.voucher.discountAmount;
+        if (disc === undefined || disc === null) {
+          disc = Math.round(
+            ((o.subtotal !== undefined && o.subtotal !== null ? o.subtotal : o.total) || 0) *
+            (o.voucher.discountPct || 0) / 100);
+        }
+        return (disc || 0) > 0;
+      });
+      /* BH18-R-01: pesanan perlu-persetujuan yang memakai voucher ini —
+         diskonnya bisa tetap dinikmati bila disetujui sesudah hapus
+         (O-02), jadi poin JANGAN dikembalikan di sini. */
+      const usedByPending = dorders.some(function (o) {
+        return o.voucher && canonVoucherCode(o.voucher.code) === canonVoucherCode(removed.code) &&
+          o.status === 'perlu-persetujuan';
+      });
+      if (consumedByApproved) {
+        refundSkipped = 'approved-use';
+        logAgent('voucher', 'Voucher ' + removed.code + ' dihapus pemilik — poin TIDAK dikembalikan karena voucher sudah dipakai pesanan yang disetujui (diskon sudah dinikmati).', 'info');
+      } else if (usedByPending) {
+        refundSkipped = 'pending-order';
+        logAgent('voucher', 'Voucher ' + removed.code + ' dihapus pemilik — poin TIDAK dikembalikan karena ada pesanan perlu-persetujuan yang memakai voucher ini (bila disetujui, diskon dinikmati sekali; bila ditolak, poin kembali lewat penolakan).', 'info');
+      } else {
+        const reds = loadRedemptions();
+        let voided = 0;
+        reds.forEach(function (r) {
+          if (r && r.void !== true && canonVoucherCode(r.voucherCode) === canonVoucherCode(removed.code)) {
+            r.void = true;
+            voided++;
+            pointsRefunded += (Number.isInteger(r.points) && r.points > 0) ? r.points : 0;
+          }
+        });
+        if (voided > 0) {
+          saveRedemptions(reds);
+          logAgent('voucher', 'Voucher ' + removed.code + ' dihapus pemilik — ' + pointsRefunded + ' poin dikembalikan ke member (penukaran poin di-void).', 'info');
+        }
+      }
+    }
+    logAgent('voucher', 'Voucher ' + removed.code + ' dihapus pemilik.', 'info');
+    const delResp = { deleted: removed.code, pointsRefunded: pointsRefunded };
+    /* BH18-R-01: respons menjelaskan bila refund ditahan (alasan di
+       refundSkipped + note) supaya pemilik tidak mengira refund gagal. */
+    if (refundSkipped === 'pending-order') {
+      delResp.refundSkipped = 'pending-order';
+      delResp.note = 'Poin tidak dikembalikan: ada pesanan perlu-persetujuan yang memakai voucher ini. Bila pesanan itu disetujui, diskon dinikmati sekali; bila ditolak, poin kembali lewat penolakan.';
+    } else if (refundSkipped === 'approved-use') {
+      delResp.refundSkipped = 'approved-use';
+      delResp.note = 'Poin tidak dikembalikan: voucher sudah dipakai pesanan yang disetujui (diskon sudah dinikmati).';
+    }
+    return sendJson(res, 200, delResp);
   }
 
   /* ---- FITUR 3 (loyalitas) + FITUR 6 (pelanggan lama) ---- */
@@ -10520,7 +11450,11 @@ async function handleApi(req, res, url) {
      riwayat pesanan (nama dari pesanan terakhir). Bila tidak ada sama
      sekali -> 404 "Akun tidak ditemukan." */
   if (req.method === 'GET' && pathname.indexOf('/api/account/') === 0) {
-    const wa = normalizeWaNumber(decodeURIComponent(pathname.slice('/api/account/'.length)));
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; nomor tidak valid -> 400. */
+    let waRaw;
+    try { waRaw = decodeURIComponent(pathname.slice('/api/account/'.length)); }
+    catch (e) { return sendJson(res, 400, { error: 'Nomor WA tidak valid.' }); }
+    const wa = normalizeWaNumber(waRaw);
     const auth = sessionAccountFromReq(req);
     if (!auth || normalizeWaNumber(auth.account.wa) !== wa) {
       return sendJson(res, 401, { error: 'Masuk dulu dengan akun member pemilik nomor ini.' });
@@ -10626,6 +11560,7 @@ async function handleApi(req, res, url) {
       status: 'aktif', createdAt: new Date().toISOString() };
     subs.push(sub);
     saveSubscriptions(subs);
+    try { sendSubscriptionPush(sub).catch(function () {}); } catch (e) {}
     return sendJson(res, 201, { subscription: sub });
   }
   /* ---- R2-20: penagihan langganan (dipicu pemilik, tanpa cron) ----
@@ -10828,7 +11763,10 @@ async function handleApi(req, res, url) {
   }
   if (req.method === 'POST' && pathname.indexOf('/api/subscriptions/') === 0) {
     const parts = pathname.slice('/api/subscriptions/'.length).split('/');
-    const id = decodeURIComponent(parts[0] || '');
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; ID tidak valid -> 400. */
+    let id;
+    try { id = decodeURIComponent(parts[0] || ''); }
+    catch (e) { return sendJson(res, 400, { error: 'ID langganan tidak valid.' }); }
     if (parts[1] !== 'cancel' || parts.length !== 2) {
       return sendJson(res, 404, { error: 'Aksi langganan tidak dikenal.' });
     }
@@ -12057,7 +12995,10 @@ async function handleApi(req, res, url) {
   // Sembunyikan/tampilkan ulasan: POST /api/reviews/:id/toggle
   if (req.method === 'POST' && pathname.indexOf('/api/reviews/') === 0) {
     const parts = pathname.slice('/api/reviews/'.length).split('/');
-    const id = decodeURIComponent(parts[0] || '');
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; ID tidak valid -> 400. */
+    let id;
+    try { id = decodeURIComponent(parts[0] || ''); }
+    catch (e) { return sendJson(res, 400, { error: 'ID ulasan tidak valid.' }); }
     if (parts[1] !== 'toggle') return sendJson(res, 404, { error: 'Aksi ulasan tidak dikenal.' });
     try { await readBody(req); } catch (e) { /* body boleh kosong */ }
     const reviews = loadReviews();
@@ -12101,7 +13042,10 @@ async function handleApi(req, res, url) {
   // Ubah/hapus zona: POST /api/zones/:id/delete atau POST /api/zones/:id {name, fee}
   if (req.method === 'POST' && pathname.indexOf('/api/zones/') === 0) {
     const parts = pathname.slice('/api/zones/'.length).split('/');
-    const id = decodeURIComponent(parts[0] || '');
+    /* BH18-C2: decode tanpa try/catch -> 500 untuk '%'-encoding rusak; ID tidak valid -> 400. */
+    let id;
+    try { id = decodeURIComponent(parts[0] || ''); }
+    catch (e) { return sendJson(res, 400, { error: 'ID zona tidak valid.' }); }
     const action = parts[1] || '';
     const zones = loadZones();
     const idx = zones.findIndex(function (z) { return z.id === id; });
@@ -12229,7 +13173,17 @@ function doResetDemo() {
 const server = http.createServer(async function (req, res) {
   try {
     const url = new URL(req.url, 'http://localhost');
-    const pathname = decodeURIComponent(url.pathname);
+    /* BH17-B-07: decodeURIComponent bisa melempar URIError untuk path
+       %-encoding rusak (mis. '/api/vouchers/%') — SEBELUM routing/auth,
+       sehingga catch top-level menjawab 500 bahkan tanpa PIN. Jangan
+       lempar: pakai path mentah (masih %-encoded) sebagai pathname —
+       pencocokan prefix OWNER_ROUTES di handleApi memakai ASCII murni
+       sehingga auth tetap ditegakkan (401 tanpa PIN), dan handler
+       voucher yang men-decode kodenya sendiri menjawab 400 yang benar
+       (lihat try/catch di toggle/recalculate/DELETE). */
+    let pathname;
+    try { pathname = decodeURIComponent(url.pathname); }
+    catch (e) { pathname = url.pathname; }
     console.log(new Date().toISOString(), req.method, pathname,
       /* BH6-A (A-6): catat IP socket mentah di tiap baris log — inilah
          cara menemukan IP proxy asli saat deploy (lihat README):

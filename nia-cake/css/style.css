@@ -184,11 +184,15 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 /* Status buka/tutup di hero (jadwal otomatis): baris kecil di bawah
    .hero-btns — menimpa margin/font .hero-text p yang besar. */
 .hero-text .shop-open-status { margin: 12px 0 0; font-size: 14px; opacity: .9; }
-.hero .btn-outline { color: #fff; border-color: #fff; }
-/* hover: latar putih + teks cocoa EKSPLISIT — var(--brown) jadi krem di
-   mode gelap dan tidak terbaca di atas putih (pola bug yang sama
-   dengan pil Member) */
-.hero .btn-outline:hover { background: #fff; color: #4B3B32; }
+/* Tombol hero Pesan Cepat + Top-Up Saldo BERWARNA (bukan outline transparan):
+   di atas foto hero, outline putih-transparan terlihat kosong ("gada warna").
+   Pesan Cepat = hijau sage #476B4A (aksi pesan, teks putih 6,05:1);
+   Top-Up Saldo = terakota gelap #9A6440 (turunan #C98A5E yang digelapkan
+   supaya teks putih 4,92:1 ≥ 4,5). Hover brightness(1.05) — bukan 1.1 —
+   supaya kontras terakota tetap 4,53:1 ≥ 4,5 (BH17-D-10; 1.1 turun ke 4,20:1). */
+.hero a[href="#pesan"].btn-outline { background: #476B4A; border-color: #476B4A; color: #fff; }
+.hero a[href="#saldo"].btn-outline { background: #9A6440; border-color: #9A6440; color: #fff; }
+.hero a[href="#pesan"].btn-outline:hover, .hero a[href="#saldo"].btn-outline:hover { filter: brightness(1.05); color: #fff; }
 
 /* animasi masuk saat scroll: elemen .reveal hanya fade singkat saat
    di-scroll ke area terlihat (diatur JavaScript lewat IntersectionObserver).
@@ -316,8 +320,19 @@ section { padding: 48px 0; }
 .field input:focus, .field select:focus { outline: 2px solid var(--caramel); border-color: var(--caramel); }
 /* validasi bidang wajib (nama): kosong -> bingkai merah + pesan + goyang */
 .field input.field-error, .field select.field-error { border-color: #C0392B; background: #FDF0EE; }
-.field-error-msg { display: none; color: #C0392B; font-size: 14px; font-weight: 600; margin-top: 6px; }
-.field input.field-error + .field-error-msg { display: block; }
+.field-error-msg { display: none; color: var(--red); font-size: 14px; font-weight: 600; margin-top: 6px; } /* BH17-D-11: var(--red) — mode gelap #E88A7A (6,53:1), bukan hardcode #C0392B (3,02:1 di mode gelap); mode terang tetap #C0392B */
+.field:has(input.field-error) .field-error-msg { display: block; }
+/* Tombol mata (lihat/sembunyikan password member) — pola yang sama dengan
+   tombol mata PIN di dashboard. */
+.pw-wrap { position: relative; display: block; }
+.pw-wrap > input { width: 100%; padding-right: 44px; }
+.pw-eye { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; padding: 6px; border: none; background: transparent; color: var(--brown-soft); cursor: pointer; border-radius: 8px; display: flex; align-items: center; justify-content: center; }
+.pw-eye:hover { color: var(--brown); background: var(--cream2); }
+.pw-eye:focus-visible { outline: 2px solid var(--caramel-dark); outline-offset: 1px; }
+.pw-eye svg { width: 20px; height: 20px; display: block; }
+/* Kotak bayar top-up (QRIS + DANA) di halaman Saldo — tampil bersama
+   pesan "menunggu persetujuan" sesudah Minta Top-Up. */
+.topup-pay { margin-top: 14px; text-align: center; }
 @keyframes shake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-7px); } 40% { transform: translateX(7px); } 60% { transform: translateX(-5px); } 80% { transform: translateX(5px); } }
 .shake { animation: shake .4s ease; }
 .order-note { text-align: center; color: var(--brown-soft); font-size: 14px; margin-top: 14px; }
@@ -428,6 +443,9 @@ footer { text-align: center; padding: 28px 20px 96px; color: var(--brown-soft); 
 .pay-panel .qris-nmid { font-size: 14px; color: var(--brown-soft); margin-bottom: 12px; }
 #saveQrisBtn { margin-bottom: 12px; }
 .pay-note { font-size: 14px; color: var(--brown-soft); text-align: center; margin-top: 12px; }
+/* Jarak antar tombol bertumpuk di laci keranjang (tampilan bayar + tampilan
+   bukti): tanpa jarak, tombol "Coba lagi" menempel ke tombol di atasnya. */
+.dsec-actions .btn-block + .btn-block, .pay-body .btn-block + .btn-block { margin-top: 10px; }
 .link-back { background: none; border: none; cursor: pointer; font-family: inherit; font-size: 14px;
   color: var(--caramel-dark); font-weight: 600; padding: 4px 0; }
 .proof-steps { margin: 0 0 16px 20px; color: var(--brown-soft); font-size: 16px; }
@@ -553,7 +571,7 @@ a.btn-disabled { opacity: .45; pointer-events: none; }
 .redeem-cancel { background: none; border: none; cursor: pointer; color: #C0392B;
   font-size: 14px; font-weight: 700; padding: 4px 0; white-space: nowrap; }
 .cart-breakdown { margin-bottom: 8px; }
-.field input.field-error + .field-error-msg { display: block; }
+.field:has(input.field-error) .field-error-msg { display: block; }
 /* sering dibeli bersama: strip di dalam laci keranjang — padding bawah 16px
    supaya chip terakhir tidak menempel ke bagian Kode Voucher di bawahnya */
 .related-strip { padding: 12px 20px 16px; border-top: 1px solid var(--line); margin-top: 4px; }
