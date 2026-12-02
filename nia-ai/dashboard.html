@@ -552,6 +552,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 <div class="page" id="page-saldo">
 <p class="page-desc">Di sini kamu menyetujui top-up Saldo Nia dan melihat jurnal semua transaksi saldo.</p>
 <p id="saldoChainAlert" class="chain-alert" hidden>Peringatan: rantai jurnal saldo RUSAK — angka saldo di halaman ini tidak dapat dipercaya. Kolom "Saldo sesudah" disembunyikan sampai jurnal diperbaiki. Jangan menyetujui top-up berdasarkan angka ini; periksa file jurnal saldo dulu.</p>
+<p id="saldoRefundPendingNote" class="chain-alert" hidden></p>
 <section>
     <h2>Top-Up Menunggu Persetujuan</h2>
     <div id="saldoTopupList"><p class="empty">Memuat top-up…</p></div>
@@ -1586,10 +1587,25 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
            tidak tampil "QRIS" + "Bukti transfer: belum ada" untuk
            pesanan yang sudah lunas. Server TIDAK diubah (method tetap
            'qris'/'dana'); perbaikan dari sisi render. */
-        var saldoPayObj = (o.saldoPayment && typeof o.saldoPayment === 'object') ? o.saldoPayment : null;
-        var saldoPaid = num0(o.saldoPaid);
-        var saldoRemain = (o.saldoRemain != null) ? num0(o.saldoRemain)
-          : (saldoPayObj && saldoPayObj.remainingDue != null ? num0(saldoPayObj.remainingDue) : null);
+        /* H7-A-01/H7-A-02 (fix-7, pertahanan kedua di render — server
+           loadOrders sudah menormalisasi, tapi kartu juga harus aman
+           bila data sampai tanpa lewat server): (a) saldoPaid /
+           saldoRemain / remainingDue boolean true TIDAK BOLEH jadi
+           Rp1 — num0(true) === 1, jadi tolak boolean eksplisit
+           sebelum num0() (pola nTierDisc di notaHtml, H6-A-01);
+           (b) saldoPayment HANYA dihitung bila objek BUKAN-array DAN
+           membawa ISI bayar (paid/remainingDue bukan-boolean-bukan-
+           null, atau method/idempotencyKey string tak-kosong — pola
+           penjaga proofCheck di bawah yang menuntut objek +
+           bukan-array); {} / [] bukan bukti bayar saldo. */
+        var saldoPayObj = (o.saldoPayment && typeof o.saldoPayment === 'object' && !Array.isArray(o.saldoPayment)
+          && ((o.saldoPayment.paid != null && typeof o.saldoPayment.paid !== 'boolean')
+            || (o.saldoPayment.remainingDue != null && typeof o.saldoPayment.remainingDue !== 'boolean')
+            || (typeof o.saldoPayment.method === 'string' && !!o.saldoPayment.method)
+            || (typeof o.saldoPayment.idempotencyKey === 'string' && !!o.saldoPayment.idempotencyKey))) ? o.saldoPayment : null;
+        var saldoPaid = (typeof o.saldoPaid === 'boolean') ? 0 : num0(o.saldoPaid);
+        var saldoRemain = (o.saldoRemain != null) ? ((typeof o.saldoRemain === 'boolean') ? 0 : num0(o.saldoRemain))
+          : (saldoPayObj && saldoPayObj.remainingDue != null ? ((typeof saldoPayObj.remainingDue === 'boolean') ? 0 : num0(saldoPayObj.remainingDue)) : null);
         var paidBySaldo = !!saldoPayObj || saldoPaid > 0;
         var methodLabel = o.method === 'dana' ? 'Transfer DANA' : 'QRIS';
         if (paidBySaldo) {
@@ -1625,6 +1641,11 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
              (field proofRequired dari server) diberi badge — kecuali
              lunas via saldo (H3-A-07): tidak ada bukti yang ditunggu. */
           + ((o.proofRequired && !saldoFullyPaid) ? '<p class="order-items"><span class="status perlu-persetujuan">Belum ada bukti bayar</span></p>' : '')
+          /* H8-C-01 (fix-8): refundPending TIDAK PERNAH tampil sebelum ini
+             (0 kemunculan di dashboard) — pemilik tak bisa melihat pesanan
+             mana yang refund-nya tertunda. Badge di kartu + hitungan di
+             halaman Saldo (loadSaldoAdmin, #saldoRefundPendingNote). */
+          + ((o.refundPending === true) ? '<p class="order-items"><span class="status perlu-persetujuan">Refund saldo tertunda — akan diperbaiki saat restart</span></p>' : '')
           + ((o.proofCheck && typeof o.proofCheck === 'object' && !Array.isArray(o.proofCheck)) ? '<p class="proof-check ' + esc(typeof o.proofCheck.verdict === 'string' ? o.proofCheck.verdict : '') + '">Pemeriksaan AI: ' + esc(proofCheckLabel(o.proofCheck)) + '</p>' : '')
           + ((typeof o.agentMessage === 'string' && o.agentMessage) ? '<p class="agent-msg"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"/></svg> ' + esc(o.agentMessage) + '</p>' : '')
           + (o.status === 'perlu-persetujuan'
@@ -1654,6 +1675,8 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
           ph += '<div class="card"><div class="order-head"><b>' + esc(o.nama || '-') + '</b>'
             + '<span class="status ' + esc(o.status) + '">' + statusLabel(o.status) + '</span></div>'
             + '<p class="order-items">' + pitems + '</p>'
+            /* H8-C-01 (fix-8): badge refund tertunda juga di kartu ringkas. */
+            + ((o.refundPending === true) ? '<p class="order-items"><span class="status perlu-persetujuan">Refund saldo tertunda — akan diperbaiki saat restart</span></p>' : '')
             + '<p class="order-total">Total: ' + fmt(num0(o.total)) + '</p>'
             + '<div class="order-actions"><button class="btn btn-outline btn-small" type="button" data-print-nota="' + esc(o.id) + '"><svg class="ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V3h12v6"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 14h12v7H6z"/></svg> Cetak Nota</button></div></div>';
         });
@@ -1679,6 +1702,14 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       payment_refund: 'Pengembalian saldo', bonus: 'Bonus top-up', adjust: 'Penyesuaian' };
     return m[type] || String(type || '-');
   }
+  /* BH-REFUND: alasan pengembalian saldo — entri payment_refund yang
+     punya note menampilkan alasannya ("Pengembalian saldo — perbaikan
+     restart"); entri lama tanpa note tampil persis seperti sebelumnya.
+     Nilai note di luar peta diabaikan (tidak pernah dirender mentah). */
+  function saldoJournalRefundReason(note) {
+    var m = { 'tolak': 'ditolak', 'heal-boot-ditolak': 'perbaikan restart', 'yatim': 'pesanan hilang' };
+    return m[String(note || '')] || '';
+  }
   function loadSaldoAdmin() {
     var user = ($('saldoFilterUser') && $('saldoFilterUser').value || '').trim();
     var type = ($('saldoFilterType') && $('saldoFilterType').value) || '';
@@ -1698,6 +1729,22 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       var chainBroken = d.chainValid === false;
       var chainAlert = $('saldoChainAlert');
       if (chainAlert) chainAlert.hidden = !chainBroken;
+      /* H8-C-01 (fix-8): hitung pesanan refundPending dari /api/orders —
+         badge kartu saja tidak cukup; pemilik harus melihat jumlahnya di
+         section Saldo. Gagal muat pesanan -> sembunyikan catatan (halaman
+         Saldo tetap jalan seperti sebelumnya). */
+      dfetch('/api/orders').then(function (ro) { return ro.json(); }).then(function (od) {
+        var n = Array.isArray(od.orders) ? od.orders.filter(function (o) { return o && o.refundPending === true; }).length : 0;
+        var note = $('saldoRefundPendingNote');
+        if (!note) return;
+        if (n > 0) {
+          note.textContent = n + ' pesanan refund saldo tertunda — lihat kartu pesanan (badge "Refund saldo tertunda") dan perbaiki saat restart berikutnya.';
+          note.hidden = false;
+        } else note.hidden = true;
+      }).catch(function () {
+        var note2 = $('saldoRefundPendingNote');
+        if (note2) note2.hidden = true;
+      });
       var topups = d.topups || [];
       var list = $('saldoTopupList');
       var pending = topups.filter(function (t) { return t.status === 'pending'; });
@@ -1743,7 +1790,14 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
            ts ikut hash rantai, mengubahnya akan memutus rantai. */
         var when = fmtDateTime(j.ts);
         var amt = Math.floor(Number(j.amount)) || 0;
-        return '<tr><td>' + when + '</td><td>' + esc(j.userId || '-') + '</td><td>' + esc(saldoJournalTypeLabel(j.type)) + '</td>'
+        /* BH-REFUND: alasan refund (j.note) ditampilkan di kolom tipe
+           hanya untuk payment_refund; entri tanpa note tidak berubah. */
+        var typeLabel = saldoJournalTypeLabel(j.type);
+        if (j.type === 'payment_refund') {
+          var reason = saldoJournalRefundReason(j.note);
+          if (reason) typeLabel += ' — ' + reason;
+        }
+        return '<tr><td>' + when + '</td><td>' + esc(j.userId || '-') + '</td><td>' + esc(typeLabel) + '</td>'
           + '<td style="text-align:right">' + (amt >= 0 ? '+' : '−') + fmt(Math.abs(amt)) + '</td>'
           + '<td style="text-align:right">' + (chainBroken ? '—' : fmt(j.balanceAfter || 0)) + '</td>'
           + '<td>' + esc(j.ref || '-') + '</td></tr>';
@@ -3863,7 +3917,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
        hilang -> '-'; pesanan lunas saldo -> "Lunas (Saldo)", bukan
        "Belum ada bukti bayar". */
     var when = fmtDateTime(o.createdAt);
-    var nSaldoPaid = num0(o.saldoPaid);
+    var nSaldoPaid = (typeof o.saldoPaid === 'boolean') ? 0 : num0(o.saldoPaid);
     /* H6-A-01 (fix-6, pertahanan kedua di render — server loadOrders
        sudah menormalisasi, tapi nota juga harus aman bila data sampai
        tanpa lewat server): tierDiscount boolean true TIDAK BOLEH jadi
@@ -3871,9 +3925,18 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
        eksplisit sebelum num0(); pola baris voucher di sebelahnya
        sudah memakai num0(). */
     var nTierDisc = (typeof o.tierDiscount === 'boolean') ? 0 : num0(o.tierDiscount);
-    var nSaldoRemain = (o.saldoRemain != null) ? num0(o.saldoRemain)
-      : (o.saldoPayment && o.saldoPayment.remainingDue != null ? num0(o.saldoPayment.remainingDue) : null);
-    var nSaldoFullyPaid = (((o.saldoPayment && typeof o.saldoPayment === 'object') || nSaldoPaid > 0) && nSaldoRemain === 0);
+    /* H7-A-01/H7-A-02 (fix-7): penjaga boolean yang sama untuk angka
+       saldo (nSaldoPaid di atas + nSaldoRemain di bawah), dan klaim
+       "Lunas (Saldo)" menuntut saldoPayment BERISI (pola penjaga kartu
+       pesanan di atas) — {} / [] / string TIDAK BOLEH melunaskan. */
+    var nSaldoPayObj = (o.saldoPayment && typeof o.saldoPayment === 'object' && !Array.isArray(o.saldoPayment)
+      && ((o.saldoPayment.paid != null && typeof o.saldoPayment.paid !== 'boolean')
+        || (o.saldoPayment.remainingDue != null && typeof o.saldoPayment.remainingDue !== 'boolean')
+        || (typeof o.saldoPayment.method === 'string' && !!o.saldoPayment.method)
+        || (typeof o.saldoPayment.idempotencyKey === 'string' && !!o.saldoPayment.idempotencyKey))) ? o.saldoPayment : null;
+    var nSaldoRemain = (o.saldoRemain != null) ? ((typeof o.saldoRemain === 'boolean') ? 0 : num0(o.saldoRemain))
+      : (nSaldoPayObj && nSaldoPayObj.remainingDue != null ? ((typeof nSaldoPayObj.remainingDue === 'boolean') ? 0 : num0(nSaldoPayObj.remainingDue)) : null);
+    var nSaldoFullyPaid = ((!!nSaldoPayObj || nSaldoPaid > 0) && nSaldoRemain === 0);
     var rows = '';
     (o.items || []).forEach(function (it) {
       /* Selidikan (2): field numerik hilang (undefined) tidak boleh
@@ -4083,7 +4146,19 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     dfetch('/api/reset', { method: 'POST' })
       /* H4-C-01: cek r.ok seperti Hapus Voucher (H3-C-08). Tombol ini
          statis, jadi bebaskan manual di semua cabang. */
-      .then(function (r) { if (!r.ok) { actionFailed(btn, 'Reset'); return; } btn.disabled = false; restockAllSeq++; /* H10-C-02a: Reset adalah niat global seperti Restok Semua (semua = 20) — naikkan urutan niat restok supaya restok per-item yang mendarat SESUDAH Reset menegakkan lagi 20 lewat reassertRestockAll, bukan menggelembungkan stok jadi 30. */ pushGen++; /* DASH-C2-03: Reset juga menghapus langganan push (R2-36) — Reset adalah pembatal rantai Aktifkan seperti Nonaktifkan (DASH-C-01): rantai Aktifkan yang in-flight batal diam-diam sebelum subscribe terkirim, atau subscribe basinya di-unsubscribe lagi sesudah mendarat. */ resetSeq++; /* H11-C-01/C-02: Reset adalah niat global JUGA untuk harga dan pembuatan entitas — naikkan urutan niat Reset supaya tulis harga / buat-entitas yang mendarat sesudahnya dikompensasi (seed ditegakkan lagi / entitas dihapus susulan), dan entri antrean pra-Reset digugurkan. */ (function () { var s = resetSeq; resetSeedSettled = false; /* H12-C-03: potret seed dilacak janji + penanda selesai — reassertSeedPrices menunggu janji ini, bukan memakai pricesCache basi; penjaga s === resetSeq supaya potret Reset lama tidak menimpa/menandai selesai potret Reset yang lebih baru. */ resetSeedPromise = dfetch('/api/prices').then(function (rr) { return rr.json(); }).then(function (d) { var m = {}; (d && d.items || []).forEach(function (it) { m[it.id] = it.price; }); if (s === resetSeq && Object.keys(m).length) { resetSeedPrices = m; resetSeedSeq = s; } }).catch(function () { /* potret gagal: kompensasi tidak menulis dari cache basi (lihat reassertSeedPrices) */ }).then(function () { if (s === resetSeq) { resetSeedSettled = true; resetSeedPromise = null; } }); })(); refreshAll(); })
+      .then(function (r) {
+        if (!r.ok) {
+          /* H11-B-04 fix-15: penolakan reset (409) membawa alasan di
+             badan respons (d.error: nama member + saldo / top-up
+             pending) — tampilkan pesan server itu, bukan pesan koneksi
+             yang menyesatkan. Pola DASH-C2-04 (baris ~1509) +
+             tukar-poin/reward (baris ~3678/~3720):
+             alert((d && d.error) || '<generik>'). Badan tak terbaca /
+             tanpa pesan -> r.json() reject -> .catch di bawah ->
+             actionFailed generik (fallback lama). */
+          return r.json().then(function (d) { btn.disabled = false; alert((d && d.error) || 'Reset gagal — periksa koneksi, lalu coba lagi.'); });
+        }
+        btn.disabled = false; restockAllSeq++; /* H10-C-02a: Reset adalah niat global seperti Restok Semua (semua = 20) — naikkan urutan niat restok supaya restok per-item yang mendarat SESUDAH Reset menegakkan lagi 20 lewat reassertRestockAll, bukan menggelembungkan stok jadi 30. */ pushGen++; /* DASH-C2-03: Reset juga menghapus langganan push (R2-36) — Reset adalah pembatal rantai Aktifkan seperti Nonaktifkan (DASH-C-01): rantai Aktifkan yang in-flight batal diam-diam sebelum subscribe terkirim, atau subscribe basinya di-unsubscribe lagi sesudah mendarat. */ resetSeq++; /* H11-C-01/C-02: Reset adalah niat global JUGA untuk harga dan pembuatan entitas — naikkan urutan niat Reset supaya tulis harga / buat-entitas yang mendarat sesudahnya dikompensasi (seed ditegakkan lagi / entitas dihapus susulan), dan entri antrean pra-Reset digugurkan. */ (function () { var s = resetSeq; resetSeedSettled = false; /* H12-C-03: potret seed dilacak janji + penanda selesai — reassertSeedPrices menunggu janji ini, bukan memakai pricesCache basi; penjaga s === resetSeq supaya potret Reset lama tidak menimpa/menandai selesai potret Reset yang lebih baru. */ resetSeedPromise = dfetch('/api/prices').then(function (rr) { return rr.json(); }).then(function (d) { var m = {}; (d && d.items || []).forEach(function (it) { m[it.id] = it.price; }); if (s === resetSeq && Object.keys(m).length) { resetSeedPrices = m; resetSeedSeq = s; } }).catch(function () { /* potret gagal: kompensasi tidak menulis dari cache basi (lihat reassertSeedPrices) */ }).then(function () { if (s === resetSeq) { resetSeedSettled = true; resetSeedPromise = null; } }); })(); refreshAll(); })
       .catch(function () { actionFailed(btn, 'Reset'); })
       .then(function () { actionEnd('reset', ''); });
   });

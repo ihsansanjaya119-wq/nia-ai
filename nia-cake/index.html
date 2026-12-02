@@ -105,7 +105,7 @@
           <svg class="hero-member-medal" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="9" r="5"/><path d="M10 9l1.2 1.2L14 7.5"/><path d="M8.6 13.4 7 21l5-2.6L17 21l-1.6-7.6"/></svg>
           <span id="heroMemberPillText">Gabung Member</span>
         </a>
-        <a class="btn btn-outline" href="#saldo">Top-Up Saldo</a>
+        <a class="btn btn-outline" href="#saldo"><svg class="hero-topup-wallet" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12V7H5a2 2 0 0 1 0-4h14v4"/><path d="M3 5v14a2 2 0 0 0 2 2h16v-5"/><path d="M18 12a2 2 0 0 0 0 4h4v-4Z"/></svg>Top-Up Saldo</a>
       </div>
       <!-- Status buka/tutup (jadwal otomatis): baris kecil DI BAWAH
            .hero-btns — JANGAN pindah ke dalam .hero-btns (grid 2x2). -->
@@ -835,6 +835,15 @@
 </button>
 <div class="chat-panel" id="chatPanel" hidden role="dialog" aria-label="Chat dengan Nia">
   <div class="chat-head"><span class="chat-avatar" aria-hidden="true"><svg class="chat-cupcake" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="3.8" r="1.2" fill="currentColor" stroke="none"/><path d="M4.5 11C4.5 8.2 6.5 6.6 8.4 7 9 5 10.4 4 12 4s3 1 3.6 3c1.9-.6 3.9 1 3.9 4H4.5z"/><path d="M5.5 12.5h13l-1.4 6.3a2 2 0 0 1-2 1.6H8.9a2 2 0 0 1-2-1.6L5.5 12.5z"/><path d="M10 14.5v3.6M12.2 14.5v4M14.4 14.5v3.6"/></svg></span><span class="chat-head-text"><b>Chat dengan Nia</b><span class="chat-head-sub">Pesan kue di sini · balasan otomatis</span></span><button class="chat-close" id="chatClose" type="button" aria-label="Tutup chat">×</button></div>
+  <!-- BUG 2026-12-02 (laporan user "gabisa scroll qr nyangkut", video):
+       riwayat + ringkasan + balasan cepat + area bukti dibungkus SATU
+       area scroll (#chatScroll). Sebelumnya riwayat adalah satu-satunya
+       yang bisa scroll (flex:1) sementara area bukti (QR 255px + upload
+       + tombol) ikut terjepit flex di panel 480px dan terpotong oleh
+       overflow:hidden — QR tidak bisa di-scroll ke tampilan. Kini
+       seluruh isi tengah scroll bersama; header, chip statis, dan baris
+       input tetap menempel (flex-shrink:0) sehingga selalu terlihat. -->
+  <div class="chat-scroll" id="chatScroll">
   <div class="chat-history" id="chatHistory"></div>
   <div class="chat-summary" id="chatSummary" hidden></div>
   <div class="chat-quick" id="chatQuickReplies" hidden></div>
@@ -845,6 +854,7 @@
     <input class="chat-proof-file" id="chatProofFile" type="file" accept="image/*">
     <button class="btn btn-caramel chat-proof-send" id="chatProofSend" type="button">Saya sudah transfer</button>
     <button class="btn btn-caramel chat-saldo-pay" id="chatSaldoPay" type="button" hidden>Bayar dengan saldo</button>
+  </div>
   </div>
   <div class="chat-chips" id="chatChips">
     <button class="chat-chip" type="button" data-chat-chip="Mau pesan">Mau pesan</button>

@@ -1382,15 +1382,42 @@
     if (x && x.d && x.d.error) return x.d.error;
     return fallback;
   }
-  /* Tab Masuk / Daftar / Akun Lama / Cek Poin di kartu member. */
+  /* Tab Masuk / Daftar / Akun Lama / Cek Poin di kartu member.
+     BUG 2026-12-02 (laporan user: pindah tab lalu balik, email + password
+     hilang dan harus diketik ulang): panel yang disembunyikan
+     (display:none) bisa kehilangan nilai isiannya di browser (autofill
+     Chrome menghapus isian pada field yang disembunyikan). Simpan nilai
+     semua input sebelum pindah tab, kembalikan ke panel yang ditampilkan
+     bila kolomnya kosong. */
+  var acctDraft = {};
+  function stashAcctValues() {
+    /* HANYA panel yang sedang terlihat — panel tersembunyi bisa sudah
+       dihapus isiannya oleh Chrome (autofill), jadi nilainya TIDAK boleh
+       menimpa simpanan. */
+    document.querySelectorAll('[data-acct-panel]').forEach(function (p) {
+      if (p.hidden) return;
+      p.querySelectorAll('input').forEach(function (inp) {
+        if (inp.id) acctDraft[inp.id] = inp.value;
+      });
+    });
+  }
+  function restoreAcctValues(panel) {
+    if (!panel) return;
+    panel.querySelectorAll('input').forEach(function (inp) {
+      if (inp.id && !inp.value && acctDraft.hasOwnProperty(inp.id)) inp.value = acctDraft[inp.id];
+    });
+  }
   document.querySelectorAll('[data-acct-mode]').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var mode = btn.getAttribute('data-acct-mode');
+      stashAcctValues();
       document.querySelectorAll('[data-acct-mode]').forEach(function (b) {
         b.classList.toggle('selected', b === btn);
       });
       document.querySelectorAll('[data-acct-panel]').forEach(function (p) {
-        p.hidden = p.getAttribute('data-acct-panel') !== mode;
+        var show = p.getAttribute('data-acct-panel') === mode;
+        p.hidden = !show;
+        if (show) restoreAcctValues(p);
       });
       authMsg('');
     });
@@ -2275,6 +2302,13 @@
      dihitung sampai cek berhasil. Voucher tetap tersimpan di
      localStorage supaya bisa dicek ulang saat load berikutnya. */
   var voucherUnverified = false;
+  /* H12-C-01: pesan hint saat voucher tersimpan dihapus karena gagal
+     validasi boot (tidak berlaku lagi) — disimpan sebagai state supaya
+     syncVoucherUI (yang dipanggil tiap renderPay) tidak menyembunyikannya
+     lagi seperti yang terjadi bila hanya showVoucherError sekali (render
+     boot berikutnya langsung meng-hidden-kannya). Dihapus saat pengguna
+     menukar voucher baru / membatalkan / voucher kembali valid. */
+  var voucherRemovedHint = null;
   try {
     var savedVoucher = window.localStorage && localStorage.getItem('nia-voucher');
     if (savedVoucher) {
@@ -2681,10 +2715,24 @@
   /* H5-C-03: pengunci klik ganda — redeemVoucher mengunci #cartRedeemBtn
      selama request (klik ke-2, termasuk Enter, kembali tanpa POST). */
   var redeemInFlight = false;
+  /* W-D (fix-11): nomor WA member yang login untuk POST
+     /api/vouchers/check — server (fix H10-B-03) menegakkan forWa: cek
+     tanpa waNumber ditolak untuk voucher ber-forWa (POIN-/SETIA-).
+     Sumber yang sama dengan prefill checkout (prefillFromAccount):
+     currentAccount.wa dari sesi login (/api/account/me via
+     accountFromApi). Tamu (belum login) -> null -> body tetap {code}
+     saja seperti sebelumnya; server menanganinya (voucher tanpa forWa
+     tetap valid, voucher ber-forWa ditolak dengan benar). */
+  function voucherCheckWa() {
+    if (!isMemberLoggedIn()) return null;
+    var wa = currentAccount && currentAccount.wa;
+    return wa ? String(wa) : null;
+  }
   function redeemVoucher(code) {
     code = String(code || '').trim().toUpperCase();
     var inputEl = $('cartVoucherInput');
     $('cartVoucherError').hidden = true;
+    voucherRemovedHint = null; // H12-C-01: penukaran baru menghapus hint lama
     clearFlag(inputEl);
     if (!code) { cancelVoucher(); return Promise.resolve(null); }
     if (typeof fetch !== 'function') {
@@ -2695,10 +2743,16 @@
     redeemInFlight = true;
     var redeemBtn = $('cartRedeemBtn');
     if (redeemBtn) redeemBtn.disabled = true;
+    /* W-D (fix-11): sertakan waNumber member yang login supaya voucher
+       ber-forWa miliknya lolos cek (tanpa ini server menolak dengan
+       "Voucher ini khusus untuk nomor WA lain."). */
+    var redeemCheckBody = { code: code };
+    var redeemCheckWa = voucherCheckWa();
+    if (redeemCheckWa) redeemCheckBody.waNumber = redeemCheckWa;
     return fetch('/api/vouchers/check', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: code })
+      body: JSON.stringify(redeemCheckBody)
     })
       /* H5-C-02: cek r.ok seperti validateStoredVoucher — tanpa cek ini
          500 dibaca "Kode voucher tidak berlaku" dan voucher tersimpan
@@ -2712,13 +2766,19 @@
         redeemInFlight = false;
         if (redeemBtn) redeemBtn.disabled = false;
         if (!d.valid) {
+          /* H12-C-01: simpan hint sebagai state juga di jalur redeem —
+             render berikutnya (mis. load harga/stok) tidak boleh
+             menyembunyikannya diam-diam, sama seperti jalur boot. */
+          voucherRemovedHint = 'Voucher ' + code + ' tidak berlaku lagi' + (d.reason ? ' (' + d.reason + ')' : '') + ' — voucher dihapus dari keranjang';
           appliedVoucher = null; voucherUnverified = false; saveVoucher();
           syncVoucherUI();
           renderCart(); renderPay();
           /* Pesan error ditampilkan SETELAH render — renderPay memanggil
              syncVoucherUI yang menyembunyikan pesan error, jadi kalau
-             pesannya dipasang sebelum render, pesannya langsung hilang. */
-          showVoucherError(d.reason || 'Kode voucher tidak berlaku');
+             pesannya dipasang sebelum render, pesannya langsung hilang.
+             H12-C-01: tampilkan teks yang sama dengan voucherRemovedHint
+             supaya render berikutnya tidak mengganti pesannya. */
+          showVoucherError(voucherRemovedHint);
           inputEl.classList.add('field-error');
           return null;
         }
@@ -2738,7 +2798,7 @@
   }
   /* Lepas voucher (tombol "✕ Batalkan" di keranjang). */
   function cancelVoucher() {
-    appliedVoucher = null; voucherUnverified = false; saveVoucher();
+    appliedVoucher = null; voucherUnverified = false; voucherRemovedHint = null; saveVoucher();
     $('cartVoucherInput').value = '';
     syncVoucherUI();
     renderCart(); renderPay();
@@ -2755,10 +2815,16 @@
      berikutnya). Voucher yang terverifikasi valid tetap dipakai. */
   function validateStoredVoucher() {
     if (!appliedVoucher || typeof fetch !== 'function') return Promise.resolve(appliedVoucher);
+    /* W-D (fix-11): sertakan waNumber member yang login — sama seperti
+       redeemVoucher — supaya voucher ber-forWa miliknya tidak terhapus
+       saat validasi ulang di load. */
+    var storedCheckBody = { code: appliedVoucher.code };
+    var storedCheckWa = voucherCheckWa();
+    if (storedCheckWa) storedCheckBody.waNumber = storedCheckWa;
     return fetch('/api/vouchers/check', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: appliedVoucher.code })
+      body: JSON.stringify(storedCheckBody)
     })
       .then(function (r) {
         if (!r.ok) throw new Error('voucher-check-' + r.status);
@@ -2766,11 +2832,20 @@
       })
       .then(function (d) {
         if (!d || !d.valid) {
+          var removedCode = appliedVoucher.code;
+          /* H12-C-01: simpan hint SEBELUM syncVoucherUI/render supaya
+             tidak di-hidden render berikutnya (lihat voucherRemovedHint);
+             showVoucherError sesudah render tetap dipanggil seperti
+             pola .catch / redeemVoucher. Sebelumnya voucher hilang
+             diam-diam tanpa penjelasan. */
+          voucherRemovedHint = 'Voucher ' + removedCode + ' tidak berlaku lagi' + (d && d.reason ? ' (' + d.reason + ')' : '') + ' — voucher dihapus dari keranjang';
           appliedVoucher = null; voucherUnverified = false; saveVoucher();
           syncVoucherUI();
           renderCart(); renderPay();
+          showVoucherError(voucherRemovedHint);
           return null;
         }
+        voucherRemovedHint = null;
         voucherUnverified = false;
         var pct = Math.floor(Number(d.discountPct));
         if (pct >= 5 && pct <= 50 && pct !== appliedVoucher.discountPct) {
@@ -2786,6 +2861,7 @@
            ulang; getVoucher() ikut mengembalikan null sehingga hook
            tidak mengirim kode yang belum terverifikasi. */
         voucherUnverified = true;
+        voucherRemovedHint = null; // H12-C-01: cek gagal ≠ voucher tak berlaku
         appliedVoucher = null;
         syncVoucherUI();
         renderCart(); renderPay();
@@ -2809,10 +2885,14 @@
         $('cartVoucherCode').textContent = appliedVoucher.code;
         $('cartVoucherPct').textContent = appliedVoucher.discountPct;
       }
-      /* R3-13: bila voucher belum terverifikasi, peringatan JANGAN
-         disembunyikan render berikutnya (renderPay memanggil fungsi
-         ini) — tampilkan terus sampai cek berhasil. */
-      if (typeof voucherUnverified !== 'undefined' && voucherUnverified) {
+      /* H12-C-01: hint voucher yang dihapus karena tidak berlaku lagi
+         JANGAN disembunyikan render berikutnya (pola yang sama seperti
+         voucherUnverified di atas) — tampil terus sampai pengguna
+         menukar voucher baru / membatalkan / voucher kembali valid. */
+      if (voucherRemovedHint) {
+        $('cartVoucherError').textContent = voucherRemovedHint;
+        $('cartVoucherError').hidden = false;
+      } else if (typeof voucherUnverified !== 'undefined' && voucherUnverified) {
         $('cartVoucherError').textContent = 'Voucher belum terverifikasi — diskon tidak diterapkan sampai terverifikasi';
         $('cartVoucherError').hidden = false;
       } else {
@@ -4635,6 +4715,17 @@
     }
     return 'Maaf, saya tidak tahu jawabannya — informasinya tidak tersedia di sini. Silakan tanya langsung via WhatsApp ' + CHAT_WA_TEXT + ' ya.';
   }
+  /* BUG 2026-12-02 ("gabisa scroll qr nyangkut"): scroller chat kini
+     #chatScroll (pembungkus riwayat + ringkasan + balasan cepat + area
+     bukti), bukan #chatHistory lagi. Helper ini dipakai semua tempat
+     yang dulu meng-scroll #chatHistory; fallback ke #chatHistory bila
+     pembungkus belum ada (HTML lama). */
+  function scrollChatToBottom() {
+    var w = $('chatScroll');
+    if (w) { w.scrollTop = w.scrollHeight; return; }
+    var h = $('chatHistory');
+    if (h) h.scrollTop = h.scrollHeight;
+  }
   function addChatMsg(text, who, source) {
     var hist = $('chatHistory');
     if (!hist) return;
@@ -4648,7 +4739,7 @@
       div.appendChild(s);
     }
     hist.appendChild(div);
-    hist.scrollTop = hist.scrollHeight;
+    scrollChatToBottom();
   }
   /* ---- Chat Order (Fitur AI Order, 2026-12-01) ----
      Perluasan widget chat yang sudah ada: pelanggan bisa pesan kue
@@ -4757,8 +4848,15 @@
   function renderChatQuickReplies(list) {
     var box = $('chatQuickReplies');
     if (!box) return;
+    /* BUG 2026-12-02 (laporan user "mau pesan / lihat menu double atas
+       bawah"): chip statis #chatChips SELALU tampil, sementara balasan
+       dinamis #chatQuickReplies muncul DI ATASNYA — label yang sama
+       ("Mau pesan", "Lihat menu") terlihat dobel. Aturan: hanya SATU
+       baris chip yang tampil — chip dinamis menutupi chip statis,
+       chip statis kembali tampil bila tidak ada balasan dinamis. */
+    var chips = $('chatChips');
     box.textContent = '';
-    if (!list || !list.length) { box.hidden = true; return; }
+    if (!list || !list.length) { box.hidden = true; if (chips) chips.hidden = false; return; }
     list.forEach(function (text) {
       if (typeof text !== 'string' || !text.trim()) return;
       var chip = document.createElement('button');
@@ -4784,6 +4882,7 @@
       box.appendChild(chip);
     });
     box.hidden = !box.children.length;
+    if (chips) chips.hidden = !box.hidden;
   }
   function renderChatResetButton() {
     var box = $('chatQuickReplies');
@@ -4796,6 +4895,11 @@
     btn.addEventListener('click', function () { resetChatOrder(); });
     box.appendChild(btn);
     box.hidden = false;
+    /* BUG 2026-12-02: tombol "Mulai chat baru" juga balasan dinamis —
+       sembunyikan chip statis supaya tidak dobel (lihat
+       renderChatQuickReplies). */
+    var chips = $('chatChips');
+    if (chips) chips.hidden = true;
   }
   /* Stage -> visibilitas area bukti / tombol saldo. Bukti hanya di
      stage bayar_bukti dengan instruksi QRIS/DANA. */
@@ -4995,7 +5099,7 @@
     typing.className = 'chat-msg bot typing';
     typing.textContent = 'mengetik…';
     $('chatHistory').appendChild(typing);
-    $('chatHistory').scrollTop = $('chatHistory').scrollHeight;
+    scrollChatToBottom();
     function done(answer, source) {
       if (typing.parentNode) typing.parentNode.removeChild(typing);
       addChatMsg(answer, 'bot', source);
