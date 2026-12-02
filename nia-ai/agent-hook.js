@@ -295,8 +295,12 @@
           try { if (window.KueNia && window.KueNia.resetPaidButton) window.KueNia.resetPaidButton(); } catch (e) {}
           return null;
         }
-        // Server boleh menolak (400 — mis. stok tidak cukup): itu bukan
-        // kegagalan halaman. Pesanan tetap jalan lewat WhatsApp.
+        // Server boleh menolak (400 — mis. stok tidak cukup, bukti
+        // sudah dipakai): itu bukan kegagalan halaman. Pesanan tetap
+        // jalan lewat WhatsApp. TAPI alasan penolakan HARUS disampaikan
+        // ke pelanggan (NOTIF-02) — dulu 400 gagal diam-diam total:
+        // pelanggan melihat tampilan bukti seolah pesanan berhasil,
+        // sementara dashboard tidak pernah menerima apa-apa.
         // Pesanan yang ditolak TIDAK dihitung terkirim: R3-35 —
         // lastAttemptKey dipertahankan, hanya lastReportKey yang
         // direset, dan tombol diaktifkan lagi supaya bisa dicoba ulang
@@ -306,7 +310,11 @@
         // ia tidak mengira pesanan sudah tercatat.
         if (!r || !r.ok) {
           lastReportKey = null;
-          if (r && r.status !== 400) {
+          if (r && r.status === 400) {
+            r.json().catch(function () { return null; }).then(function (d) {
+              try { if (window.KueNia && window.KueNia.notifyOrderRejected) window.KueNia.notifyOrderRejected((d && d.error) || 'Pesanan tidak valid.'); } catch (e) {}
+            });
+          } else if (r) {
             try { if (window.KueNia && window.KueNia.notifyOrderFailed) window.KueNia.notifyOrderFailed(); } catch (e) {}
           }
           try { if (window.KueNia && window.KueNia.resetPaidButton) window.KueNia.resetPaidButton(); } catch (e) {}

@@ -122,6 +122,14 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .status.diusulkan { background: var(--amber-soft); color: var(--amber); }
 .status.aktif { background: var(--green-soft); color: var(--green-dark); }
 .status.berhenti { background: #F6ECDD; color: var(--muted); }
+/* H21: tombol X hapus langganan dibatalkan — ikon saja, target sentuh
+   36px, merah lembut selaras palet (tidak mencolok). */
+.sub-delete { flex: none; width: 36px; height: 36px; min-height: 36px; padding: 0; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--red-soft); color: var(--red); font-size: 16px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; }
+.sub-delete:hover { filter: brightness(.97); }
+.sub-delete:disabled { opacity: .5; cursor: default; }
+/* H21: nama langganan dibatalkan mengisi ruang tengah baris atas
+   (badge kiri, tombol X kanan). */
+.order-head .sub-name { flex: 1 1 auto; min-width: 0; }
 .status.ditolak { background: var(--red-soft); color: var(--red); }
 .status.diproses { background: var(--amber-soft); color: var(--amber); }
 .status.packing { background: var(--amber-soft); color: var(--amber); }
@@ -237,6 +245,11 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
 .new-order-badge { display: inline-flex; align-items: center; min-height: 40px; padding: 10px 16px; border-radius: 999px; border: none; cursor: pointer; font-family: inherit; font-size: 14px; font-weight: 700; background: var(--accent); color: #fff; box-shadow: 0 4px 14px rgba(94, 140, 97, .35); }
 .new-order-badge[hidden] { display: none; }
 .note { font-size: 13px; color: var(--muted); margin-top: 8px; overflow-wrap: anywhere; }
+/* H28-UI-01: pesan NOTIF gagal dibedakan dari sukses — merah tebal,
+   mengikuti pola .auth-msg.err yang sudah ada. */
+.note.err { color: var(--red); font-weight: 700; }
+/* H28-UI-02: keterangan penautan saldo di baris Pulihkan Akun. */
+.relink-note { color: var(--green-dark); font-weight: 600; margin-top: 4px; }
 /* H8-C-02: pesan tutup toko (teks bebas, maks 200 karakter tanpa spasi)
    tidak boleh meluber melewati kartu — pola H6-C-01. */
 #shopStatusText { overflow-wrap: anywhere; }
@@ -571,11 +584,56 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         <option value="payment">Bayar pesanan</option>
         <option value="payment_refund">Pengembalian saldo</option>
         <option value="bonus">Bonus top-up</option>
-        <option value="adjust">Penyesuaian</option>
+        <option value="adjust">Koreksi saldo</option>
       </select>
       <button class="btn btn-outline btn-small" type="button" id="saldoFilterBtn">Tampilkan</button>
     </div>
     <div id="saldoJournalList"><p class="empty">Memuat jurnal…</p></div>
+</section>
+<section>
+    <h2>Koreksi Saldo</h2>
+    <p class="note">Kurangi saldo member bila ada kesalahan (mis. pengembalian saldo yang salah). Hanya pengurangan — penambahan saldo tetap lewat persetujuan top-up.</p>
+    <div class="dash-form">
+      <div class="form-row">
+        <div><label for="adjustMember">Email / WA member</label><input id="adjustMember" type="text" placeholder="contoh@mail.com atau 0812…" style="width:230px"></div>
+        <button class="btn btn-outline" id="adjustCheckBtn" type="button">Cek saldo</button>
+      </div>
+      <p class="note" id="adjustLookupMsg" hidden></p>
+      <div id="adjustMemberInfo" hidden>
+        <p class="order-items">Member: <b id="adjustMemberName">–</b> · <span id="adjustMemberId">–</span> · Saldo saat ini: <b id="adjustCurrentBalance">–</b></p>
+      </div>
+      <div class="form-row">
+        <div><label for="adjustAmount">Jumlah pengurangan (Rp)</label><input id="adjustAmount" type="number" min="1" step="1" placeholder="19000" style="width:160px"></div>
+        <div><label for="adjustReason">Alasan (wajib)</label><input id="adjustReason" type="text" placeholder="koreksi pengembalian saldo yang salah" style="width:280px"></div>
+        <button class="btn btn-red" id="adjustBtn" type="button">Kurangi saldo</button>
+      </div>
+      <div id="adjustConfirm" hidden>
+        <p class="order-items">Kurangi saldo <b id="adjustConfirmName">–</b> sebesar <b id="adjustConfirmAmount">–</b>?<br>Saldo saat ini <b id="adjustConfirmCurrent">–</b> → saldo sesudah <b id="adjustConfirmAfter">–</b>.</p>
+        <div class="order-actions">
+          <button class="btn btn-red" id="adjustConfirmYesBtn" type="button">Ya, kurangi</button>
+          <button class="btn btn-outline" id="adjustConfirmNoBtn" type="button">Batal</button>
+        </div>
+      </div>
+      <p class="note" id="adjustMsg" hidden></p>
+    </div>
+</section>
+<section>
+    <h2>Pulihkan Akun Member</h2>
+    <p class="note">Sesudah pemilik mengembalikan backup, akun member bisa terkunci: member tidak bisa masuk, tapi saldonya masih tersimpan. Alat di bawah ini memulihkan akunnya.</p>
+    <p class="note" id="recoveryMsg" hidden></p>
+    <div class="toolbar" style="margin-bottom:12px;">
+      <button class="btn btn-outline btn-small" type="button" id="recoveryReloadBtn">Muat Ulang Daftar</button>
+    </div>
+    <div id="recoveryList"><p class="empty">Memuat akun terkunci…</p></div>
+    <div class="dash-form">
+      <div class="form-row">
+        <div><label for="relinkFromEmail">Saldo dari email</label><input id="relinkFromEmail" type="email" placeholder="Email lama member" style="width:230px"></div>
+        <div><label for="relinkToEmail">Ke akun email</label><input id="relinkToEmail" type="email" placeholder="Email baru member" style="width:230px"></div>
+        <button class="btn btn-caramel" id="relinkBtn" type="button">Tautkan saldo</button>
+      </div>
+      <p class="note" id="relinkMsg" hidden></p>
+      <p class="note">Member daftar ulang dulu dengan email dan nomor WA baru — nomor WA lama masih terikat akun yang terkunci. Saldo, poin, langganan, dan voucher ikut pindah ke akun baru; jangan tautkan ke orang yang salah. Kalau member tidak punya nomor WA kedua, reset kata sandi akun lamanya saja.</p>
+    </div>
 </section>
 </div>
 <div class="page" id="page-stok">
@@ -678,6 +736,15 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
         <button class="btn btn-caramel" id="bhSaveBtn" type="button" disabled>Simpan Jadwal</button>
       </div>
       <p class="note" id="bhMsg" hidden></p>
+      <!-- H22-CUTOFF: batas pesan hari ini — satu kelompok pengaturan jam
+           toko bersama editor jadwal di atas (input type="time", sama
+           seperti jam buka/tutup, supaya andal di browser HP/laptop). -->
+      <div class="form-row" style="margin-top:12px;">
+        <div><label for="bhCutoff">Batas pesan hari ini</label><input id="bhCutoff" type="time" value=""></div>
+        <button class="btn btn-caramel" id="bhCutoffSaveBtn" type="button">Simpan Batas Pesan</button>
+      </div>
+      <p class="note" id="bhCutoffMsg" hidden></p>
+      <p class="note">Pesanan sesudah jam ini jadi pre-order besok — pelanggan yang pesan lewat jam ini otomatis diarahkan ke pengiriman besok. Jam batas harus di dalam jam buka hari ini.</p>
       <p class="note">Tutup manual (saklar di Pengaturan Toko di atas) menang atas jadwal — kalau toko ditutup manual, toko tetap tutup walau jadwal bilang buka. Jam buka/tutup di sini mengikuti WIB.</p>
     </div>
   </section>
@@ -957,6 +1024,17 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     refreshAll();
     if (refreshTimer) clearInterval(refreshTimer);
     refreshTimer = setInterval(refreshAll, 15000);
+    /* NOTIF-03: tab yang lama di latar (browser menahan interval 15 dtk
+       di tab latar) harus langsung segar begitu pemilik kembali ke tab
+       ini — kalau tidak, pesanan yang sudah masuk baru terlihat sesudah
+       interval tertahan berikutnya, dan pemilik mengira pesanan tidak
+       masuk. Dijaga refreshTimer supaya hanya jalan saat sesi aktif. */
+    if (!window.__niaVisibilityRefreshBound) {
+      window.__niaVisibilityRefreshBound = true;
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden && refreshTimer) refreshAll();
+      });
+    }
   }
   function handleAuthExpired() {
     /* B18: hentikan polling 15 detik saat sesi habis — kalau tidak,
@@ -1699,7 +1777,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
   function saldoJournalTypeLabel(type) {
     var m = { topup_pending: 'Top-up menunggu', topup_approved: 'Top-up disetujui',
       topup_rejected: 'Top-up ditolak', payment: 'Bayar pesanan',
-      payment_refund: 'Pengembalian saldo', bonus: 'Bonus top-up', adjust: 'Penyesuaian' };
+      payment_refund: 'Pengembalian saldo', bonus: 'Bonus top-up', adjust: 'Koreksi saldo' };
     return m[type] || String(type || '-');
   }
   /* BH-REFUND: alasan pengembalian saldo — entri payment_refund yang
@@ -1826,6 +1904,352 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
          sukses diam-diam + refresh jalan. */
       .then(function (r) { if (r.status === 404) { /* H10-C-02: 404 = top-up sudah tidak ada (dihapus Reset demo) — BUKAN kegagalan koneksi; bungkam + segarkan diam-diam, seperti toggle voucher (H9-C-03a). */ btn.disabled = false; refreshAll(); return; } if (!r.ok) { actionFailed(btn, approve ? 'Setujui top-up' : 'Tolak top-up'); return; } refreshAll(); }).catch(function () { actionFailed(btn, approve ? 'Setujui top-up' : 'Tolak top-up'); })
       .then(function () { actionEnd('saldo-topup', id); });
+  });
+
+  /* ---- Fix-19 (H19-B-01): Pulihkan Akun Member pasca-restore ----
+     Backup tidak membawa passwordHash, jadi sesudah restore akun member
+     ada tapi tanpa kata sandi: member tidak bisa masuk, saldo tetap
+     tersimpan di jurnal. Alat ini (milik pemilik, lewat dfetch bertoken
+     seperti panggilan owner lain) memulihkan akunnya.
+     GET /api/members/recovery -> { locked: [{ email, name, wa, balance, restoredWithoutPassword }] }.
+     POST /api/members/reset-password { email, newPassword } -> 200 { ok:true, email }.
+     POST /api/members/relink-balance { fromEmail, toEmail } -> 200 bila identitas cocok.
+     Pesan error server (d.error / d.message) ditampilkan apa adanya —
+     tidak ditelan jadi pesan generik. */
+  function setRecoveryMsg(text) {
+    var m = $('recoveryMsg');
+    if (!m) return;
+    m.textContent = text;
+    m.hidden = false;
+  }
+  function setRelinkMsg(text) {
+    var m = $('relinkMsg');
+    if (!m) return;
+    m.textContent = text;
+    m.hidden = false;
+  }
+  /* Baca badan JSON respons apa pun statusnya; badan tak terbaca -> {}. */
+  function readRecoveryBody(r) {
+    return r.json().then(function (d) { return { status: r.status, ok: r.ok, d: d }; })
+      .catch(function () { return { status: r.status, ok: r.ok, d: {} }; });
+  }
+  function recoveryServerMsg(res, fallback) {
+    var d = res.d || {};
+    var m = (typeof d.error === 'string' && d.error) || (typeof d.message === 'string' && d.message) || '';
+    return m || fallback;
+  }
+  /* H28-UI-02: ingat relink sukses sesi ini (sumber -> tujuan) supaya
+     baris sumber yang tetap tampil (saldo Rp0, tanpa passwordHash)
+     bisa diberi keterangan penautan. Server tidak mengembalikan tujuan
+     relink di GET /api/members/recovery, jadi penanda ini lokal-sesi:
+     hilang bila halaman dimuat ulang. */
+  var relinkedSources = {};
+  function renderRecoveryList(locked) {
+    var list = $('recoveryList');
+    if (!list) return;
+    if (!locked.length) {
+      list.innerHTML = '<p class="empty">Tidak ada akun member yang terkunci.</p>';
+      return;
+    }
+    var html = '';
+    locked.forEach(function (m, i) {
+      var email = String(m.email || '');
+      /* H28-UI-02: sumber relink sukses sesi ini + saldo sudah 0 + penanda
+         restore sudah di-drop -> bukan lagi "belum ditangani". */
+      var relinkTarget = relinkedSources[email.toLowerCase()];
+      var relinkNote = (relinkTarget && num0(m.balance) === 0 && !m.restoredWithoutPassword)
+        ? '<p class="note relink-note">Saldo sudah ditautkan ke ' + esc(relinkTarget) + '.</p>' : '';
+      var inputId = 'recoveryPw' + i;
+      html += '<div class="card" data-recovery-card="' + esc(email) + '">'
+        + '<div class="order-head"><b>' + esc(m.name || email || 'Member') + '</b>'
+        + (m.restoredWithoutPassword ? '<span class="status perlu-persetujuan">Perlu dipulihkan</span>' : '')
+        + '</div>'
+        + '<p class="order-items">' + esc(email) + (m.wa ? ' · WA ' + esc(m.wa) : '') + ' · Saldo ' + fmt(num0(m.balance)) + '</p>'
+        + relinkNote
+        + '<div class="order-actions">'
+        + '<span class="pw-wrap" style="width:230px"><input id="' + inputId + '" type="password" autocomplete="new-password" minlength="6" placeholder="Kata sandi baru (min. 6 karakter)"><button class="pw-eye" type="button" data-target="' + inputId + '" aria-label="Lihat kata sandi" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button></span>'
+        + '<button class="btn btn-green" type="button" data-recovery-reset="' + esc(email) + '"' + actionDisabledAttr('member-recovery', email) + '>Reset kata sandi</button>'
+        + '</div></div>';
+    });
+    list.innerHTML = html;
+  }
+  function loadRecoveryAdmin(force) {
+    var list = $('recoveryList');
+    if (!list) return Promise.resolve();
+    return dfetch('/api/members/recovery').then(function (r) {
+      if (!r.ok) { var err = new Error('members-recovery-' + r.status); err.status = r.status; throw err; }
+      return r.json();
+    }).then(function (d) {
+      /* Jangan menimpa kolom kata sandi yang sedang diisi pemilik saat
+         refresh 15 detik berjalan — lewati render siklus ini; tombol
+         Muat Ulang Daftar (force) dan render sesudah aksi tetap jalan. */
+      if (!force) {
+        var inputs = list.querySelectorAll('input');
+        for (var k = 0; k < inputs.length; k++) {
+          if (document.activeElement === inputs[k] || inputs[k].value) return;
+        }
+      }
+      var locked = (d && Array.isArray(d.locked)) ? d.locked.filter(function (m) { return m && typeof m === 'object'; }) : [];
+      renderRecoveryList(locked);
+    }).catch(function () {
+      if (list) list.innerHTML = '<p class="empty">' + LOAD_FAIL_MSG + '</p>';
+    });
+  }
+  $('recoveryReloadBtn').addEventListener('click', function () { loadRecoveryAdmin(true); });
+  $('recoveryList').addEventListener('click', function (e) {
+    /* Tombol mata di baris dinamis: handler .pw-eye statis di bawah hanya
+       mengikat tombol yang ada saat skrip dimuat, jadi baris hasil render
+       memakai delegasi di sini (perilaku sama: tukar type + aria). */
+    var eye = e.target.closest('.pw-eye');
+    if (eye) {
+      var input = document.getElementById(eye.getAttribute('data-target'));
+      if (!input) { var wrap = eye.closest('.pw-wrap'); input = wrap && wrap.querySelector('input'); }
+      if (!input) return;
+      var show = input.type === 'password';
+      input.type = show ? 'text' : 'password';
+      eye.setAttribute('aria-label', show ? 'Sembunyikan kata sandi' : 'Lihat kata sandi');
+      eye.setAttribute('aria-pressed', show ? 'true' : 'false');
+      return;
+    }
+    var btn = e.target.closest('[data-recovery-reset]');
+    if (!btn) return;
+    var email = btn.getAttribute('data-recovery-reset');
+    var card = btn.closest('[data-recovery-card]');
+    var pwInput = card && card.querySelector('input');
+    var newPassword = pwInput ? pwInput.value : '';
+    if (!actionBegin('member-recovery', email)) return;
+    btn.disabled = true;
+    dfetch('/api/members/reset-password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: email, newPassword: newPassword })
+    }).then(readRecoveryBody).then(function (res) {
+      if (!res.ok) {
+        setRecoveryMsg(recoveryServerMsg(res, 'Reset kata sandi gagal (HTTP ' + res.status + ').'));
+        btn.disabled = false;
+        return;
+      }
+      var okMsg = recoveryServerMsg(res, 'Kata sandi ' + email + ' berhasil direset. Member bisa masuk lagi dengan kata sandi baru.');
+      if (okMsg.indexOf('Jejak') === -1) okMsg += ' Tercatat di Jejak.';
+      setRecoveryMsg(okMsg);
+      loadRecoveryAdmin(true);
+    }).catch(function () {
+      setRecoveryMsg('Reset kata sandi gagal — periksa koneksi, lalu coba lagi.');
+      btn.disabled = false;
+    }).then(function () { actionEnd('member-recovery', email); });
+  });
+  $('relinkBtn').addEventListener('click', function () {
+    var fromEmail = ($('relinkFromEmail') && $('relinkFromEmail').value || '').trim();
+    var toEmail = ($('relinkToEmail') && $('relinkToEmail').value || '').trim();
+    var btn = $('relinkBtn');
+    if (!actionBegin('member-relink', fromEmail + '>' + toEmail)) return;
+    btn.disabled = true;
+    dfetch('/api/members/relink-balance', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ fromEmail: fromEmail, toEmail: toEmail })
+    }).then(readRecoveryBody).then(function (res) {
+      if (!res.ok) {
+        setRelinkMsg(recoveryServerMsg(res, 'Tautkan saldo gagal (HTTP ' + res.status + ').'));
+        btn.disabled = false;
+        return;
+      }
+      setRelinkMsg(recoveryServerMsg(res, 'Saldo, poin, langganan, dan voucher dari ' + fromEmail + ' berhasil ditautkan ke ' + toEmail + '.'));
+      /* H28-UI-02: catat sumber->tujuan sebelum daftar dimuat ulang. */
+      relinkedSources[fromEmail.toLowerCase()] = toEmail;
+      btn.disabled = false;
+      if ($('relinkFromEmail')) $('relinkFromEmail').value = '';
+      if ($('relinkToEmail')) $('relinkToEmail').value = '';
+      loadRecoveryAdmin(true);
+    }).catch(function () {
+      setRelinkMsg('Tautkan saldo gagal — periksa koneksi, lalu coba lagi.');
+      btn.disabled = false;
+    }).then(function () { actionEnd('member-relink', fromEmail + '>' + toEmail); });
+  });
+
+  /* ---- Fix-20: Koreksi Saldo (pengurangan manual oleh pemilik) ----
+     Perintah user 2 Des 2026: kurangi saldo member dari dashboard bila
+     ada kesalahan (contoh: pengembalian saldo +Rp19.000 yang salah
+     membuat saldo Rp50.000 padahal seharusnya Rp31.000).
+     HANYA pengurangan — tidak ada form penambahan saldo manual.
+     Saldo saat ini dibaca dari GET /api/saldo/admin?userId=... (endpoint
+     yang sama dengan Jurnal Saldo — tidak ada endpoint baru): jurnal
+     terfilter itu terurut terbaru dulu, jadi balanceAfter entri pertama
+     = saldo saat ini; bila member belum punya entri jurnal, saldo
+     dicari di peta balances dengan kunci kanonik (email:/wa:). Nama
+     member diambil dari top-up yang cocok (userName) bila ada.
+     POST /api/saldo/adjust { email, amount, reason } — ASUMSI (W-A
+     belum punya endpoint ini saat UI ditulis, 2 Des 2026): amount =
+     BESARNYA pengurangan (bilangan bulat positif), email = yang diketik
+     pemilik (email atau WA — server mencocokkan seperti filter userId
+     di GET /api/saldo/admin). Koordinator menyelaraskan dengan W-A.
+     Penjaga ketik: TIDAK ADA loader yang menyentuh form ini —
+     loadSaldoAdmin hanya me-render daftar top-up + jurnal, dan
+     refreshAll 15 detik tidak me-reset input (pola fix-19). */
+  var adjustLookup = null; /* { input, email, name, balance } hasil Cek saldo terakhir */
+  function setAdjustMsg(text) {
+    var m = $('adjustMsg');
+    if (!m) return;
+    m.textContent = text;
+    m.hidden = false;
+  }
+  function setAdjustLookupMsg(text) {
+    var m = $('adjustLookupMsg');
+    if (!m) return;
+    m.textContent = text;
+    m.hidden = false;
+  }
+  function hideAdjustConfirm() {
+    var c = $('adjustConfirm');
+    if (c) c.hidden = true;
+  }
+  /* Kunci kanonik seperti server (saldoAdminUserMatches /
+     normalizeWaNumber): email -> 'email:xxx', WA -> 'wa:62xxx'. */
+  function adjustCanonKey(input) {
+    var v = String(input || '').trim();
+    if (!v) return '';
+    if (v.indexOf('@') !== -1) return 'email:' + v.toLowerCase();
+    var d = v.replace(/[\s\-().]/g, '').replace(/^\+/, '');
+    if (d.indexOf('08') === 0) d = '62' + d.slice(1);
+    return /^\d+$/.test(d) ? 'wa:' + d : '';
+  }
+  function adjustShowLookup(lk) {
+    adjustLookup = lk;
+    var info = $('adjustMemberInfo');
+    if (info) info.hidden = false;
+    var nm = $('adjustMemberName');
+    if (nm) nm.textContent = lk.name || lk.input;
+    var idEl = $('adjustMemberId');
+    if (idEl) idEl.textContent = lk.input;
+    var bal = $('adjustCurrentBalance');
+    if (bal) bal.textContent = fmt(lk.balance);
+  }
+  $('adjustCheckBtn').addEventListener('click', function () {
+    var input = ($('adjustMember') && $('adjustMember').value || '').trim();
+    var btn = $('adjustCheckBtn');
+    hideAdjustConfirm();
+    var lm = $('adjustLookupMsg'); if (lm) lm.hidden = true;
+    var am = $('adjustMsg'); if (am) am.hidden = true;
+    if (!input) { setAdjustLookupMsg('Isi dulu email atau WA member, lalu tekan Cek saldo.'); return; }
+    btn.disabled = true;
+    dfetch('/api/saldo/admin?userId=' + encodeURIComponent(input)).then(function (r) {
+      if (!r.ok) { var err = new Error('saldo-admin-' + r.status); err.status = r.status; throw err; }
+      return r.json();
+    }).then(function (d) {
+      /* Rantai rusak = angka tidak dapat dipercaya (spanduk merah di
+         atas halaman bilang hal yang sama) — koreksi ditahan. */
+      if (d.chainValid === false) {
+        setAdjustLookupMsg('Rantai jurnal saldo rusak — koreksi saldo ditahan sampai jurnal diperbaiki. Jangan kurangi saldo berdasarkan angka ini.');
+        return;
+      }
+      var journal = (d && Array.isArray(d.journal)) ? d.journal : [];
+      var balance = null;
+      if (journal.length && typeof journal[0].balanceAfter === 'number') balance = journal[0].balanceAfter;
+      if (balance === null) {
+        var key = adjustCanonKey(input);
+        var balances = (d && d.balances) || {};
+        if (key && typeof balances[key] === 'number') balance = balances[key];
+      }
+      if (balance === null) balance = 0;
+      var name = null;
+      var topups = (d && Array.isArray(d.topups)) ? d.topups : [];
+      for (var i = 0; i < topups.length; i++) {
+        if (topups[i] && topups[i].userName) { name = topups[i].userName; break; }
+      }
+      adjustShowLookup({ input: input, email: input, name: name, balance: Math.floor(num0(balance)) });
+      if (!journal.length && !topups.length) {
+        setAdjustLookupMsg('Member ini belum punya riwayat saldo — saldo dianggap Rp0. Pengurangan apa pun akan ditolak karena melebihi saldo.');
+      }
+    }).catch(function () {
+      setAdjustLookupMsg('Gagal memeriksa saldo — periksa koneksi, lalu tekan Cek saldo lagi.');
+    }).then(function () { btn.disabled = false; });
+  });
+  $('adjustBtn').addEventListener('click', function () {
+    var input = ($('adjustMember') && $('adjustMember').value || '').trim();
+    var amountRaw = ($('adjustAmount') && $('adjustAmount').value || '').trim();
+    var amountNum = Number(amountRaw);
+    var reason = ($('adjustReason') && $('adjustReason').value || '').trim();
+    var am = $('adjustMsg'); if (am) am.hidden = true;
+    if (!adjustLookup || adjustLookup.input !== input) {
+      setAdjustMsg('Tekan Cek saldo dulu supaya saldo member saat ini diketahui.');
+      return;
+    }
+    if (!amountRaw || !isFinite(amountNum) || Math.floor(amountNum) !== amountNum || amountNum <= 0) {
+      setAdjustMsg('Jumlah pengurangan harus bilangan bulat lebih dari Rp0.');
+      return;
+    }
+    if (!reason) {
+      setAdjustMsg('Alasan wajib diisi — tulis kenapa saldo ini dikurangi.');
+      return;
+    }
+    if (amountNum > adjustLookup.balance) {
+      setAdjustMsg('Jumlah pengurangan (' + fmt(amountNum) + ') melebihi saldo member (' + fmt(adjustLookup.balance) + ').');
+      return;
+    }
+    $('adjustConfirmName').textContent = adjustLookup.name || adjustLookup.input;
+    $('adjustConfirmAmount').textContent = fmt(amountNum);
+    $('adjustConfirmCurrent').textContent = fmt(adjustLookup.balance);
+    $('adjustConfirmAfter').textContent = fmt(adjustLookup.balance - amountNum);
+    $('adjustConfirm').hidden = false;
+  });
+  $('adjustConfirmYesBtn').addEventListener('click', function () {
+    var input = ($('adjustMember') && $('adjustMember').value || '').trim();
+    var amountNum = Number(($('adjustAmount') && $('adjustAmount').value || '').trim());
+    var reason = ($('adjustReason') && $('adjustReason').value || '').trim();
+    var amount = Math.floor(amountNum);
+    var btn = $('adjustConfirmYesBtn');
+    /* Validasi ulang di titik eksekusi — saldo bisa berubah sejak
+       panel konfirmasi dibuka (mis. member belanja). */
+    if (!adjustLookup || adjustLookup.input !== input || !isFinite(amountNum) || amount <= 0 || !reason || amount > adjustLookup.balance) {
+      setAdjustMsg('Data koreksi sudah tidak berlaku — tekan Cek saldo lagi, lalu ulangi.');
+      hideAdjustConfirm();
+      return;
+    }
+    if (!actionBegin('saldo-adjust', input)) return;
+    btn.disabled = true;
+    dfetch('/api/saldo/adjust', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: input, amount: amount, reason: reason })
+    }).then(readRecoveryBody).then(function (res) {
+      if (!res.ok) {
+        setAdjustMsg(recoveryServerMsg(res, 'Kurangi saldo gagal (HTTP ' + res.status + ').'));
+        btn.disabled = false;
+        return;
+      }
+      var d = res.d || {};
+      var after = (typeof d.balanceAfter === 'number') ? d.balanceAfter : (adjustLookup.balance - amount);
+      var okMsg = recoveryServerMsg(res, '');
+      if (!okMsg) okMsg = 'Saldo ' + (adjustLookup.name || input) + ' berhasil dikurangi ' + fmt(amount) + '. Saldo sekarang ' + fmt(after) + '.';
+      setAdjustMsg(okMsg);
+      btn.disabled = false; /* W-E: aktifkan lagi sesudah sukses — tanpa ini koreksi ke-2 dalam sesi yang sama jadi tombol mati. */
+      /* Bersihkan form + panel konfirmasi, lalu segarkan jurnal/top-up. */
+      $('adjustMember').value = '';
+      $('adjustAmount').value = '';
+      $('adjustReason').value = '';
+      var info = $('adjustMemberInfo'); if (info) info.hidden = true;
+      hideAdjustConfirm();
+      adjustLookup = null;
+      loadSaldoAdmin();
+    }).catch(function () {
+      setAdjustMsg('Kurangi saldo gagal — periksa koneksi, lalu coba lagi.');
+      btn.disabled = false;
+    }).then(function () { actionEnd('saldo-adjust', input); });
+  });
+  $('adjustConfirmNoBtn').addEventListener('click', function () {
+    hideAdjustConfirm();
+    var am = $('adjustMsg'); if (am) am.hidden = true;
+  });
+  /* Input member berubah sesudah Cek saldo -> hasil cek tidak lagi
+     berlaku; sembunyikan info member + panel konfirmasi supaya pemilik
+     tidak mengoreksi member yang salah. */
+  $('adjustMember').addEventListener('input', function () {
+    var cur = ($('adjustMember').value || '').trim();
+    if (adjustLookup && adjustLookup.input !== cur) {
+      adjustLookup = null;
+      var info = $('adjustMemberInfo'); if (info) info.hidden = true;
+      hideAdjustConfirm();
+    }
   });
 
   /* Filter pesanan per status (halaman Pesanan): hanya menyembunyikan kartu
@@ -2266,9 +2690,17 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
            "Sejak Invalid Date"). */
         var when = fmtDateShort(s.createdAt);
         html += '<div class="card">'
-          /* H4-A-01: name hilang -> '-' (bukan kartu berjudul kosong). */
-          + '<div class="order-head"><b>' + esc(s.name || '-') + '</b>'
-          + '<span class="status ' + (s.status === 'aktif' ? 'aktif' : 'berhenti') + '">' + (s.status === 'aktif' ? 'Aktif' : 'Dibatalkan') + '</span></div>'
+          /* H4-A-01: name hilang -> '-' (bukan kartu berjudul kosong).
+             H21: kartu dibatalkan — badge "Dibatalkan" di KIRI baris atas,
+             nama di tengah, tombol X hapus di KANAN. Kartu aktif tetap
+             seperti semula (nama kiri, badge kanan, tanpa X). */
+          + (s.status === 'aktif'
+            ? '<div class="order-head"><b>' + esc(s.name || '-') + '</b>'
+              + '<span class="status aktif">Aktif</span></div>'
+            : '<div class="order-head"><span class="status berhenti">Dibatalkan</span>'
+              + '<b class="sub-name">' + esc(s.name || '-') + '</b>'
+              + (s.id ? '<button class="sub-delete" type="button" data-sub-delete="' + esc(s.id) + '"' + actionDisabledAttr('sub-delete', s.id) + ' title="Hapus langganan" aria-label="Hapus langganan">✕</button>' : '')
+              + '</div>')
           + '<p class="order-items">' + esc(typeof s.itemName === 'string' && s.itemName ? s.itemName : (typeof s.itemId === 'string' ? s.itemId : '-')) + ' · Setiap ' + esc(s.day || '-') + ' · ' + (Number.isInteger(s.qty) ? s.qty : '-') + ' box'
           /* H3-A-05: wa kosong -> segmen WA tidak dirender (pola
              loadOrders) — tautan wa.me/ kosong tidak boleh tampil.
@@ -2730,6 +3162,10 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
          baris tetap pada nilai default/terakhir (seed 07:00–20:00). */
       var days = (d && d.days) || (d && d.status && d.status.days) || null;
       bhFillDays(days);
+      /* H22-CUTOFF: prefill batas pesan dari GET (field top-level cutoff;
+         fallback ke status.cutoff bila server lama membungkusnya). */
+      var cutoff = (d && d.cutoff) || (d && d.status && d.status.cutoff) || null;
+      bhFillCutoff(cutoff);
     }).catch(function () {
       /* H-A-02: gagal = status jujur "belum termuat", bukan "Memuat jadwal…" selamanya. */
       var st = $('bhStatusText');
@@ -2793,6 +3229,68 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       }).catch(function () {
         bhBtn.disabled = false;
         msg.textContent = 'Jadwal gagal disimpan — periksa koneksi.';
+        msg.hidden = false;
+      });
+  });
+
+  /* ---- H22-CUTOFF: Batas pesan hari ini (GET/POST /api/business-hours) ----
+     Satu kelompok dengan editor jadwal di atas: prefill dari field cutoff
+     GET yang sama (tanpa fetch tambahan), simpan via POST {cutoff} saja.
+     Pola sama seperti jadwal: input tidak ditimpa saat sedang diketik
+     pemilik (activeElement + dataset.dirty) — refreshAll 15 detik tidak
+     boleh menimpa nilai yang sedang diketik. Error server ditampilkan
+     apa adanya (mis. "di luar jam buka"). */
+  function bhFillCutoff(cutoff) {
+    var el = $('bhCutoff');
+    if (!el) return;
+    if (typeof cutoff !== 'string' || !/^\d{2}:\d{2}$/.test(cutoff)) return;
+    if (document.activeElement !== el && !el.dataset.dirty) el.value = cutoff;
+  }
+  var bhCutoffEl = $('bhCutoff');
+  if (bhCutoffEl) bhCutoffEl.addEventListener('input', function () { bhCutoffEl.dataset.dirty = '1'; });
+  $('bhCutoffSaveBtn').addEventListener('click', function () {
+    var msg = $('bhCutoffMsg');
+    /* H-A-02 (pola jadwal): tolak simpan bila jadwal belum termuat. */
+    if (!bhLoaded) {
+      msg.textContent = 'Jadwal belum termuat — coba muat ulang dulu.';
+      msg.hidden = false;
+      return;
+    }
+    msg.hidden = true;
+    var v = ($('bhCutoff').value || '').trim();
+    /* type="time" umumnya mengembalikan HH:MM; terima juga HH:MM:SS. */
+    if (/^\d{2}:\d{2}:\d{2}$/.test(v)) v = v.slice(0, 5);
+    if (!/^\d{2}:\d{2}$/.test(v) || Number(v.slice(0, 2)) > 23 || Number(v.slice(3, 5)) > 59) {
+      msg.textContent = 'Batas pesan tidak valid — isi jam (mis. 16:00).';
+      msg.hidden = false;
+      return;
+    }
+    /* H4-C-09 (pola jadwal): kunci selama request — klik ganda = 2× POST. */
+    var cutBtn = $('bhCutoffSaveBtn');
+    if (cutBtn.disabled) return;
+    cutBtn.disabled = true;
+    dfetch('/api/business-hours', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ cutoff: v })
+    }).then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
+      .then(function (res) {
+        cutBtn.disabled = false;
+        if (res.status === 200) {
+          delete $('bhCutoff').dataset.dirty;
+          bhFillStatus(res.d.status || res.d);
+          if (res.d.cutoff) bhFillCutoff(res.d.cutoff);
+          if (res.d.days) bhFillDays(res.d.days);
+          msg.textContent = 'Batas pesan hari ini tersimpan.';
+          msg.hidden = false;
+          refreshAll();
+        } else {
+          msg.textContent = (res.d && res.d.error) || 'Batas pesan gagal disimpan.';
+          msg.hidden = false;
+        }
+      }).catch(function () {
+        cutBtn.disabled = false;
+        msg.textContent = 'Batas pesan gagal disimpan — periksa koneksi.';
         msg.hidden = false;
       });
   });
@@ -3433,7 +3931,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       loadOrders, loadPromos, loadStock, loadPrices, loadCosting,
       loadPushStatus, loadSuggestions, loadAlerts, loadVouchers,
       loadCustomers, loadSubscriptions, loadInactive, loadReviewsDash, loadSaldoAdmin,
-      loadZones, loadShopSettings, loadBusinessHours, loadCakePhotos].forEach(function (fn) {
+      loadRecoveryAdmin, loadZones, loadShopSettings, loadBusinessHours, loadCakePhotos].forEach(function (fn) {
       try {
         var p = fn();
         if (p && typeof p.catch === 'function') jobs.push(p.catch(function () {}));
@@ -3734,6 +4232,29 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       /* H4-C-01: cek r.ok seperti Hapus Voucher (H3-C-08). */
       .then(function (r) { if (r.status === 404) { /* H10-C-02: 404 = langganan sudah tidak ada (dihapus Reset demo) — BUKAN kegagalan koneksi; bungkam + segarkan diam-diam, seperti toggle voucher (H9-C-03a). */ btn.disabled = false; refreshAll(); return; } if (!r.ok) { actionFailed(btn, 'Batalkan langganan'); return; } refreshAll(); }).catch(function () { actionFailed(btn, 'Batalkan langganan'); })
       .then(function () { actionEnd('sub-cancel', subId); });
+  });
+  // H21: Hapus langganan yang sudah dibatalkan (dengan konfirmasi).
+  $('subsList').addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-sub-delete]');
+    if (!btn) return;
+    var subId = btn.getAttribute('data-sub-delete');
+    if (!window.confirm('Hapus langganan ini dari daftar?\nLangganan yang sudah dihapus tidak bisa dikembalikan.')) return;
+    /* H21: kunci per aksi/id — dicek SESUDAH confirm (pola Hapus
+       Voucher), supaya batal confirm tidak mengunci apa-apa. */
+    if (!actionBegin('sub-delete', subId)) return;
+    btn.disabled = true;
+    dfetch('/api/subscriptions/' + encodeURIComponent(subId), { method: 'DELETE' })
+      .then(function (r) {
+        /* H21: 404 = langganan sudah tidak ada — segarkan diam-diam
+           (pola H10-C-02). */
+        if (r.status === 404) { btn.disabled = false; refreshAll(); return; }
+        /* H21: 409 = langganan masih aktif — server menolak hapus;
+           tampilkan pesan, kartu tetap ada. */
+        if (r.status === 409) { btn.disabled = false; alert('Langganan ini masih aktif — batalkan dulu sebelum menghapusnya.'); return; }
+        if (!r.ok) { actionFailed(btn, 'Hapus langganan'); return; }
+        refreshAll();
+      }).catch(function () { actionFailed(btn, 'Hapus langganan'); })
+      .then(function () { actionEnd('sub-delete', subId); });
   });
   // R2-20: penagihan langganan hari ini (dipicu pemilik, dengan konfirmasi).
   $('subsBillBtn').addEventListener('click', function () {
@@ -4178,6 +4699,18 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     for (var i = 0; i < rawData.length; ++i) outputArray[i] = rawData.charCodeAt(i);
     return outputArray;
   }
+  /* H28-UI-01: permukaan NOTIF dashboard (#pushMsg) — gagal tampil merah
+     (.note.err), sukses/info tetap .note biasa. Catatan: dashboard tidak
+     punya toast() — toast() + .toast hanya ada di toko (nia-cake/js/
+     script.js ~1822 + css/style.css ~542); di dashboard pembedaan
+     gagal/sukses diterapkan di pesan NOTIF ini. */
+  function setPushMsg(text, isErr) {
+    var m = $('pushMsg');
+    if (!m) return;
+    m.textContent = text;
+    m.classList.toggle('err', !!isErr);
+    m.hidden = false;
+  }
   function loadPushStatus() {
     /* H4-C-04: cek r.ok (pola H3-C-02) — badan error tidak punya
        subscriptions, jadi tanpa cek ini 500 dibaca "Belum ada perangkat
@@ -4193,8 +4726,10 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       $('pushStatus').textContent = n > 0
         ? 'Aktif — ' + n + ' perangkat terdaftar.' + (lastSent ? ' Terakhir terkirim: ' + lastSent + '.' : '')
         : 'Belum ada perangkat terdaftar. Tekan "Aktifkan Notifikasi Pesanan" di perangkat ini untuk mendaftar.';
+      $('pushStatus').classList.remove('err'); /* H28-UI-01 */
     }).catch(function () {
       $('pushStatus').textContent = 'Status notifikasi tidak bisa dimuat (server tidak tersedia — di situs statis GitHub Pages, push tidak bisa jalan).';
+      $('pushStatus').classList.add('err'); /* H28-UI-01 */
     });
   }
   /* DASH-C-01: generasi langganan push — naik setiap Nonaktifkan
@@ -4209,8 +4744,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     var msg = $('pushMsg');
     msg.hidden = true;
     if (!pushSupported()) {
-      msg.textContent = 'Browser/perangkat ini tidak mendukung Web Push. Di iPhone, tambahkan situs ke Home Screen dulu (iOS 16.4+) lalu buka dari ikon Home Screen.';
-      msg.hidden = false;
+      setPushMsg('Browser/perangkat ini tidak mendukung Web Push. Di iPhone, tambahkan situs ke Home Screen dulu (iOS 16.4+) lalu buka dari ikon Home Screen.', true); /* H28-UI-01 */
       return;
     }
     /* H5-C-03: kunci selama request (pola H4-C-09) — klik ganda = 2×
@@ -4219,12 +4753,11 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     btn.disabled = true;
     var gen = pushGen; /* DASH-C-01: generasi rantai Aktifkan ini */
     var subEndpoint = null; /* DASH-C-01: endpoint untuk batalkan subscribe basi */
-    msg.textContent = 'Meminta izin notifikasi…';
-    msg.hidden = false;
+    setPushMsg('Meminta izin notifikasi…', false); /* H28-UI-01: progres, netral */
     Notification.requestPermission().then(function (perm) {
       if (perm !== 'granted') {
         btn.disabled = false;
-        msg.textContent = 'Izin notifikasi tidak diberikan. Aktifkan lewat pengaturan browser/HP lalu coba lagi.';
+        setPushMsg('Izin notifikasi tidak diberikan. Aktifkan lewat pengaturan browser/HP lalu coba lagi.', true); /* H28-UI-01 */
         return;
       }
       return navigator.serviceWorker.register('/sw.js').then(function (reg) {
@@ -4259,22 +4792,21 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ endpoint: subEndpoint })
           }).catch(function () {});
-          msg.textContent = 'Notifikasi push dimatikan di perangkat ini.';
-          msg.hidden = false;
+          setPushMsg('Notifikasi push dimatikan di perangkat ini.', false); /* H28-UI-01 */
           loadPushStatus();
           return;
         }
         if (d.ok) {
-          msg.textContent = 'Notifikasi aktif di perangkat ini. Pesanan baru nanti berbunyi + bergetar di sini.';
+          setPushMsg('Notifikasi aktif di perangkat ini. Pesanan baru nanti berbunyi + bergetar di sini.', false); /* H28-UI-01 */
           loadPushStatus();
         } else {
-          msg.textContent = (d.error) || 'Gagal mengaktifkan notifikasi.';
+          setPushMsg((d.error) || 'Gagal mengaktifkan notifikasi.', true); /* H28-UI-01 */
         }
       });
     }).catch(function (e) {
       btn.disabled = false;
       if (e && e.stale) return; /* DASH-C-01: dibatalkan Nonaktifkan — jangan timpa pesan "dimatikan" */
-      msg.textContent = 'Gagal mengaktifkan notifikasi (' + (e && e.message ? e.message : 'error') + '). Coba lagi, atau periksa apakah situs ini dibuka lewat server (bukan file statis).';
+      setPushMsg('Gagal mengaktifkan notifikasi (' + (e && e.message ? e.message : 'error') + '). Coba lagi, atau periksa apakah situs ini dibuka lewat server (bukan file statis).', true); /* H28-UI-01 */
     });
   });
   /* R3-44: berhenti langganan push di perangkat ini — hapus langganan
@@ -4289,7 +4821,7 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
     pushGen++; /* DASH-C-01: batalkan rantai Aktifkan yang in-flight */
     var msg = $('pushMsg');
     msg.hidden = true;
-    var done = function (text) { msg.textContent = text; msg.hidden = false; loadPushStatus(); };
+    var done = function (text, isErr) { msg.textContent = text; msg.classList.toggle('err', !!isErr); msg.hidden = false; loadPushStatus(); }; /* H28-UI-01 */
     var unsubBrowser = function () {
       try {
         if (!('serviceWorker' in navigator) || !navigator.serviceWorker.getRegistration) return Promise.resolve();
@@ -4323,13 +4855,13 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       return unsubBrowser().then(function () { return res; });
     }).then(function (res) {
       btn.disabled = false;
-      if (!res) { done('Perangkat ini belum terdaftar untuk notifikasi push.'); return; }
-      if (res.status === 200) done('Notifikasi push dimatikan di perangkat ini.');
-      else if (res.status === 404) done('Langganan push perangkat ini sudah tidak terdaftar di server.');
-      else done((res.d && res.d.error) || 'Gagal menonaktifkan notifikasi.');
+      if (!res) { done('Perangkat ini belum terdaftar untuk notifikasi push.', false); return; }
+      if (res.status === 200) done('Notifikasi push dimatikan di perangkat ini.', false);
+      else if (res.status === 404) done('Langganan push perangkat ini sudah tidak terdaftar di server.', false);
+      else done((res.d && res.d.error) || 'Gagal menonaktifkan notifikasi.', true); /* H28-UI-01 */
     }).catch(function () {
       btn.disabled = false;
-      done('Tidak bisa menonaktifkan notifikasi (server tidak tersedia).');
+      done('Tidak bisa menonaktifkan notifikasi (server tidak tersedia).', true); /* H28-UI-01 */
     });
   });
   $('pushTestBtn').addEventListener('click', function () {
@@ -4346,19 +4878,19 @@ h2 { font-size: 19px; font-weight: 700; letter-spacing: -.01em; margin-bottom: 1
       /* H4-C-04: cek r.ok sebelum menafsirkan badan — tanpa cek ini 500
          (total undefined -> 0) dibaca "Belum ada perangkat terdaftar". */
       if (!res.ok) {
-        msg.textContent = 'Tidak bisa mengirim notifikasi tes (server tidak tersedia).';
+        setPushMsg('Tidak bisa mengirim notifikasi tes (server tidak tersedia).', true); /* H28-UI-01 */
       } else if ((d.total || 0) === 0) {
-        msg.textContent = 'Belum ada perangkat terdaftar — tekan "Aktifkan Notifikasi Pesanan" dulu.';
+        setPushMsg('Belum ada perangkat terdaftar — tekan "Aktifkan Notifikasi Pesanan" dulu.', false); /* H28-UI-01 */
       } else if (d.sent > 0) {
-        msg.textContent = 'Notifikasi tes terkirim ke ' + d.sent + ' perangkat. Cek HP/laptop kamu.';
+        setPushMsg('Notifikasi tes terkirim ke ' + d.sent + ' perangkat. Cek HP/laptop kamu.', false); /* H28-UI-01 */
       } else {
-        msg.textContent = 'Notifikasi tes gagal terkirim (' + (d.failed || 0) + ' gagal). Periksa koneksi lalu coba lagi.';
+        setPushMsg('Notifikasi tes gagal terkirim (' + (d.failed || 0) + ' gagal). Periksa koneksi lalu coba lagi.', true); /* H28-UI-01 */
       }
       msg.hidden = false;
       loadPushStatus();
     }).catch(function () {
       btn.disabled = false;
-      msg.textContent = 'Tidak bisa mengirim notifikasi tes (server tidak tersedia).';
+      setPushMsg('Tidak bisa mengirim notifikasi tes (server tidak tersedia).', true); /* H28-UI-01 */
       msg.hidden = false;
     });
   });
