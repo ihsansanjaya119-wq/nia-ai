@@ -906,6 +906,11 @@
      idempotencyKey} — dikirim hook agen lewat window.KueNia.getSaldoPayment().
      Total di layar hanya info — server yang menghitung tagihan. */
   var saldoBalance = 0, saldoLoaded = false, saldoLoading = false;
+  /* H8-C-01: percobaan muat saldo terakhir GAGAL (HTTP error / jaringan
+     putus) — dipakai syncSaldoPayUI supaya hint tidak macet di
+     "Memuat saldo…" dan handler refresh bisa memberi umpan balik gagal.
+     Direset tiap percobaan muat baru dan tiap sukses. */
+  var saldoLoadFailed = false;
   var saldoChainValid = true; /* BH12-C-03R: rantai jurnal terverifikasi (dari GET /api/saldo) */
   /* BH11-E-05: token yang saldonya sudah dimuat sesi ini. renderMemberCard()
      (dipanggil tiap renderCart) memanggil loadSaldo() — tanpa penanda ini
@@ -956,12 +961,18 @@
   /* force=true = muat ulang paksa (top-up berhasil, sesudah bayar —
      saldo memang berubah). Tanpa force, lewati bila saldo sesi ini
      sudah dimuat (BH11-E-05). */
+  var saldoLoadingPromise = null; /* H9-C-04: promise pemuatan saldo yang sedang berjalan — dipakai bersama pemanggil yang datang saat saldoLoading */
   function loadSaldo(force) {
     if (!isMemberLoggedIn() || typeof fetch !== 'function') return Promise.resolve(null);
-    if (saldoLoading) return Promise.resolve(null);
+    /* H9-C-04: kembalikan promise pemuatan yang SEDANG berjalan, bukan
+       Promise.resolve(null) — .then pemanggil (mis. handler refresh)
+       baru jalan SESUDAH pemuatan itu selesai, saat saldoLoadFailed
+       sudah tercatat, jadi toast gagal tidak hilang. */
+    if (saldoLoading) return saldoLoadingPromise || Promise.resolve(null);
     if (!force && saldoLoaded && saldoLoadedToken === getSessionToken()) return Promise.resolve(null);
     saldoLoading = true;
-    return fetch('/api/saldo', { headers: saldoHeaders() })
+    saldoLoadFailed = false; /* H8-C-01: percobaan baru — penanda gagal lama dihapus */
+    saldoLoadingPromise = fetch('/api/saldo', { headers: saldoHeaders() })
       .then(function (r) {
         if (r.status === 401) { /* sesi habis — sembunyikan diam-diam */
           setSessionToken(null);
@@ -987,6 +998,7 @@
         var chainWarn = $('saldoChainWarn');
         if (chainWarn) chainWarn.hidden = saldoChainValid;
         saldoLoaded = true;
+        saldoLoadFailed = false; /* H8-C-01: sukses — penanda gagal dihapus */
         saldoLoadedToken = getSessionToken();
         var bal = $('saldoBalance');
         if (bal) bal.textContent = fmt(saldoBalance);
@@ -999,8 +1011,24 @@
         renderPay();
         return d;
       })
-      .catch(function () { return null; })
-      .then(function (v) { saldoLoading = false; return v; });
+      /* H8-C-01: kegagalan muat saldo TIDAK BOLEH diam (pola LOAD_FAIL_MSG
+         dashboard) — tandai supaya hint tidak macet di "Memuat saldo…"
+         dan saldo yang belum pernah termuat tidak mengklaim Rp0 (nilai
+         awal HTML). Saldo lama yang sudah termuat dibiarkan tampil
+         (basi tapi bertanda lewat toast/hint gagal). */
+      .catch(function () {
+        saldoLoadFailed = true;
+        if (!saldoLoaded) {
+          var bal = $('saldoBalance');
+          if (bal) bal.textContent = '—';
+          var abal = $('accountSaldoBalance');
+          if (abal) abal.textContent = '—';
+        }
+        renderPay(); /* syncSaldoPayUI menampilkan pesan gagal */
+        return null;
+      })
+      .then(function (v) { saldoLoading = false; saldoLoadingPromise = null; return v; });
+    return saldoLoadingPromise; /* H9-C-04: pemanggil mendapat promise yang sama — bukan undefined */
   }
   function topupMsg(text, ok) {
     var m = $('topupMsg');
@@ -1075,7 +1103,17 @@
      + umpan balik singkat. */
   var saldoRefreshBtn = $('saldoRefreshBtn');
   if (saldoRefreshBtn) saldoRefreshBtn.addEventListener('click', function () {
-    loadSaldo(true).then(function (d) { if (d) toast('Saldo diperbarui.'); });
+    /* H8-C-01: cabang gagal — refresh yang gagal tidak boleh diam.
+       Dibatasi pada kegagalan yang tercatat (saldoLoadFailed): sesi
+       habis (401) bukan kegagalan refresh, jadi tidak memunculkan toast
+       "gagal" yang salah. H9-C-04: klik saat pemuatan lain sedang
+       berjalan TIDAK lagi kembali null instan — loadSaldo mengembalikan
+       promise pemuatan itu, jadi .then di bawah baru jalan sesudah
+       pemuatan itu selesai dan toast gagal tampil bila ia gagal. */
+    loadSaldo(true).then(function (d) {
+      if (d) toast('Saldo diperbarui.');
+      else if (saldoLoadFailed) toast('Saldo gagal dimuat — coba lagi.');
+    });
   });
   /* ---- bayar pakai saldo di checkout ----
      Saldo membayar SETELAH diskon + ongkir (total layar hanya info).
@@ -1152,6 +1190,7 @@
     if (hint) {
       var msg = '';
       if (loggedIn && !saldoChainValid) msg = 'Saldo sedang diverifikasi — bayar pakai saldo ditahan dulu. Coba lagi sebentar lagi.';
+      else if (loggedIn && saldoLoadFailed) msg = 'Saldo tidak bisa dimuat — coba lagi.';
       else if (loggedIn && !saldoLoaded) msg = 'Memuat saldo…';
       else if (loggedIn && saldoBalance <= 0) msg = 'Saldo kamu masih Rp0 — top-up dulu di Saldo Anda.';
       else if (loggedIn && full) msg = 'Pesanan ini dibayar penuh dari Saldo Anda — tanpa transfer, tanpa bukti.';
@@ -1256,8 +1295,18 @@
       btn.textContent = sub ? 'Sudah diingatkan — ketuk untuk batalkan' : 'Ingatkan saya kalau ready';
     });
   }
+  /* H5-C-03: pengunci in-flight per menu (pola C-08 chip quickReply) —
+     klik ganda = 2× POST aksi yang sama, karena notifySubs baru
+     diperbarui sesudah respons pertama. Bendera adalah penjaga utama
+     (renderNotifyButtons bisa mengaktifkan lagi tombolnya di tengah
+     request); tombol ikut di-disabled supaya terlihat terkunci. */
+  var notifyInFlight = {};
   function toggleNotify(menuId) {
     if (!isMenuId(menuId) || !isMemberLoggedIn()) return;
+    if (notifyInFlight[menuId]) return;
+    notifyInFlight[menuId] = true;
+    var notifyBtn = document.querySelector('[data-notify="' + menuId + '"]');
+    if (notifyBtn) notifyBtn.disabled = true;
     var sub = !!notifySubs[menuId];
     var url = sub ? '/api/notify-ready/unsubscribe' : '/api/notify-ready/subscribe';
     fetch(url, {
@@ -1267,6 +1316,8 @@
     })
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (x) {
+        notifyInFlight[menuId] = false;
+        if (notifyBtn && notifyBtn.isConnected) notifyBtn.disabled = false;
         if (x.status === 401) { toast('Sesi member habis — silakan login lagi.'); return; }
         if (x.status === 429) { toast('Terlalu sering — coba lagi nanti.'); return; }
         if (x.status !== 200 && x.status !== 201) { toast((x.d && x.d.error) || 'Gagal menyimpan pengingat.'); return; }
@@ -1275,7 +1326,11 @@
         renderNotifyButtons();
         toast(sub ? 'Pengingat dibatalkan.' : 'Siap — kami ingatkan saat ' + MENU[menuId].name + ' ready lagi.');
       })
-      .catch(function () { toast('Pengingat butuh server — coba lagi nanti.'); });
+      .catch(function () {
+        notifyInFlight[menuId] = false;
+        if (notifyBtn && notifyBtn.isConnected) notifyBtn.disabled = false;
+        toast('Pengingat butuh server — coba lagi nanti.');
+      });
   }
   $('menuGrid').addEventListener('click', function (e) {
     var btn = e.target && e.target.closest ? e.target.closest('[data-notify]') : null;
@@ -1613,7 +1668,9 @@
       return;
     }
     /* R2-40: tombol dinonaktifkan selama submit supaya dobel-submit
-       tidak membuat langganan ganda; diaktifkan lagi bila gagal. */
+       tidak membuat langganan ganda; diaktifkan lagi sesudah selesai
+       (sukses maupun gagal) — H7-C-02: cabang sukses dulu lupa
+       mengaktifkan lagi, tombol mati selamanya sampai reload. */
     if (submitBtn) submitBtn.disabled = true;
     fetch('/api/subscriptions', {
       method: 'POST',
@@ -1634,6 +1691,10 @@
         msg.style.color = 'var(--green-dark)';
         msg.textContent = 'Langgananmu tercatat — kami hubungi via WA untuk konfirmasi';
         msg.hidden = false;
+        /* H7-C-02: aktifkan lagi tombol sesudah sukses (pola
+           login/register/legacy) supaya pelanggan bisa mendaftar
+           langganan kue/hari lain tanpa muat ulang halaman. */
+        if (submitBtn) submitBtn.disabled = false;
       })
       .catch(function () {
         msg.textContent = 'Langganan butuh server demo.';
@@ -2617,6 +2678,9 @@
     cartErr.textContent = msg;
     cartErr.hidden = false;
   }
+  /* H5-C-03: pengunci klik ganda — redeemVoucher mengunci #cartRedeemBtn
+     selama request (klik ke-2, termasuk Enter, kembali tanpa POST). */
+  var redeemInFlight = false;
   function redeemVoucher(code) {
     code = String(code || '').trim().toUpperCase();
     var inputEl = $('cartVoucherInput');
@@ -2627,13 +2691,26 @@
       showVoucherError('Cek voucher butuh server demo.');
       return Promise.resolve(null);
     }
+    if (redeemInFlight) return Promise.resolve(null);
+    redeemInFlight = true;
+    var redeemBtn = $('cartRedeemBtn');
+    if (redeemBtn) redeemBtn.disabled = true;
     return fetch('/api/vouchers/check', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ code: code })
     })
-      .then(function (r) { return r.json(); })
+      /* H5-C-02: cek r.ok seperti validateStoredVoucher — tanpa cek ini
+         500 dibaca "Kode voucher tidak berlaku" dan voucher tersimpan
+         ikut terhapus. Bila ditolak, lempar ke .catch: jangan ubah
+         appliedVoucher/storage, tampilkan pesan gagal server. */
+      .then(function (r) {
+        if (!r.ok) throw new Error('voucher-check-' + r.status);
+        return r.json();
+      })
       .then(function (d) {
+        redeemInFlight = false;
+        if (redeemBtn) redeemBtn.disabled = false;
         if (!d.valid) {
           appliedVoucher = null; voucherUnverified = false; saveVoucher();
           syncVoucherUI();
@@ -2653,6 +2730,8 @@
         return appliedVoucher;
       })
       .catch(function () {
+        redeemInFlight = false;
+        if (redeemBtn) redeemBtn.disabled = false;
         showVoucherError('Cek voucher butuh server demo.');
         return null;
       });
@@ -2867,6 +2946,7 @@
     setReviewPhoto(null);
   });
   $('reviewSubmitBtn').addEventListener('click', function () {
+    var btn = $('reviewSubmitBtn');
     var msg = $('reviewMsg');
     if (!trackedOrderId) return;
     if (!reviewRating || reviewRating < 1 || reviewRating > 5) {
@@ -2879,6 +2959,10 @@
       msg.hidden = false;
       return;
     }
+    /* H5-C-03: kunci selama request (pola H4-C-09) — klik ganda = 2×
+       POST review; yang ke-2 ditolak 409 server. */
+    if (btn.disabled) return;
+    btn.disabled = true;
     fetch('/api/review', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2888,6 +2972,7 @@
     })
       .then(function (r) { return r.json().then(function (d) { return { status: r.status, d: d }; }); })
       .then(function (res) {
+        btn.disabled = false;
         if (res.status === 201) {
           $('reviewForm').hidden = true;
           $('reviewDone').hidden = false;
@@ -2900,6 +2985,7 @@
         }
       })
       .catch(function () {
+        btn.disabled = false;
         msg.textContent = 'Ulasan butuh server demo.';
         msg.hidden = false;
       });
@@ -3990,7 +4076,8 @@
   });
 
   /* ---- chat "Tanya Nia" (Fitur 1, sisi toko) ----
-     Kirim -> POST /api/ask {question} -> jawaban + keterangan sumber.
+     Chat Order (2026-12-01): kirim -> POST /api/shop-chat
+     {sessionId, message} -> jawaban + draft + quickReplies.
      Fetch gagal (toko statis, tanpa server) -> jawab langsung di
      browser dari data seed + aturan di bawah. Aturan kejujuran:
      JANGAN PERNAH mengarang jam buka / harga / stok — kalau tidak
@@ -4563,12 +4650,346 @@
     hist.appendChild(div);
     hist.scrollTop = hist.scrollHeight;
   }
-  function sendChat() {
-    var input = $('chatInput');
-    if (!input) return;
-    var q = (input.value || '').trim();
+  /* ---- Chat Order (Fitur AI Order, 2026-12-01) ----
+     Perluasan widget chat yang sudah ada: pelanggan bisa pesan kue
+     lewat chat via POST /api/shop-chat (kontrak
+     fitur-ai-order-DESIGN.md Bab 4). Fallback lokal answerLocally
+     TETAP dipakai bila server mati/tidak ada, dengan label
+     "Mode offline". Harga di kartu ringkasan SELALU dari server
+     (draft respons) — klien tidak pernah menghitung harga. Semua
+     teks pelanggan dirender via textContent (addChatMsg), tidak
+     pernah innerHTML. */
+  var CHAT_SESSION_KEY = 'nia-chat-session';
+  var CHAT_IDEM_KEY = 'nia-chat-idem-key';
+  var chatSessionId = null;
+  var chatStage = 'sapa';
+  var chatPayInstructions = null;
+  var chatProofDataUrl = null;
+  var chatIdemKey = null;
+  /* C-08: pengunci place_order — klik ganda tombol bayar = 2× POST +
+     2 bubble sukses. In-flight: klik kedua saat request berjalan
+     diabaikan; done: sesudah order sukses, tombol bayar terkunci sampai
+     chat di-reset ("Mulai chat baru") — order yang sama tidak bisa
+     dipesan dua kali. Gagal (server/network) membebaskan kunci supaya
+     pelanggan bisa coba lagi. */
+  var chatPlaceOrderInFlight = false;
+  var chatPlaceOrderDone = false;
+  /* H4-C-09: pengunci reset chat — klik ganda "Mulai chat baru" = 2× POST
+     reset. Pola sama dengan chatPlaceOrderInFlight (C-08): klik kedua
+     saat request berjalan diabaikan; gagal membebaskan kunci supaya
+     pelanggan bisa coba lagi. */
+  var chatResetInFlight = false;
+  try { chatSessionId = window.sessionStorage && sessionStorage.getItem(CHAT_SESSION_KEY); } catch (e) { chatSessionId = null; }
+  try { chatIdemKey = window.sessionStorage && sessionStorage.getItem(CHAT_IDEM_KEY); } catch (e) { chatIdemKey = null; }
+  function newChatUuid() {
+    try { if (window.crypto && window.crypto.randomUUID) return window.crypto.randomUUID(); } catch (e) { /* fallback di bawah */ }
+    return 'chat-' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e9).toString(36);
+  }
+  function ensureChatIdemKey() {
+    if (!chatIdemKey) {
+      chatIdemKey = newChatUuid();
+      try { if (window.sessionStorage) sessionStorage.setItem(CHAT_IDEM_KEY, chatIdemKey); } catch (e) {}
+    }
+    return chatIdemKey;
+  }
+  function resetChatIdemKey() {
+    chatIdemKey = null;
+    try { if (window.sessionStorage) sessionStorage.removeItem(CHAT_IDEM_KEY); } catch (e) {}
+  }
+  function saveChatSessionId(id) {
+    chatSessionId = id || null;
+    try {
+      if (window.sessionStorage) {
+        if (chatSessionId) sessionStorage.setItem(CHAT_SESSION_KEY, chatSessionId);
+        else sessionStorage.removeItem(CHAT_SESSION_KEY);
+      }
+    } catch (e) {}
+  }
+  function shopChatHeaders(withIdem) {
+    var h = { 'Content-Type': 'application/json' };
+    try {
+      var tok = getSessionToken();
+      if (tok) h.Authorization = 'Bearer ' + tok;
+    } catch (e) {}
+    if (withIdem) h['Idempotency-Key'] = ensureChatIdemKey();
+    return h;
+  }
+  /* Kartu ringkasan dari draft server — harga dari server, bukan
+     dihitung klien. Semua teks lewat textContent. */
+  function renderChatDraft(draft) {
+    var box = $('chatSummary');
+    if (!box) return;
+    box.textContent = '';
+    if (!draft || !draft.items || !draft.items.length) { box.hidden = true; return; }
+    var card = document.createElement('div');
+    card.className = 'chat-summary-card';
+    var title = document.createElement('b');
+    title.textContent = 'Ringkasan pesanan';
+    card.appendChild(title);
+    draft.items.forEach(function (it) {
+      var row = document.createElement('div');
+      row.className = 'chat-summary-row';
+      var name = document.createElement('span');
+      name.textContent = (it.qty || 0) + '× ' + (it.name || '') + (it.isi ? ' (' + it.isi + ')' : '');
+      var price = document.createElement('b');
+      price.textContent = fmt(Number(it.subtotal) || 0);
+      row.appendChild(name);
+      row.appendChild(price);
+      card.appendChild(row);
+    });
+    function totalRow(label, value, strong) {
+      var row = document.createElement('div');
+      row.className = 'chat-summary-row' + (strong ? ' chat-summary-total' : '');
+      var l = document.createElement('span');
+      l.textContent = label;
+      var v = document.createElement(strong ? 'b' : 'span');
+      v.textContent = fmt(Number(value) || 0);
+      row.appendChild(l);
+      row.appendChild(v);
+      card.appendChild(row);
+    }
+    totalRow('Subtotal', draft.subtotal, false);
+    if (draft.deliveryFee != null && Number(draft.deliveryFee) > 0) totalRow('Ongkir', draft.deliveryFee, false);
+    totalRow('Total', draft.total, true);
+    box.appendChild(card);
+    box.hidden = false;
+  }
+  function renderChatQuickReplies(list) {
+    var box = $('chatQuickReplies');
+    if (!box) return;
+    box.textContent = '';
+    if (!list || !list.length) { box.hidden = true; return; }
+    list.forEach(function (text) {
+      if (typeof text !== 'string' || !text.trim()) return;
+      var chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = 'chat-chip';
+      chip.textContent = text;
+      /* C-08: pengunci per chip — klik ganda = 2× POST + 2 bubble user.
+         Bendera TIDAK dilepas bila chip sudah diganti chip baru oleh
+         render ulang sesudah respons (chip lama terlepas dari DOM);
+         hanya dilepas bila chip masih terhubung (respons tidak datang /
+         chip tidak di-render ulang) supaya pelanggan bisa coba lagi. */
+      var chipSent = false;
+      chip.addEventListener('click', function () {
+        if (chipSent) return;
+        chipSent = true;
+        chip.disabled = true;
+        var p = sendChatMessage(text);
+        if (p && typeof p.then === 'function') {
+          p.then(function () { if (chip.isConnected) { chipSent = false; chip.disabled = false; } },
+            function () { if (chip.isConnected) { chipSent = false; chip.disabled = false; } });
+        } else if (chip.isConnected) { chipSent = false; chip.disabled = false; }
+      });
+      box.appendChild(chip);
+    });
+    box.hidden = !box.children.length;
+  }
+  function renderChatResetButton() {
+    var box = $('chatQuickReplies');
+    if (!box) return;
+    box.textContent = '';
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'chat-chip';
+    btn.textContent = 'Mulai chat baru';
+    btn.addEventListener('click', function () { resetChatOrder(); });
+    box.appendChild(btn);
+    box.hidden = false;
+  }
+  /* Stage -> visibilitas area bukti / tombol saldo. Bukti hanya di
+     stage bayar_bukti dengan instruksi QRIS/DANA. */
+  function applyChatStage(stage, payInstructions) {
+    chatStage = stage || 'sapa';
+    chatPayInstructions = payInstructions || null;
+    var proofRow = $('chatProofRow');
+    var saldoBtn = $('chatSaldoPay');
+    var payInfo = $('chatPayInfo');
+    var qrisImg = $('chatQrisImg');
+    if (!proofRow) return;
+    var isProof = chatStage === 'bayar_bukti' && chatPayInstructions &&
+      (chatPayInstructions.method === 'qris' || chatPayInstructions.method === 'dana');
+    var isSaldo = chatStage === 'bayar' && chatPayInstructions && chatPayInstructions.method === 'saldo';
+    proofRow.hidden = !isProof && !isSaldo;
+    if (saldoBtn) saldoBtn.hidden = !isSaldo;
+    if (payInfo) {
+      payInfo.textContent = '';
+      if (isProof) {
+        var methodLabel = chatPayInstructions.method === 'qris' ? 'QRIS' : 'Transfer DANA';
+        var info = 'Total yang dibayar ' + fmt(Number(chatPayInstructions.total) || 0) + ' via ' + methodLabel + '.';
+        if (chatPayInstructions.method === 'dana' && chatPayInstructions.danaNumber) {
+          info += ' Nomor DANA: ' + chatPayInstructions.danaNumber + '.';
+        }
+        info += ' Silakan transfer, lalu upload foto buktinya di bawah ini.';
+        payInfo.textContent = info;
+      } else if (isSaldo) {
+        payInfo.textContent = 'Total ' + fmt(Number(chatPayInstructions.total) || 0) + ' akan dibayar dengan saldo member.';
+      }
+    }
+    if (qrisImg) {
+      if (isProof && chatPayInstructions.method === 'qris' && chatPayInstructions.qrisImage) {
+        qrisImg.src = chatPayInstructions.qrisImage;
+        qrisImg.hidden = false;
+      } else {
+        qrisImg.hidden = true;
+        qrisImg.removeAttribute('src');
+      }
+    }
+    if (!isProof) {
+      chatProofDataUrl = null;
+      var fileInput = $('chatProofFile');
+      if (fileInput) fileInput.value = '';
+    }
+  }
+  function handleShopChatResponse(d) {
+    if (!d) throw new Error('shop-chat-empty');
+    if (d.sessionId) saveChatSessionId(d.sessionId);
+    var reply = typeof d.reply === 'string' && d.reply.trim() ? d.reply.trim() : null;
+    if (!reply) throw new Error('shop-chat-empty');
+    var src = d.source === 'gemini' ? 'Jawaban AI (Gemini)'
+      : (d.source === 'rules' ? 'Jawaban aturan toko' : null);
+    renderChatDraft(d.draft || null);
+    if (d.stage === 'selesai') {
+      renderChatResetButton();
+    } else {
+      renderChatQuickReplies(d.quickReplies || null);
+    }
+    applyChatStage(d.stage, d.payInstructions || null);
+    return { reply: reply, source: src };
+  }
+  function postShopChat(body, withIdem) {
+    /* W4b-P12: fetch TANPA timeout membuat indikator "mengetik…" bisa
+       menempel selamanya bila server tidak pernah merespons (satu-satunya
+       jalur "agen diam" di chat toko). Abort 60 dtk — promise reject
+       lalu sendChatMessage menampilkan jawaban lokal (Mode offline). */
+    var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+    var timer = null;
+    if (ctrl) timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 60000);
+    /* C-11: batas waktu cadangan bila AbortController tidak ada (webview
+       sangat lawas) — tanpa ini tidak ada timeout sama sekali dan
+       "mengetik…" menempel selamanya. Race 60 dtk menolak janji supaya
+       sendChatMessage menampilkan jawaban lokal (Mode offline), sama
+       seperti jalur abort normal. */
+    var fallbackTimer = null;
+    var opts = {
+      method: 'POST',
+      headers: shopChatHeaders(withIdem),
+      body: JSON.stringify(body)
+    };
+    if (ctrl) opts.signal = ctrl.signal;
+    var req = fetch('/api/shop-chat', opts);
+    var raced = req;
+    if (!ctrl) {
+      raced = Promise.race([req, new Promise(function (resolve, reject) {
+        fallbackTimer = setTimeout(function () { reject(new Error('shop-chat-timeout')); }, 60000);
+      })]);
+    }
+    return raced.then(function (r) {
+      if (timer) clearTimeout(timer);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      return r.json().then(function (d) {
+        if (!r.ok) {
+          var err = new Error('shop-chat-' + r.status);
+          err.status = r.status;
+          err.serverError = d && typeof d.error === 'string' ? d.error : null;
+          err.data = d;
+          throw err;
+        }
+        return d;
+      });
+    }, function (e) {
+      if (timer) clearTimeout(timer);
+      if (fallbackTimer) clearTimeout(fallbackTimer);
+      throw e;
+    });
+  }
+  /* Aksi chat: confirm / place_order / reset. place_order memakai
+     Idempotency-Key yang dipakai ulang sampai 201 definitif. */
+  function sendChatAction(action, extra) {
+    var body = { sessionId: chatSessionId, action: action };
+    if (extra) {
+      if (extra.proof) body.proof = extra.proof;
+      if (extra.paymentKey) body.paymentKey = extra.paymentKey;
+    }
+    var isPlace = action === 'place_order';
+    return postShopChat(body, isPlace)
+      .then(function (d) {
+        if (isPlace) {
+          resetChatIdemKey();
+          var order = d && d.order;
+          var code = order && (order.id || order.code || order.orderId);
+          var msg = 'Pesananmu sudah tercatat!' + (code ? ' Kode pesanan: ' + code + '.' : '') +
+            ' Status: menunggu persetujuan pemilik. Kami hubungi via WhatsApp kalau sudah dikonfirmasi.';
+          addChatMsg(msg, 'bot');
+          renderChatDraft(null);
+          renderChatResetButton();
+          applyChatStage('selesai', null);
+          return d;
+        }
+        if (action === 'reset') {
+          saveChatSessionId(d.sessionId || null);
+        }
+        var handled = handleShopChatResponse(d);
+        addChatMsg(handled.reply, 'bot', handled.source);
+        return d;
+      })
+      .catch(function (err) {
+        if (err && err.serverError) {
+          addChatMsg(err.serverError, 'bot');
+          if (err.data) {
+            renderChatDraft(err.data.draft || null);
+            renderChatQuickReplies(err.data.quickReplies || null);
+            applyChatStage(err.data.stage || chatStage, err.data.payInstructions || null);
+          }
+          return null;
+        }
+        throw err;
+      });
+  }
+  function resetChatOrder() {
+    /* H4-C-09: klik kedua saat reset masih berjalan diabaikan. */
+    if (chatResetInFlight) return;
+    chatResetInFlight = true;
+    /* C-08: chat baru = kunci place_order dibebaskan. */
+    chatPlaceOrderDone = false;
+    chatPlaceOrderInFlight = false;
+    chatProofDataUrl = null;
+    var fileInput = $('chatProofFile');
+    if (fileInput) fileInput.value = '';
+    var resetP = sendChatAction('reset');
+    resetP.then(function () { chatResetInFlight = false; }, function () { chatResetInFlight = false; });
+    resetP.catch(function () {
+      chatResetInFlight = false;
+      saveChatSessionId(null);
+      renderChatDraft(null);
+      renderChatQuickReplies(null);
+      applyChatStage('sapa', null);
+      addChatMsg('Halo! Saya Nia. Tanya harga, ongkir, atau stok kue — atau pesan langsung, misal \'2 box klepon\'.', 'bot');
+    });
+  }
+  function placeChatOrderWithSaldo() {
+    /* C-08: klik ganda "Bayar dengan saldo" = 2× place_order + 2 bubble. */
+    if (chatPlaceOrderInFlight || chatPlaceOrderDone) return;
+    chatPlaceOrderInFlight = true;
+    var saldoBtn = $('chatSaldoPay');
+    if (saldoBtn) saldoBtn.disabled = true;
+    addChatMsg('Bayar dengan saldo', 'user');
+    var saldoP = sendChatAction('place_order', { paymentKey: ensureChatIdemKey() });
+    saldoP.then(function (d) {
+      chatPlaceOrderInFlight = false;
+      if (d && d.order) { chatPlaceOrderDone = true; if (saldoBtn) saldoBtn.disabled = true; }
+      else if (saldoBtn) saldoBtn.disabled = false;
+    }, function () {
+      chatPlaceOrderInFlight = false;
+      if (saldoBtn) saldoBtn.disabled = false;
+    });
+    saldoP.catch(function () {
+        addChatMsg('Maaf, pembayaran saldo gagal diproses. Silakan coba lagi atau chat WhatsApp ' + CHAT_WA_TEXT + ' ya.', 'bot');
+      });
+  }
+  function sendChatMessage(text) {
+    var q = String(text || '').trim();
     if (!q) return;
-    input.value = '';
     addChatMsg(q, 'user');
     var typing = document.createElement('div');
     typing.className = 'chat-msg bot typing';
@@ -4580,20 +5001,36 @@
       addChatMsg(answer, 'bot', source);
     }
     if (typeof fetch !== 'function') { done(answerLocally(q), null); return; }
-    fetch('/api/ask', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ question: q })
-    })
-      .then(function (r) { if (!r.ok) throw new Error('ask-' + r.status); return r.json(); })
+    return postShopChat({ sessionId: chatSessionId, message: q }, false)
       .then(function (d) {
-        var ans = d && typeof d.answer === 'string' && d.answer.trim() ? d.answer.trim() : null;
-        if (!ans) throw new Error('ask-empty');
-        var src = d.source === 'gemini' ? 'Jawaban AI (Gemini)'
-          : (d.source === 'rules' ? 'Jawaban aturan toko' : null);
-        done(ans, src);
+        var handled = handleShopChatResponse(d);
+        done(handled.reply, handled.source);
       })
-      .catch(function () { done(answerLocally(q), 'Mode offline — jawaban dari info toko'); });
+      .catch(function (err) {
+        if (err && err.serverError) {
+          done(err.serverError, null);
+          if (err.data) {
+            renderChatDraft(err.data.draft || null);
+            renderChatQuickReplies(err.data.quickReplies || null);
+            applyChatStage(err.data.stage || chatStage, err.data.payInstructions || null);
+          }
+          return;
+        }
+        done(answerLocally(q) + ' Kalau mau pesan langsung, bisa juga chat WhatsApp ' + CHAT_WA_TEXT + ' ya.',
+          'Mode offline — jawaban dari info toko');
+      });
+  }
+  function sendChat(presetText) {
+    /* Dipakai juga sebagai handler klik #chatSend — argumen pertama
+       saat itu adalah Event klik, BUKAN teks: preset hanya sah bila
+       string (chip cepat / quickReply memanggil dengan string). */
+    var input = $('chatInput');
+    var q = (typeof presetText === 'string') ? presetText.trim() : (input ? (input.value || '').trim() : '');
+    if (!q) return;
+    if (input) input.value = '';
+    /* H3-C-09: kembalikan janji sendChatMessage supaya pemanggil (chip
+       preset) bisa mengunci chip sampai respons tiba. */
+    return sendChatMessage(q);
   }
   /* ---- panel chat sebagai lembaran bawah penuh di HP ----
      Bug: panel lama menempel di bottom layout viewport (216px), jadi
@@ -4611,7 +5048,7 @@
     chatGreeted = true;
     var hist = $('chatHistory');
     if (hist && !hist.children.length) {
-      addChatMsg('Halo! Saya Nia, ada yang bisa dibantu? Tanya harga, ongkir, atau stok kue.', 'bot');
+      addChatMsg('Halo! Saya Nia. Tanya harga, ongkir, atau stok kue — atau pesan langsung, misal \'2 box klepon\'.', 'bot');
     }
   }
   function fitChatPanel() {
@@ -4654,6 +5091,94 @@
   $('chatInput').addEventListener('keydown', function (e) {
     if (e.key === 'Enter') { e.preventDefault(); sendChat(); }
   });
+  /* Chip cepat di atas input (Chat Order): "Mau pesan"/"Lihat menu"
+     mengirim pesan itu ke chat; "Lacak pesanan" menutup panel dan
+     menggulir ke bagian Lacak Pesanan (#lacak). */
+  (function wireChatChips() {
+    var chips = document.querySelectorAll('[data-chat-chip]');
+    for (var i = 0; i < chips.length; i++) {
+      chips[i].addEventListener('click', function () {
+        var chip = this;
+        var text = chip.getAttribute('data-chat-chip');
+        if (text === 'Lacak pesanan') {
+          clearChatPanelFit();
+          $('chatPanel').hidden = true;
+          var target = document.getElementById('lacak') || document.querySelector('footer') || document.body;
+          if (target && target.scrollIntoView) target.scrollIntoView();
+          return;
+        }
+        /* H3-C-09: pengunci per chip seperti renderChatQuickReplies (C-08)
+           — klik ganda sebelumnya mengirim 2× POST + 2 bubble user.
+           Bendera disimpan di elemen (bukan var loop) dan hanya dilepas
+           bila chip masih terhubung sesudah respons. BEDA dengan
+           quickReply: chip preset STATIS (tidak diganti render ulang),
+           jadi kunci juga ditahan minimal 1 dtk — tanpa ini respons
+           cepat (<50 ms) sudah melepas kunci sebelum klik ganda kedua
+           tiba. */
+        if (chip._chipSent) return;
+        chip._chipSent = true;
+        chip.disabled = true;
+        var chipSentAt = Date.now();
+        var releaseChip = function () {
+          var wait = Math.max(0, 1000 - (Date.now() - chipSentAt));
+          setTimeout(function () { if (chip.isConnected) { chip._chipSent = false; chip.disabled = false; } }, wait);
+        };
+        var p = sendChat(text);
+        if (p && typeof p.then === 'function') {
+          p.then(releaseChip, releaseChip);
+        } else { releaseChip(); }
+      });
+    }
+  })();
+  /* Upload bukti transfer (Chat Order): hanya dibaca saat stage
+     bayar_bukti; file > 5 MB ditolak di klien sebelum dikirim. */
+  var chatProofFileEl = $('chatProofFile');
+  if (chatProofFileEl) {
+    chatProofFileEl.addEventListener('change', function () {
+      var file = chatProofFileEl.files && chatProofFileEl.files[0];
+      chatProofDataUrl = null;
+      if (!file) return;
+      if (file.size > 5 * 1024 * 1024) {
+        addChatMsg('Ukuran foto bukti maksimal 5 MB — silakan pilih foto yang lebih kecil.', 'bot');
+        chatProofFileEl.value = '';
+        return;
+      }
+      if (typeof FileReader === 'function') {
+        var reader = new FileReader();
+        reader.onload = function () { chatProofDataUrl = reader.result; };
+        reader.onerror = function () { chatProofDataUrl = null; };
+        reader.readAsDataURL(file);
+      }
+    });
+  }
+  var chatProofSendEl = $('chatProofSend');
+  if (chatProofSendEl) {
+    chatProofSendEl.addEventListener('click', function () {
+      /* C-08: klik ganda "Saya sudah transfer" = 2× place_order + 2 bubble. */
+      if (chatPlaceOrderInFlight || chatPlaceOrderDone) return;
+      chatPlaceOrderInFlight = true;
+      chatProofSendEl.disabled = true;
+      addChatMsg('Saya sudah transfer', 'user');
+      var extra = {};
+      if (chatProofDataUrl) extra.proof = chatProofDataUrl;
+      var proofP = sendChatAction('place_order', extra);
+      proofP.then(function (d) {
+        chatPlaceOrderInFlight = false;
+        if (d && d.order) { chatPlaceOrderDone = true; chatProofSendEl.disabled = true; }
+        else chatProofSendEl.disabled = false;
+      }, function () {
+        chatPlaceOrderInFlight = false;
+        chatProofSendEl.disabled = false;
+      });
+      proofP.catch(function () {
+        addChatMsg('Maaf, pesanan belum bisa dibuat. Silakan coba lagi atau chat WhatsApp ' + CHAT_WA_TEXT + ' ya.', 'bot');
+      });
+    });
+  }
+  var chatSaldoPayEl = $('chatSaldoPay');
+  if (chatSaldoPayEl) {
+    chatSaldoPayEl.addEventListener('click', function () { placeChatOrderWithSaldo(); });
+  }
 
   /* diekspos untuk pengetesan */
   window.KueNia = {
@@ -4723,7 +5248,11 @@
     getReviewPhoto: function () { return reviewPhotoDataUrl; },
     setReviewPhoto: setReviewPhoto,
     getTheme: getTheme, setTheme: setTheme, initTheme: initTheme,
-    askLocally: answerLocally, sendChat: sendChat, fitChatPanel: fitChatPanel,
+    askLocally: answerLocally, sendChat: sendChat, sendChatMessage: sendChatMessage, fitChatPanel: fitChatPanel,
+    getChatSessionId: function () { return chatSessionId; },
+    getChatStage: function () { return chatStage; },
+    chatAction: sendChatAction, resetChatOrder: resetChatOrder,
+    placeChatOrderWithSaldo: placeChatOrderWithSaldo,
     getAccount: function () { return currentAccount; },
     getSessionToken: getSessionToken, restoreSession: restoreSession,
     logoutAccount: logoutAccount, showLoggedIn: showLoggedIn,

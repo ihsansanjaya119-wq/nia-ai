@@ -186,11 +186,15 @@ input[type="search"]::-webkit-search-cancel-button { display: none; }
 .hero-text .shop-open-status { margin: 12px 0 0; font-size: 14px; opacity: .9; }
 /* Tombol hero Pesan Cepat + Top-Up Saldo BERWARNA (bukan outline transparan):
    di atas foto hero, outline putih-transparan terlihat kosong ("gada warna").
-   Pesan Cepat = hijau sage #476B4A (aksi pesan, teks putih 6,05:1);
+   Pesan Cepat = cokelat gelap hangat #7A4A2B (W3: hijau sage #476B4A dicabut
+   atas perintah user 2026-12-01 "warna nya ga selaras, ganti jelek bgt" —
+   #7A4A2B serumpun #8A5A38/#9A6440, hue sama ~25° tapi lebih dalam/gelap,
+   jadi selaras namun tetap beda; teks putih 7,39:1 ≥ 4,5);
    Top-Up Saldo = terakota gelap #9A6440 (turunan #C98A5E yang digelapkan
    supaya teks putih 4,92:1 ≥ 4,5). Hover brightness(1.05) — bukan 1.1 —
-   supaya kontras terakota tetap 4,53:1 ≥ 4,5 (BH17-D-10; 1.1 turun ke 4,20:1). */
-.hero a[href="#pesan"].btn-outline { background: #476B4A; border-color: #476B4A; color: #fff; }
+   supaya kontras tetap ≥ 4,5 (Pesan Cepat hover 6,90:1; terakota 4,53:1,
+   BH17-D-10; 1.1 turun ke 4,20:1). */
+.hero a[href="#pesan"].btn-outline { background: #7A4A2B; border-color: #7A4A2B; color: #fff; }
 .hero a[href="#saldo"].btn-outline { background: #9A6440; border-color: #9A6440; color: #fff; }
 .hero a[href="#pesan"].btn-outline:hover, .hero a[href="#saldo"].btn-outline:hover { filter: brightness(1.05); color: #fff; }
 
@@ -492,7 +496,7 @@ a.btn-disabled { opacity: .45; pointer-events: none; }
   padding: 16px; margin-top: 14px; }
 .track-result[hidden] { display: none; }
 .track-head { display: flex; justify-content: space-between; gap: 8px; align-items: center; flex-wrap: wrap; }
-.track-head b { font-size: 16px; }
+.track-head b { font-size: 16px; overflow-wrap: anywhere; }
 .track-pill { font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 999px;
   background: var(--sage); color: var(--green-dark); }
 .track-pill.perlu-persetujuan { background: #FDF3E3; color: #9A6A1A; }
@@ -509,7 +513,8 @@ a.btn-disabled { opacity: .45; pointer-events: none; }
 .toast { position: fixed; left: 50%; bottom: 92px; transform: translate(-50%, 20px); z-index: 90;
   background: var(--brown); color: var(--cream); padding: 12px 20px; border-radius: 999px;
   font-size: 16px; font-weight: 500; opacity: 0; pointer-events: none; transition: opacity .2s ease, transform .2s ease;
-  max-width: calc(100vw - 40px); text-align: center; box-shadow: var(--shadow); }
+  max-width: calc(100vw - 40px); text-align: center; box-shadow: var(--shadow);
+  overflow-wrap: anywhere; }
 .toast.show { opacity: 1; transform: translate(-50%, 0); }
 
 @media (max-width: 900px) {
@@ -545,6 +550,8 @@ a.btn-disabled { opacity: .45; pointer-events: none; }
 .pay-breakdown { background: var(--white); border: 1px solid var(--line); border-radius: 12px;
   padding: 12px 14px; margin-bottom: 16px; }
 .break-row { display: flex; justify-content: space-between; font-size: 14px; color: var(--brown-soft); padding: 2px 0; }
+.break-row > span { min-width: 0; } /* H6-C-01: flex mengizinkan penyusutan supaya nama zona panjang tidak mendorong angka ongkir keluar baris */
+#breakFeeZone { overflow-wrap: anywhere; } /* H6-C-01: nama zona bebas (maks 50 karakter tanpa spasi) bisa patah */
 .break-row b { color: var(--brown); }
 .break-row[hidden] { display: none; }
 /* voucher: input + tombol cek sebaris — input diberi gaya sendiri (sebelumnya
@@ -588,8 +595,8 @@ a.btn-disabled { opacity: .45; pointer-events: none; }
   padding: 16px; box-shadow: var(--shadow); transition: transform .25s ease, box-shadow .25s ease; }
 .review-card:hover { transform: translateY(-4px); box-shadow: 0 12px 28px rgba(75,59,50,.13); }
 .review-stars { color: var(--caramel-dark); font-size: 20px; letter-spacing: 2px; }
-.review-card p { font-size: 14px; color: var(--brown-soft); margin: 6px 0; }
-.review-card b { font-size: 14px; }
+.review-card p { font-size: 14px; color: var(--brown-soft); margin: 6px 0; overflow-wrap: anywhere; }
+.review-card b { font-size: 14px; overflow-wrap: anywhere; }
 .review-card small { font-size: 12px; color: var(--brown-soft); }
 /* indikator langkah pesanan (Fitur 8): Diterima -> Diproses -> Packing -> Siap */
 .track-steps { display: flex; gap: 4px; align-items: center; margin-top: 12px; }
@@ -650,6 +657,7 @@ section[id] { scroll-margin-top: 76px; }
    di atas bar keranjang HP supaya tidak ketutup */
 .order-toast { position: fixed; left: 16px; bottom: 16px; z-index: 65;
   max-width: min(320px, calc(100vw - 32px)); display: flex; gap: 10px; align-items: flex-start;
+  overflow-wrap: anywhere;
   background: var(--white); color: var(--brown); border: 1px solid var(--line); border-radius: 14px;
   padding: 12px 12px 12px 16px; font-size: 14px; font-weight: 500; box-shadow: var(--shadow);
   transform: translateY(12px); opacity: 0; transition: opacity .25s ease, transform .25s ease;
@@ -753,7 +761,7 @@ section[id] { scroll-margin-top: 76px; }
 .chat-close:hover { background: var(--cream); }
 .chat-history { flex: 1; overflow-y: auto; overscroll-behavior: contain; padding: 12px 14px; display: flex; flex-direction: column;
   gap: 8px; min-height: 160px; }
-.chat-msg { max-width: 85%; padding: 12px; border-radius: 14px; font-size: 14px; line-height: 1.5; }
+.chat-msg { max-width: 85%; padding: 12px; border-radius: 14px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; } /* W3/N-02: string panjang tanpa spasi bisa meluber dari bubble di 360px */
 .chat-msg.user { align-self: flex-end; background: #8A5A38; color: #fff; border-bottom-right-radius: 4px; } /* #4/C14: dari var(--caramel) #C98A5E (putih 2,88:1; mode gelap 2,38:1) ke #8A5A38 (putih 5,83:1) */
 .chat-msg.bot { align-self: flex-start; background: var(--sage); color: var(--brown); border-bottom-left-radius: 4px; }
 .chat-msg.typing { color: var(--brown-soft); font-style: italic; }
@@ -764,6 +772,37 @@ section[id] { scroll-margin-top: 76px; }
   background: var(--cream); color: var(--brown); }
 .chat-input-row input:focus { outline: 2px solid var(--caramel); border-color: var(--caramel); }
 .chat-send { min-height: 44px; padding: 10px 16px; font-size: 14px; }
+/* ---- Chat Order: chip cepat, kartu ringkasan, area bukti ---- */
+.chat-chips, .chat-quick { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 12px 0; }
+.chat-chips { border-top: 1px solid var(--line); padding-top: 10px; padding-bottom: 2px; }
+.chat-quick[hidden], .chat-summary[hidden], .chat-proof-row[hidden] { display: none; }
+.chat-chip { flex-shrink: 0; min-height: 36px; padding: 7px 12px; border-radius: 999px;
+  border: 1px solid var(--line); background: var(--cream); color: var(--brown);
+  font-family: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  /* H5-C-05: label panjang harus bisa patah (pola H3-C-07) — nowrap +
+     flex-shrink: 0 sebelumnya membuat chip meluber melewati panel chat.
+     white-space normal + max-width 100% supaya patah ke dua baris. */
+  white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
+.chat-chip:hover { border-color: var(--caramel); background: var(--sage); }
+.chat-chip:active { transform: scale(.97); }
+.chat-summary { padding: 8px 12px 0; }
+.chat-summary-card { background: var(--cream); border: 1px solid var(--line); border-radius: 12px;
+  padding: 10px 12px; display: flex; flex-direction: column; gap: 4px;
+  font-size: 14px; line-height: 1.45; color: var(--brown); }
+.chat-summary-card > b { font-size: 14px; }
+.chat-summary-row { display: flex; justify-content: space-between; gap: 8px; min-width: 0; }
+.chat-summary-row > span:first-child { min-width: 0; overflow-wrap: anywhere; }
+.chat-summary-row > b, .chat-summary-row > span:last-child { white-space: nowrap; flex-shrink: 0; }
+.chat-summary-total { border-top: 1px solid var(--line); padding-top: 6px; margin-top: 2px; }
+.chat-proof-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;
+  border-top: 1px solid var(--line); background: var(--cream); }
+.chat-pay-info { margin: 0; font-size: 13px; line-height: 1.5; color: var(--brown); overflow-wrap: anywhere; }
+.chat-qris-img { max-width: 180px; width: 100%; height: auto; align-self: center; border-radius: 8px; }
+.chat-qris-img[hidden] { display: none; }
+.chat-proof-label { font-size: 13px; font-weight: 600; color: var(--brown-soft); }
+.chat-proof-file { width: 100%; min-width: 0; font-family: inherit; font-size: 13px; color: var(--brown); }
+.chat-proof-send, .chat-saldo-pay { min-height: 44px; width: 100%; }
+.chat-saldo-pay[hidden] { display: none; }
 @media (max-width: 640px) {
   .chat-float { bottom: 152px; right: 16px; }
   /* lembaran bawah penuh (bottom sheet) di HP: selebar layar, latar
