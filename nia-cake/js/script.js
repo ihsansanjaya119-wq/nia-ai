@@ -437,6 +437,7 @@
     if (id && !isValidOrderId(id)) id = null;
     lastOrderId = id || null;
     priceChangedTotal = null; // R2-06: pesanan berhasil — peringatan harga tidak berlaku lagi
+    if (id) hideProofFailNote(); // NOTIF-02: pesanan tercatat — peringatan gagal tidak berlaku lagi
     try {
       if (lastOrderId) localStorage.setItem('nia-last-order', lastOrderId);
       else localStorage.removeItem('nia-last-order');
@@ -1112,7 +1113,7 @@
        pemuatan itu selesai dan toast gagal tampil bila ia gagal. */
     loadSaldo(true).then(function (d) {
       if (d) toast('Saldo diperbarui.');
-      else if (saldoLoadFailed) toast('Saldo gagal dimuat — coba lagi.');
+      else if (saldoLoadFailed) toast('Saldo gagal dimuat — coba lagi.', true);
     });
   });
   /* ---- bayar pakai saldo di checkout ----
@@ -1318,9 +1319,9 @@
       .then(function (x) {
         notifyInFlight[menuId] = false;
         if (notifyBtn && notifyBtn.isConnected) notifyBtn.disabled = false;
-        if (x.status === 401) { toast('Sesi member habis — silakan login lagi.'); return; }
-        if (x.status === 429) { toast('Terlalu sering — coba lagi nanti.'); return; }
-        if (x.status !== 200 && x.status !== 201) { toast((x.d && x.d.error) || 'Gagal menyimpan pengingat.'); return; }
+        if (x.status === 401) { toast('Sesi member habis — silakan login lagi.', true); return; }
+        if (x.status === 429) { toast('Terlalu sering — coba lagi nanti.', true); return; }
+        if (x.status !== 200 && x.status !== 201) { toast((x.d && x.d.error) || 'Gagal menyimpan pengingat.', true); return; }
         if (sub) delete notifySubs[menuId];
         else notifySubs[menuId] = { notifiedAt: null };
         renderNotifyButtons();
@@ -1329,7 +1330,7 @@
       .catch(function () {
         notifyInFlight[menuId] = false;
         if (notifyBtn && notifyBtn.isConnected) notifyBtn.disabled = false;
-        toast('Pengingat butuh server — coba lagi nanti.');
+        toast('Pengingat butuh server — coba lagi nanti.', true);
       });
   }
   $('menuGrid').addEventListener('click', function (e) {
@@ -1355,7 +1356,7 @@
     setSessionToken(null);
     if (currentAccount && currentAccount.viaSession) saveAccount(null);
     showLoggedIn();
-    toast('Sesi member habis — silakan login lagi. Pesanan tetap bisa dilanjutkan sebagai tamu.');
+    toast('Sesi member habis — silakan login lagi. Pesanan tetap bisa dilanjutkan sebagai tamu.', true);
   }
   function logoutAccount() {
     var t = getSessionToken();
@@ -1678,6 +1679,8 @@
       .then(function (r) { if (!r.ok) throw new Error('sub-' + r.status); sec.hidden = false; return true; })
       .catch(function () { sec.hidden = true; return false; });
   }
+  $('subCake').addEventListener('change', syncSubPhoto);
+  syncSubPhoto();
   $('subForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var msg = $('subMsg');
@@ -1718,6 +1721,14 @@
         msg.style.color = 'var(--green-dark)';
         msg.textContent = 'Langgananmu tercatat — kami hubungi via WA untuk konfirmasi';
         msg.hidden = false;
+        /* SUB-SUKSES (2026-12-02, perintah user): sesudah langganan
+           berhasil, form di atas pesan sukses hilang otomatis — hanya
+           pesan sukses + tautan "Daftar langganan lain" yang tampil.
+           Class di form (bukan hidden per-field) supaya aturan CSS
+           di style.css yang mengaturnya; pesan tetap di dalam form. */
+        $('subForm').classList.add('sub-success');
+        var againBtn = $('subAgainBtn');
+        if (againBtn) againBtn.hidden = false;
         /* H7-C-02: aktifkan lagi tombol sesudah sukses (pola
            login/register/legacy) supaya pelanggan bisa mendaftar
            langganan kue/hari lain tanpa muat ulang halaman. */
@@ -1728,6 +1739,22 @@
         msg.hidden = false;
         if (submitBtn) submitBtn.disabled = false;
       });
+  });
+  /* SUB-SUKSES (2026-12-02): "Daftar langganan lain" — munculkan lagi
+     form yang disembunyikan sesudah sukses. Kue/hari/jumlah kembali ke
+     default (pendaftaran baru), nama + WA tetap terisi (pelanggan yang
+     sama, tidak mengetik ulang identitas). H7-C-02 tetap terpenuhi:
+     daftar langganan lain tanpa muat ulang halaman. */
+  $('subAgainBtn').addEventListener('click', function () {
+    var form = $('subForm');
+    form.classList.remove('sub-success');
+    $('subCake').selectedIndex = 0;
+    syncSubPhoto(); /* foto kembali ke kue default (Risol Sayur) */
+    $('subDay').selectedIndex = 0;
+    $('subQty').value = 1;
+    $('subMsg').hidden = true;
+    $('subAgainBtn').hidden = true;
+    $('subCake').focus();
   });
   $('subName').addEventListener('input', function () { clearFlag($('subName')); });
   $('subWa').addEventListener('input', function () { clearFlag($('subWa')); });
@@ -1792,8 +1819,12 @@
     renderOrderCode();
   }
 
-  function toast(msg) {
+  /* H28-UI-01: toast() punya varian error — toast(msg, true) tampil merah
+     (.toast.err); dipakai untuk status gagal (mis. NOTIF gagal). Sukses/info
+     tetap cokelat seperti sekarang (tanpa argumen ke-2). */
+  function toast(msg, isErr) {
     toastEl.textContent = msg;
+    toastEl.classList.toggle('err', !!isErr); /* H28-UI-01 */
     toastEl.classList.add('show');
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toastEl.classList.remove('show'); }, 2000);
@@ -2635,7 +2666,10 @@
     if (e) { e.hidden = true; e.classList.remove('show'); }
   }
   /* "Hari ini" dipencet padahal sudah lewat 16:00: error seperti validasi
-     nama — tombol bergoyang + bingkai merah + hint singkat. */
+     nama — tombol bergoyang + bingkai merah + hint singkat.
+     FIX-27 W-B (H2-S-01): isi teks dari orderCutoff DINAMIS (fix-22),
+     bukan hardcode 16:00 di index.html — jam di pesan harus sama dengan
+     cutoffNote di layar yang sama. */
   function flagFulfilLocked() {
     var t = $('fulfilTodayBtn'), e = $('fulfilError');
     if (!t) return;
@@ -2643,7 +2677,7 @@
     t.classList.remove('shake');
     void t.offsetWidth; /* mulai ulang animasi goyang */
     t.classList.add('shake');
-    if (e) { e.hidden = false; e.classList.add('show'); }
+    if (e) { e.textContent = 'Sudah lewat ' + orderCutoff + ' — pilih Besok'; e.hidden = false; e.classList.add('show'); }
   }
   function selectFulfil(choice) {
     fulfilChoice = choice;
@@ -2662,8 +2696,41 @@
       selectFulfil(btn.getAttribute('data-fulfil'));
     });
   });
-  /* Batas pesan hari ini (16:00 WIB): sebelum 16:00 tampilkan sisa waktu
-     (ticking tiap menit); sudah lewat 16:00, otomatis pilih "Besok" dan
+  /* H22-CUTOFF: batas pesan hari ini dinamis dari server (GET
+     /api/business-hours, field top-level cutoff "HH:MM"). Diambil saat
+     halaman dimuat (pola fetchShopSettings) dan DISEGARKAN lagi
+     berkala — H27-S-03: cache seumur halaman membuat toko menampilkan
+     batas basi sesudah pemilik mengubah cutoff dari dashboard, jadi
+     fetchOrderCutoff() dipanggil ulang tiap tick 60 dtk, tiap kali
+     keranjang dibuka, dan saat tab kembali terlihat; gagal / tidak
+     ada = fallback "16:00" supaya perilaku lama tetap jalan. */
+  var orderCutoff = '16:00';
+  var orderCutoffMinutes = 16 * 60;
+  function parseCutoffHHMM(s) {
+    if (typeof s !== 'string') return null;
+    var m = /^(\d{2}):(\d{2})$/.exec(s.trim());
+    if (!m) return null;
+    var hh = parseInt(m[1], 10), mm = parseInt(m[2], 10);
+    if (hh > 23 || mm > 59) return null;
+    return hh * 60 + mm;
+  }
+  function fetchOrderCutoff() {
+    if (typeof fetch !== 'function') return Promise.resolve(null);
+    return fetch('/api/business-hours')
+      .then(function (r) { if (!r.ok) throw new Error('business-hours-' + r.status); return r.json(); })
+      .then(function (d) {
+        var c = d && typeof d.cutoff === 'string' ? d.cutoff : (d && d.status && typeof d.status.cutoff === 'string' ? d.status.cutoff : null);
+        var mins = parseCutoffHHMM(c);
+        if (mins != null) { orderCutoff = c.slice(0, 5); orderCutoffMinutes = mins; }
+        updateCutoff();
+        return orderCutoff;
+      })
+      /* H27-S-03: gagal fetch tetap render ulang dari cache — hitung
+         mundur harus terus berdetak meski server sesaat tak terjangkau. */
+      .catch(function () { updateCutoff(); return null; });
+  }
+  /* Batas pesan hari ini: sebelum batas tampilkan sisa waktu
+     (ticking tiap menit); sudah lewat batas, otomatis pilih "Besok" dan
      pesanan jadi pre-order besok. Logika pre-order yang sudah ada tidak
      diubah — ini hanya set pilihan default + catatan. */
   var cutoffAutoDone = false;
@@ -2678,25 +2745,25 @@
   }
   function isPastCutoff() {
     var mins = wibMinutesNow();
-    return mins != null && mins >= 16 * 60;
+    return mins != null && mins >= orderCutoffMinutes; /* H22-CUTOFF */
   }
   function updateCutoff() {
     var note = $('cutoffNote');
     if (!note) return;
     var mins = wibMinutesNow();
     if (mins == null) { note.hidden = true; return; }
-    var CUTOFF = 16 * 60;
+    var CUTOFF = orderCutoffMinutes; /* H22-CUTOFF: dinamis dari server */
     var todayBtn = $('fulfilTodayBtn');
     if (mins < CUTOFF) {
       if (todayBtn) { todayBtn.classList.remove('locked'); todayBtn.removeAttribute('aria-disabled'); }
       clearFulfilError();
       var left = CUTOFF - mins;
       var h = Math.floor(left / 60), m = left % 60;
-      note.textContent = 'Pesan sebelum 16:00 WIB untuk kirim hari ini — sisa ' + h + ' jam ' + m + ' menit';
+      note.textContent = 'Pesan sebelum ' + orderCutoff + ' WIB untuk kirim hari ini — sisa ' + h + ' jam ' + m + ' menit';
       note.hidden = false;
     } else {
       if (todayBtn) { todayBtn.classList.add('locked'); todayBtn.setAttribute('aria-disabled', 'true'); }
-      note.textContent = 'Sudah lewat 16:00 — pesananmu jadi pre-order besok';
+      note.textContent = 'Sudah lewat ' + orderCutoff + ' — pesananmu jadi pre-order besok';
       note.hidden = false;
       if (!cutoffAutoDone) { cutoffAutoDone = true; selectFulfil('tomorrow'); }
     }
@@ -3005,19 +3072,19 @@
     var file = $('reviewPhotoInput').files && $('reviewPhotoInput').files[0];
     if (!file) { setReviewPhoto(null); return; }
     if (file.type && file.type.indexOf('image/') !== 0) {
-      toast('File harus berupa foto (JPG/PNG/WebP)');
+      toast('File harus berupa foto (JPG/PNG/WebP)', true);
       $('reviewPhotoInput').value = '';
       setReviewPhoto(null);
       return;
     }
     if (file.size > 12 * 1024 * 1024) {
-      toast('Foto terlalu besar, maks 12 MB');
+      toast('Foto terlalu besar, maks 12 MB', true);
       $('reviewPhotoInput').value = '';
       setReviewPhoto(null);
       return;
     }
     downscaleFile(file, setReviewPhoto, function () {
-      toast('Foto tidak bisa dibaca — coba pilih foto lain yang tersimpan di HP');
+      toast('Foto tidak bisa dibaca — coba pilih foto lain yang tersimpan di HP', true);
       setReviewPhoto(null);
     });
   });
@@ -3078,8 +3145,8 @@
        isMenuId seperti jalur keranjang lainnya (C3 ronde 4). */
     if (!isMenuId(id)) return;
     var s = stockOf(id);
-    if (s != null && s <= 0) { toast('Stok ' + MENU[id].name + ' habis'); return; }
-    if (s != null && (cart[id] || 0) + 1 > s) { toast('Stok ' + MENU[id].name + ' tinggal ' + s + ' box'); return; }
+    if (s != null && s <= 0) { toast('Stok ' + MENU[id].name + ' habis', true); return; }
+    if (s != null && (cart[id] || 0) + 1 > s) { toast('Stok ' + MENU[id].name + ' tinggal ' + s + ' box', true); return; }
     cart[id] = Math.min(99, (cart[id] || 0) + 1);
     save(); renderCart();
     toast(MENU[id].name + ' ditambahkan ke keranjang');
@@ -3093,18 +3160,31 @@
   }
 
   function openDrawer() {
+    if (drawerEl._hideTimer) { clearTimeout(drawerEl._hideTimer); drawerEl._hideTimer = null; }
+    drawerEl.hidden = false;
+    void drawerEl.offsetWidth; /* paksa reflow supaya transisi geser jalan dari posisi tertutup */
     showView('cart');
     // Zona antar diambil ulang setiap kali keranjang dibuka, supaya zona
     // yang baru ditambah pemilik di dashboard langsung terlihat — tanpa
     // perlu refresh halaman (sebelumnya zona hanya diambil sekali saat
     // halaman dimuat, jadi tombol "Diantar" tetap terkunci).
     fetchZones();
+    /* H27-S-03: batas pesan ikut disegarkan tiap kali keranjang dibuka —
+       pemilik bisa mengubah cutoff kapan saja dari dashboard, dan
+       pilihan "Hari ini" di drawer harus memakai batas terbaru. */
+    fetchOrderCutoff();
     drawerEl.classList.add('open');
     overlayEl.hidden = false;
   }
   function closeDrawer() {
     drawerEl.classList.remove('open');
     overlayEl.hidden = true;
+    /* sesudah animasi geser selesai, sembunyikan penuh dari tata letak —
+       laci tertutup tidak menyisakan kontrol yang menggantung di luar layar */
+    if (drawerEl._hideTimer) clearTimeout(drawerEl._hideTimer);
+    drawerEl._hideTimer = setTimeout(function () {
+      if (!drawerEl.classList.contains('open')) drawerEl.hidden = true;
+    }, 320);
   }
 
   /* tombol "+ Keranjang" di tiap kartu */
@@ -3248,13 +3328,13 @@
     var file = proofInput.files && proofInput.files[0];
     if (!file) { setProof(null); return; }
     if (file.type && file.type.indexOf('image/') !== 0) {
-      toast('File harus berupa foto (JPG/PNG/WebP)');
+      toast('File harus berupa foto (JPG/PNG/WebP)', true);
       proofInput.value = '';
       setProof(null);
       return;
     }
     if (file.size > 12 * 1024 * 1024) {
-      toast('Foto terlalu besar, maks 12 MB');
+      toast('Foto terlalu besar, maks 12 MB', true);
       proofInput.value = '';
       setProof(null);
       return;
@@ -3275,7 +3355,7 @@
       return canvas.toDataURL('image/jpeg', 0.82);
     }
     function fail() {
-      toast('Foto tidak bisa dibaca — coba pilih foto lain yang tersimpan di HP');
+      toast('Foto tidak bisa dibaca — coba pilih foto lain yang tersimpan di HP', true);
       setProof(null);
     }
     function readWithFileReader() {
@@ -3476,7 +3556,38 @@
     if (r1) r1.hidden = !serverLost;
     var r2 = $('retryOrderBtnProof');
     if (r2) r2.hidden = !serverLost;
+    /* NOTIF-02: peringatan PERSISTEN di tampilan bukti saat pesanan
+       belum tercatat (toast hilang dalam hitungan detik; tombol
+       "Coba lagi" saja tidak menjelaskan apa-apa). */
+    if (serverLost) showProofFailNote();
+    else hideProofFailNote();
     if (serverLost) updateProofLink();
+  }
+  /* NOTIF-02: tampilkan/sembunyikan peringatan "pesanan belum
+     tercatat" di tampilan bukti. Teks default untuk server terputus;
+     pemanggil boleh memberi teks lain (mis. alasan penolakan 400 dari
+     server lewat notifyOrderRejected). */
+  var PROOF_FAIL_DEFAULT = 'Pesanan belum tercatat di server — tekan tombol "Coba lagi" di bawah untuk mencoba ulang. Jangan kirim bukti via WhatsApp dulu.';
+  function showProofFailNote(text) {
+    var pf = $('proofFailNote');
+    if (!pf) return;
+    pf.textContent = text || PROOF_FAIL_DEFAULT;
+    pf.hidden = false;
+  }
+  function hideProofFailNote() {
+    var pf = $('proofFailNote');
+    if (!pf) return;
+    pf.hidden = true;
+    pf.textContent = PROOF_FAIL_DEFAULT;
+  }
+  /* NOTIF-02: server MENOLAK pesanan (400 — mis. bukti sudah dipakai,
+     stok tidak cukup): sampaikan alasan server apa adanya, jangan
+     diam-diam seperti dulu (hook agen memanggil ini; tanpa ini
+     pelanggan melihat tampilan bukti seolah pesanan berhasil). */
+  function notifyOrderRejected(serverMsg) {
+    var msg = (serverMsg || 'Pesanan tidak valid.').toString().trim() || 'Pesanan tidak valid.';
+    toast('Pesanan tidak tercatat: ' + msg, true);
+    showProofFailNote('Pesanan tidak tercatat: ' + msg + ' Perbaiki pesanan lalu tekan "Saya Sudah Transfer" lagi.');
   }
   function markServerLost() {
     if (!serverReachable) return;
@@ -3486,7 +3597,7 @@
     /* C3 (ronde 5): teks lama menyuruh menekan "Saya Sudah Transfer"
        sekali lagi — padahal tombol itu DINONAKTIFKAN saat server
        terputus. Arahkan ke tombol "Coba lagi" yang memang bisa ditekan. */
-    toast('Pesanan gagal terkirim ke server — belum tercatat. Tekan tombol "Coba lagi" untuk mencoba ulang saat server kembali.');
+    toast('Pesanan gagal terkirim ke server — belum tercatat. Tekan tombol "Coba lagi" untuk mencoba ulang saat server kembali.', true);
   }
   /* C3 (ronde 5): "Coba lagi" — jalan keluar yang terlihat sesudah
      server sempat mati. Menjalankan ulang fetchStock() (server yang
@@ -3499,7 +3610,7 @@
     toast('Mencoba lagi menghubungi server toko…');
     fetchStock().then(function () {
       if (serverLost) {
-        toast('Server toko masih terputus — coba lagi sebentar.');
+        toast('Server toko masih terputus — coba lagi sebentar.', true);
         return;
       }
       var b = $('paidBtn');
@@ -3522,7 +3633,7 @@
     proofLinkFrozen = false; // BH11-E-01b: checkout baru — tautan WA boleh dibangun ulang
     Promise.all([fetchStock(), fetchPromos()]).then(function () {
       if (allStockOut()) {
-        toast('Stok habis, tunggu restok ya');
+        toast('Stok habis, tunggu restok ya', true);
         return;
       }
       if (cartCount(cart) === 0) return; // keranjang ikut terpotong karena stok habis
@@ -3615,7 +3726,7 @@
     /* C6: server terputus — jangan biarkan pelanggan lanjut transfer
        dengan harga yang tidak bisa dicatat. (Tombol juga disabled,
        ini jaring pengaman untuk klik programatik.) */
-    if (serverLost) { toast('Server toko terputus — pesanan tidak bisa dicatat. Jangan transfer dulu; tekan tombol "Coba lagi" saat server kembali.'); return; }
+    if (serverLost) { toast('Server toko terputus — pesanan tidak bisa dicatat. Jangan transfer dulu; tekan tombol "Coba lagi" saat server kembali.', true); return; }
     /* R3 (UI silang c): JANGAN reset priceChangedTotal di sini — total
        baru server harus bertahan sampai hook mengirim ulang (listener
        ini jalan sebelum hook). Reset terjadi saat keranjang berubah
@@ -3673,7 +3784,7 @@
        tidak boleh diklik; kembali ke langkah bayar. */
     if (serverLost) {
       e.preventDefault();
-      toast('Server toko terputus — pesanan belum tercatat. Jangan kirim bukti dulu; tekan tombol "Coba lagi" untuk mencoba ulang.');
+      toast('Server toko terputus — pesanan belum tercatat. Jangan kirim bukti dulu; tekan tombol "Coba lagi" untuk mencoba ulang.', true);
       showView('pay');
       return;
     }
@@ -3831,6 +3942,39 @@
     }
     updateOrderLink();
   }
+  /* FOTO IKUT KUE (redesain 2026-12-02, follow-up preview v1): foto di
+     samping form Pesan Cepat + Langganan berganti mengikuti kue yang
+     dipilih di dropdown. MENU sudah membawa img per kue — dipakai
+     langsung, tanpa peta baru. Semua foto di-preload saat init supaya
+     ganti foto tidak berkedip; gantinya pakai fade 180 mdtk. */
+  Object.keys(MENU).forEach(function (id) {
+    if (MENU[id] && MENU[id].img) { var p = new Image(); p.src = MENU[id].img; }
+  });
+  function swapSplitPhoto(img, src, alt) {
+    if (!img || !src || img.getAttribute('src') === src) return;
+    if (img._photoTimer) clearTimeout(img._photoTimer);
+    img.classList.add('photo-fade');
+    img._photoTimer = setTimeout(function () {
+      img.src = src; img.alt = alt;
+      img.classList.remove('photo-fade');
+    }, 180);
+  }
+  function syncOrderPhoto() {
+    var sel = $('fKue'); if (!sel) return;
+    var opt = sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+    var id = opt ? opt.getAttribute('data-id') : null;
+    if (!id && opt) {
+      var nm = String(opt.value || '').split(' (')[0];
+      Object.keys(MENU).forEach(function (k) { if (MENU[k].name === nm) id = k; });
+    }
+    if (!isMenuId(id)) return;
+    swapSplitPhoto($('orderPhoto'), MENU[id].img, MENU[id].name);
+  }
+  function syncSubPhoto() {
+    var id = $('subCake') ? $('subCake').value : null;
+    if (!isMenuId(id)) return;
+    swapSplitPhoto($('subPhoto'), MENU[id].img, MENU[id].name);
+  }
   function updateOrderLink() {
     var nama = ($('fNama').value || '').trim() || 'Pelanggan';
     var kue = $('fKue').value;
@@ -3852,11 +3996,13 @@
     var msg = 'Halo Kedai Kue Nia! Saya ' + nama + '. Saya mau pesan: ' + kue + ' x' + jumlah + '.'
       + (catatan ? ' Catatan: ' + catatan : '');
     $('orderWaBtn').href = waLink(msg);
+    syncOrderPhoto();
   }
   ['fNama', 'fKue', 'fJumlah', 'fCatatan'].forEach(function (id) {
     $(id).addEventListener('input', updateOrderLink);
     $(id).addEventListener('change', updateOrderLink);
   });
+  syncOrderPhoto();
   /* nama wajib diisi: kosong -> tombol tidak mengirim, bidangnya goyang
      dan merah; mulai mengetik langsung hilang */
   $('orderWaBtn').addEventListener('click', function (e) {
@@ -4106,6 +4252,7 @@
   fetchZones();
   fetchReviews();
   fetchShopSettings();
+  fetchOrderCutoff(); /* H22-CUTOFF: batas pesan dinamis dari server */
   fetchCakePhotos();
   probeAccountFeature();
   probeSubscriptions();
@@ -4119,7 +4266,19 @@
      bersamaan, bukan berurutan). Tamu tetap 0x — keduanya guard
      isMemberLoggedIn(). */
   updateCutoff();
-  setInterval(updateCutoff, 60000);
+  /* H27-S-03: tick 60 dtk MENYEGARKAN batas dari server (dulu hanya
+     me-render ulang cache seumur halaman). Satu GET /menit — hemat,
+     dan fetch gagal = cache lama tetap dipakai + hitung mundur jalan. */
+  setInterval(function () { fetchOrderCutoff(); }, 60000);
+  /* H27-S-03: tab yang lama di latar harus langsung segar begitu
+     pelanggan kembali — tanpa menunggu tick berikutnya. Guard supaya
+     listener hanya terpasang sekali. */
+  if (!window.__niaCutoffVisibilityBound) {
+    window.__niaCutoffVisibilityBound = true;
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) fetchOrderCutoff();
+    });
+  }
   setTimeout(fetchOrderToasts, 4000);
   observeReveals();
   restoreCheckoutDraft(); // C5: pulihkan draf checkout sesudah semua state siap
@@ -4704,8 +4863,9 @@
     }
     // C6-08 (ronde 6, lokal): "sampai jam berapa bisa pesan?" — frasa
     // longgar, dijawab cabang batas (bukan cara pesan).
+    // H22-CUTOFF: batas dinamis dari server (orderCutoff), bukan hardcode.
     if (/(batas|16:00|16\.00|pemesanan hari ini|sampai jam berapa)/.test(s)) {
-      return 'Batas pesan untuk hari ini adalah 16:00 WIB — lewat dari itu pesananmu jadi pre-order besok.';
+      return 'Batas pesan untuk hari ini adalah ' + orderCutoff + ' WIB — lewat dari itu pesananmu jadi pre-order besok.';
     }
     if (/(cara pesan|pesan|order|beli|checkout)/.test(s)) {
       return 'Cara pesan: pilih kue di menu, tekan + Keranjang, lalu Lanjut ke Pembayaran. Atau langsung chat WhatsApp ' + CHAT_WA_TEXT + '.';
@@ -4845,7 +5005,11 @@
     box.appendChild(card);
     box.hidden = false;
   }
-  function renderChatQuickReplies(list) {
+  /* CHIPS (W-B, F4 toko): `stage` = stage server saat balasan ini
+     (data_diri/cara_terima = tahap KETIK: bot minta nama/WA/alamat).
+     Dipakai mode "tahap ketik" di bawah — pemanggil tanpa stage (error
+     tanpa data) memakai perilaku lama (statis kembali). */
+  function renderChatQuickReplies(list, stage) {
     var box = $('chatQuickReplies');
     if (!box) return;
     /* BUG 2026-12-02 (laporan user "mau pesan / lihat menu double atas
@@ -4856,6 +5020,17 @@
        chip statis kembali tampil bila tidak ada balasan dinamis. */
     var chips = $('chatChips');
     box.textContent = '';
+    /* CHIPS (W-B, F4 toko) — mode "tahap ketik": server mengirim
+       quickReplies [] di data_diri/cara_terima (minta nama/WA/alamat).
+       Chip statis "Mau pesan" BUKAN jawaban atas pertanyaan itu dan
+       teksnya bisa ditelan server sebagai nama (F4 server) — jadi
+       sembunyikan KEDUA baris chip di tahap ini, bukan kembalikan
+       statis. [] di luar tahap ketik tetap mengembalikan statis. */
+    if (Array.isArray(list) && !list.length && (stage === 'data_diri' || stage === 'cara_terima')) {
+      box.hidden = true;
+      if (chips) chips.hidden = true;
+      return;
+    }
     if (!list || !list.length) { box.hidden = true; if (chips) chips.hidden = false; return; }
     list.forEach(function (text) {
       if (typeof text !== 'string' || !text.trim()) return;
@@ -4956,7 +5131,7 @@
     if (d.stage === 'selesai') {
       renderChatResetButton();
     } else {
-      renderChatQuickReplies(d.quickReplies || null);
+      renderChatQuickReplies(d.quickReplies || null, d.stage);
     }
     applyChatStage(d.stage, d.payInstructions || null);
     return { reply: reply, source: src };
@@ -5042,7 +5217,7 @@
           addChatMsg(err.serverError, 'bot');
           if (err.data) {
             renderChatDraft(err.data.draft || null);
-            renderChatQuickReplies(err.data.quickReplies || null);
+            renderChatQuickReplies(err.data.quickReplies || null, err.data.stage);
             applyChatStage(err.data.stage || chatStage, err.data.payInstructions || null);
           }
           return null;
@@ -5104,7 +5279,9 @@
       if (typing.parentNode) typing.parentNode.removeChild(typing);
       addChatMsg(answer, 'bot', source);
     }
-    if (typeof fetch !== 'function') { done(answerLocally(q), null); return; }
+    /* CHIPS (W-B, F7): jalur tanpa fetch sama seperti offline di
+       bawah — hapus chip dinamis lama sebelum jawaban lokal. */
+    if (typeof fetch !== 'function') { renderChatQuickReplies(null); done(answerLocally(q), null); return; }
     return postShopChat({ sessionId: chatSessionId, message: q }, false)
       .then(function (d) {
         var handled = handleShopChatResponse(d);
@@ -5115,11 +5292,18 @@
           done(err.serverError, null);
           if (err.data) {
             renderChatDraft(err.data.draft || null);
-            renderChatQuickReplies(err.data.quickReplies || null);
+            renderChatQuickReplies(err.data.quickReplies || null, err.data.stage);
             applyChatStage(err.data.stage || chatStage, err.data.payInstructions || null);
           }
           return;
         }
+        /* CHIPS (W-B, F7): jalur offline (fetch gagal/timeout) dulu
+           TIDAK memanggil renderChatQuickReplies, sehingga chip dinamis
+           lama (mis. ["QRIS","Transfer DANA"]) tertinggal padahal
+           balasan offline tidak menjawab pertanyaan tahap itu. Hapus
+           chip lama — renderChatQuickReplies(null) mengembalikan chip
+           statis, sesuai "chip lama dihapus lalu diperbarui". */
+        renderChatQuickReplies(null);
         done(answerLocally(q) + ' Kalau mau pesan langsung, bisa juga chat WhatsApp ' + CHAT_WA_TEXT + ' ya.',
           'Mode offline — jawaban dari info toko');
       });
@@ -5341,6 +5525,7 @@
     getMenuFilter: function () { return menuFilter; },
     applyMenuFilter: filterMenu,
     updateCutoff: updateCutoff, wibMinutesNow: wibMinutesNow, isPastCutoff: isPastCutoff,
+    getOrderCutoff: function () { return orderCutoff; }, fetchOrderCutoff: fetchOrderCutoff, /* H22-CUTOFF */
     selectFulfil: selectFulfil,
     refreshSubscriptions: probeSubscriptions,
     refreshAccountFeature: probeAccountFeature,
@@ -5373,7 +5558,7 @@
     clearCheckoutDraft: clearCheckoutDraft, getCheckoutDraft: getCheckoutDraft,
     markServerLost: markServerLost, isServerLost: function () { return serverLost; },
     isServerReachable: function () { return serverReachable; },
-    notifyOrderFailed: notifyOrderFailed, applyServerLostState: applyServerLostState,
+    notifyOrderFailed: notifyOrderFailed, notifyOrderRejected: notifyOrderRejected, applyServerLostState: applyServerLostState,
     isValidOrderId: isValidOrderId, reloadOrderIdFromStorage: reloadOrderIdFromStorage,
     isMenuId: isMenuId
   };

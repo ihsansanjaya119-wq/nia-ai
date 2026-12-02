@@ -334,6 +334,12 @@
         <h2>Pesan Cepat</h2>
         <p>Cuma mau pesan satu jenis kue? Isi form ini — langsung terkirim ke WhatsApp kami. Kalau mau pesan banyak jenis sekaligus, pakai keranjang di atas.</p>
       </div>
+      <div class="split">
+        <figure class="split-media">
+          <img id="orderPhoto" src="images/risol.jpg" alt="Risol sayur" loading="lazy">
+          <span class="split-chip">Fresh setiap hari · dibuat pagi</span>
+        </figure>
+        <div class="split-body">
       <form class="order-box reveal" id="orderForm">
         <div class="field">
           <label for="fNama">Nama kamu</label>
@@ -362,6 +368,8 @@
         <a id="orderWaBtn" class="btn btn-green btn-block" href="https://wa.me/6285758981324?text=Halo%20Kedai%20Kue%20Nia!%20Saya%20Pelanggan.%20Saya%20mau%20pesan%3A%20Risol%20Sayur%20(isi%204)%20-%20Rp5.000%20x1." target="_blank" rel="noopener">Kirim Pesanan via WhatsApp</a>
         <p class="order-note">Atau chat langsung: 0857-5898-1324</p>
       </form>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -371,6 +379,12 @@
         <h2>Langganan Mingguan</h2>
         <p>Kue favoritmu datang tiap minggu di hari yang kamu pilih — kami hubungi via WA untuk konfirmasi.</p>
       </div>
+      <div class="split">
+        <figure class="split-media">
+          <img id="subPhoto" src="images/risol.jpg" alt="Risol sayur" loading="lazy">
+          <span class="split-chip">Datang tiap minggu · hari pilihanmu</span>
+        </figure>
+        <div class="split-body">
       <form class="order-box reveal" id="subForm">
         <div class="field">
           <label for="subCake">Pilih kue</label>
@@ -411,7 +425,10 @@
         </div>
         <button class="btn btn-caramel btn-block" id="subSubmitBtn" type="submit">Daftar Langganan</button>
         <p class="track-msg" id="subMsg" hidden></p>
+        <button class="sub-again" id="subAgainBtn" type="button" hidden>Daftar langganan lain</button>
       </form>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -421,6 +438,12 @@
         <h2>Lacak Pesanan</h2>
         <p>Sudah pesan? Masukkan kode pesananmu untuk melihat statusnya.</p>
       </div>
+      <div class="split">
+        <figure class="split-media">
+          <img src="images/nona-manis.jpg" alt="Nona Manis" loading="lazy">
+          <span class="split-chip">Sudah pesan? Cek statusnya di sini</span>
+        </figure>
+        <div class="split-body">
       <form class="order-box reveal" id="trackForm">
         <div class="field">
           <label for="trackInput">Kode pesanan</label>
@@ -470,9 +493,12 @@
         </div>
         <p class="order-note">Kode pesanan muncul setelah kamu menekan "Saya Sudah Transfer" — dan tersimpan di HP ini untuk pesanan terakhir.</p>
       </form>
+        </div>
+      </div>
       <!-- kartu member: tier + poin menuju tier berikutnya bila sudah masuk;
            ajakan daftar + tabel tier singkat bila belum ada akun -->
       <div class="order-box reveal member-card" id="memberCard">
+        <div class="member-banner"><img src="images/member-character.jpg" alt="Nia, maskot Kedai Kue Nia, memegang kartu member" loading="lazy"></div>
         <h3 class="box-title">Member Kedai Kue Nia</h3>
         <p class="member-card-body" id="memberCardBody" hidden></p>
         <div id="memberCardGuest">
@@ -622,7 +648,7 @@
 
 <!-- keranjang belanja -->
 <div class="overlay" id="cartOverlay" hidden></div>
-<aside class="drawer" id="cartDrawer" aria-label="Keranjang belanja">
+<aside class="drawer" id="cartDrawer" aria-label="Keranjang belanja" hidden>
   <div class="drawer-head">
     <h2>Keranjang Belanja</h2>
     <button class="icon-btn" id="cartClose" type="button" aria-label="Tutup keranjang">
@@ -821,6 +847,7 @@
         <li>Tekan tombol di bawah untuk membuka WhatsApp.</li>
         <li>Lampirkan foto yang sama di chat WhatsApp itu — tautan WhatsApp tidak bisa melampirkan foto otomatis.</li>
       </ol>
+      <p class="order-note proof-fail-note" id="proofFailNote" hidden>Pesanan belum tercatat di server — tekan tombol "Coba lagi" di bawah untuk mencoba ulang. Jangan kirim bukti via WhatsApp dulu.</p>
       <a class="btn btn-green btn-block" id="proofBtn" href="https://wa.me/6285758981324" target="_blank" rel="noopener">Kirim Bukti via WhatsApp</a>
       <button class="btn btn-block" id="retryOrderBtnProof" type="button" hidden>Coba lagi</button>
       <p class="pay-note">Pesanan + cara bayar sudah tertulis otomatis di pesan WhatsApp, tinggal lampirkan screenshot buktinya.</p>
